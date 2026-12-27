@@ -23,6 +23,7 @@ import os
 import uuid
 
 import reference_data
+import stored_text
 
 FORMAT = "14"          # raised when what is sent changes shape: every day is sent again with the next run
 SCO_NS = uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")      # STIX 2.1 section 2.9
@@ -63,7 +64,7 @@ def _json(base_dir, name):
     p = reference_data.path(base_dir, name) if name in reference_data.NAMES else os.path.join(base_dir, "data", name)
     try:
         with open(p, encoding="utf-8") as f:
-            return json.load(f)
+            return stored_text.load(f)
     except (OSError, ValueError):
         return {}
 

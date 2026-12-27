@@ -104,6 +104,8 @@ ok("…every EXEMPT entry is a real route", not gone, gone)
 NAMED = [("POST", "/api/admin/sessions/0123456789abcdef/end", "accounts", True),
          ("POST", "/api/pipeline/mail-certificate", "mailcert", True),
          ("POST", "/api/admin/lockouts/unlock", "accounts", True),
+         ("POST", "/api/admin/tried-names/remove", "names", True),
+         ("POST", "/api/admin/decoys/add", "decoys", True), ("POST", "/api/admin/decoys/remove", "decoys", True),
          ("POST", "/api/settings/region-matches", "settings", False),
          ("POST", "/api/admin/config/restart", "settings", False)]
 for m, p, kind, every in NAMED:

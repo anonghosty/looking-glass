@@ -18,7 +18,9 @@ ZIP (management.py's /api/mgmt/report on a throwaway Flask app with stand-in sto
   6. the seven-day-trend CSV has EVERY infection of the day (40), not the top 15;
   7. the combinations CSV: 1 device of 2,601 reads "<0.1%", never "0.0%";
   8. the page's answer: each region's lists carry their full counts (cities_total, city_devices_total, ...), and
-     totals.networks does not count "Unknown network".
+     totals.networks does not count "Unknown network";
+  9. the References of the services PDF: every report known by name with its page, none said to have none; one that has
+     none is named as people read it, not by its key.
 Run: PYTHONPATH=$(ls -d .venv/lib/python3*/site-packages) ~/lg-shots/venv/bin/python tests/check_exec_complete.py
 (or .venv/bin/python: the pypdfium2 checks are then skipped, the rest runs)."""
 import csv
@@ -274,7 +276,7 @@ try:
            "read_names": lambda: {}, "knowledge_base": lambda: {}, "replay_now": lambda: DAY, "mp_resolve": lambda n: [{"name": n}],
            "issues_resolve": lambda names: {}, "scope_text": lambda: "Made-up constituency", "country": lambda: "ZZ",
            "user": lambda: {"user": MANAGER}, "sources_text": [], "build_pdf": lambda spec: b"%PDF-fallback"}
-    M.register(app, ctx)
+    inner = M.register(app, ctx)["internals"]
     c = app.test_client()
     r = c.get("/api/mgmt/comms")
     d = r.get_json()
@@ -297,6 +299,43 @@ try:
     ok("7. the combinations CSV: 1 device of 2,601 reads '<0.1%', never '0.0%'", rare is not None and rare[3] == "<0.1%", rare)
     common = next((row for row in combo if row and row[0] == " + ".join(sorted((CA, CB)))), None)
     ok("…the biggest part of the whole reads '>99.9%', never '100.0%'", common is not None and common[3] == ">99.9%", common)
+
+    print("9. The References of the services PDF")
+    import json  # noqa: E402
+    import pdf_refs  # noqa: E402
+    import reference_data  # noqa: E402
+    import services  # noqa: E402
+    PLATFORM = os.path.dirname(HERE)
+    with open(reference_data.path(PLATFORM, "service_reports.json"), encoding="utf-8") as fh:
+        known = sorted(json.load(fh)["reports"])
+    pages_of = pdf_refs._snapshot(PLATFORM)
+    known += [k for k in sorted(pages_of) if k.startswith(("scan6_", "population6_", "device_id6"))]
+    svc_day = types.SimpleNamespace(start=DAY, events=[
+        {"ip": f"10.9.{i // 250}.{i % 250 + 1}", "service": services.service_of(k), "report": k, "family": services.family_of(k), "issues": [],
+         "severity": "medium", "region": "GREATER ACCRA", "city": None, "geo": "ZZ", "asn": 64500, "_t": T0 + 3600} for i, k in enumerate(known)])
+    ctx["svc_store"].get = lambda now: svc_day
+    ctx["cve_intel"] = types.SimpleNamespace(kev=dict, card=lambda *a, **k: None)
+    ctx["issues_kb"] = dict
+    rows_ = c.get("/api/mgmt/services").get_json()["reports"]
+    ok("every report known by name is in the answer", len(rows_) == len({services.service_of(k) for k in known}) > 90, f"{len(rows_)} of {len(known)}")
+    with app.test_request_context():
+        _me()
+        full, small = (inner["services"]({}, False, day=x) for x in (svc_day, inner["compact"]("services", svc_day)))
+    ok("a past day kept in compact form gives the same answer", full == small, [k for k in full if full[k] != small.get(k)])
+    EXP.Doc.text = rec_text
+    DRAWN.clear()
+    r = c.get("/api/mgmt/report?platform=services")
+    flat = " ".join(" ".join(DRAWN).split())
+    ok("the PDF is made in the dashboard's design, with its References", r.status_code == 200 and "The sources behind" in flat, r.status_code)
+    ok("none of them is said to have no page", "No page is known for" not in flat, flat[max(0, flat.find("No page is known for")):][:300])
+    tight = "".join("".join(DRAWN).split())
+    gone = [k for k in known if (pages_of.get(k) or {}).get("url") and pages_of[k]["url"] not in tight]
+    ok("the page of each is in the References", not gone, f"{len(gone)} missing: {gone[:5]}")
+    odd = base(False)                                    # beside its own report, which has a page: without any source no References page is made
+    odd["reports"].append({"label": "Made Up Thing", "value": "Made Up Thing", "report": "scan_made_up_thing", "hosts": 1, "count": 1})
+    flat = " ".join(" ".join(build(odd, ENR_S, dict(META, platform_label="Publicly accessible services"))[1]).split())
+    ok("a report without a page is named as people read it", "No page is known for: Made Up Thing." in flat and "scan_made_up_thing" not in flat)
+    EXP.Doc.text = _text
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

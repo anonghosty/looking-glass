@@ -37,7 +37,7 @@ NAME = r"""["']([A-Z][A-Z0-9_]{2,})["']"""
 # a request's environ (WSGI: request.environ.get("HTTP_...")) is a request header, not a setting
 READS = re.compile(r"(?:os\.environ\.get|os\.getenv|(?<!request\.)\benviron\.get|os\.environ\.setdefault|\b_?env_[a-z_]+"
                    r"|\b_env|\bswitches\.(?:on|read|plainly_on))\(\s*" + NAME + r"|(?<!request\.)\benviron\[\s*" + NAME + r"\s*\]")
-SKIP_DIRS = {".venv", ".venvs", ".git", "__pycache__", "node_modules", "data", "tests", "security_testing", "release_root",
+SKIP_DIRS = {"backups", ".venv", ".venvs", ".git", "__pycache__", "node_modules", "data", "tests", "security_testing", "release_root",
              ".ruff_cache"}
 
 SYSTEM = "set by the operating system, the terminal or systemd, never in .env"
@@ -48,12 +48,13 @@ ALLOWED = {
     "USER": SYSTEM, "COLORTERM": SYSTEM, "INVOCATION_ID": SYSTEM,
     "REMOTE_ADDR": WEB, "PATH_INFO": WEB, "REQUEST_METHOD": WEB, "HTTP_X_FORWARDED_FOR": WEB,
     "HTTP_IF_NONE_MATCH": WEB,      # the browser's If-None-Match (request.environ: response_compress.py, static_cache.py)
+    "HTTP_USER_AGENT": WEB,         # what a browser or program calls itself (tried_names.py)
     "IMAP_VERIFY_TLS": "a former setting of the pipeline, gone since 2026-12-22: system_alerts.py says so where it still stands",
     "LG_PRIVATE_TERMS": BUILD, "LG_PUBLISHED_REPO": BUILD, "LG_PIPELINE_DIR": BUILD, "LG_HELD_DIR": BUILD,
     "LG_RELEASE": INSTALLER, "LG_LIBRARIES_DIR": INSTALLER, "LG_LIBRARIES_URL": INSTALLER, "LG_PYPI_URL": INSTALLER,
     "LG_SYSTEMD_DIR": INSTALLER, "LG_SYSTEMD_USER": INSTALLER, "LG_CA_COPY_DIR": INSTALLER, "LG_CA_BUNDLE": INSTALLER,
     "LG_SYSTEMD_VENDOR_DIRS": "the checks' stand-in folders for the system's own units; ignored as root (service_unit.AS_ROOT)",
-    "LG_START_RECORD": INSTALLER, "LG_KEEP_STALE": INSTALLER, "LG_NO_ANIMATION": INSTALLER, "LG_SERVICE": INSTALLER,
+    "LG_START_RECORD": INSTALLER, "LG_KEEP_STALE": INSTALLER, "LG_LTS_SAID": INSTALLER, "LG_NO_ANIMATION": INSTALLER, "LG_SERVICE": INSTALLER,
     "LG_CONFIG_APPLIED": "set by the service itself after Settings → Configuration applied .env, never by hand",
     "LG_CONFIG_APPLY_ERROR": "set by the service itself (gunicorn.conf.py) when applying the configuration failed at "
                              "start, read by config_page.py for its alert; never by hand",

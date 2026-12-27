@@ -255,7 +255,7 @@
           tr.append(td); continue;
         }
         const txt = Array.isArray(v) ? v.join(", ") : typeof v === "number" ? fmt(v) : (v ?? "");
-        tr.append(el("td", ["ip", "first", "last"].includes(k) || typeof v === "number" ? "mono nw" : null, String(txt)));
+        tr.append(window.lgWhole(el("td", ["ip", "first", "last"].includes(k) || typeof v === "number" ? "mono nw" : null, String(txt))));
       }
       tb.append(tr);
     }
@@ -279,7 +279,7 @@
       const cells = j.columns.map(([k]) => q(Array.isArray(row[k]) ? row[k].join("; ") : row[k] ?? ""));
       if (mp && M) {
         const ns = (row.infections || []).filter(known);
-        cells.push(q(ns.map((n) => `${n} = ${M.mpShort(mp[n])}`).join("; ")), q(ns.map((n) => `${n}: ${M.mpSources(mp[n])}`).join("; ")));
+        cells.push(q(ns.map((n) => M.mpCell(n, mp[n])).join("; ")), q(ns.map((n) => `${n}: ${M.mpSources(mp[n])}`).join("; ")));
       }
       return cells.join(",");
     }));
@@ -388,7 +388,7 @@
       const cells = j.columns.map(([k]) => q(Array.isArray(row[k]) ? row[k].join("; ") : row[k] ?? ""));
       if (mp && M) {
         const ns = (row.infections || []).filter(known);
-        cells.push(q(ns.map((n) => `${n} = ${M.mpShort(mp[n])}`).join("; ")), q(ns.map((n) => `${n}: ${M.mpSources(mp[n])}`).join("; ")));
+        cells.push(q(ns.map((n) => M.mpCell(n, mp[n])).join("; ")), q(ns.map((n) => `${n}: ${M.mpSources(mp[n])}`).join("; ")));
       }
       return cells.join(",");
     }));
@@ -476,7 +476,7 @@
     const tb = el("tbody");
     for (const r of rows) {
       const tr = el("tr");
-      r.cells.forEach((v, i) => tr.append(el("td", i === 0 || columns[i] === "Hosts" || columns[i] === "Combination" ? "mono nw" : null, String(v))));
+      r.cells.forEach((v, i) => tr.append(window.lgWhole(el("td", i === 0 || columns[i] === "Hosts" || columns[i] === "Combination" ? "mono nw" : null, String(v)))));
       if (r.go) {
         tr.classList.add("click"); tr.tabIndex = 0; tr.title = "Open this pattern: its sections and its hosts";
         tr.addEventListener("click", r.go);

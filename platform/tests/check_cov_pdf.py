@@ -24,6 +24,7 @@ import advisory_pdf as AP  # noqa: E402
 import combo_pdf as CP  # noqa: E402
 import executive_pdf as EXP  # noqa: E402
 import reports_pdf as RP  # noqa: E402
+from reportlab.pdfbase.pdfmetrics import getDescent  # noqa: E402
 
 checks, fails = 0, []
 
@@ -56,13 +57,19 @@ def pdf_cut(data):
     return any("…" in d[i].get_textpage().get_text_range() for i in range(len(d)))
 
 
-DRAWN = []
-_text, _P = EXP.Doc.text, RP.P
+DRAWN, SPOTS, BARS = [], [], []          # SPOTS, BARS: (page, x, y, ...) of the Executive report's texts and bars
+_text, _bar, _P = EXP.Doc.text, EXP.Doc.bar, RP.P
 
 
 def rec_text(self, x, y, t, *a, **k):
     DRAWN.append(str(t) + (" " + " ".join(t.lines) if getattr(t, "lines", None) else ""))
+    SPOTS.append((self.page, x, y, str(t)))
     return _text(self, x, y, t, *a, **k)
+
+
+def rec_bar(self, x, y, w, h, *a, **k):
+    BARS.append((self.page, x, y + h))
+    return _bar(self, x, y, w, h, *a, **k)
 
 
 def rec_P(text, st, **kw):
@@ -71,11 +78,12 @@ def rec_P(text, st, **kw):
 
 
 EXP.Doc.text = rec_text
+EXP.Doc.bar = rec_bar
 RP.P = rec_P
 
 
 def drawn(fn):
-    DRAWN.clear()
+    DRAWN.clear(); SPOTS.clear(); BARS.clear()
     data = fn()
     return data, " ".join(DRAWN)
 
@@ -256,8 +264,16 @@ ok("…no '…' in place of text", "…" not in txt and not pdf_cut(pdf))
 m2 = dict(META, platform_label="Publicly accessible services", nomap=True, demo=False)
 d2 = base_d(False)
 d2["baseline"]["available"] = 1
+d2["reports"][0]["label"] = "Short name"
 pdf, txt = drawn(lambda: EXP.build(d2, {k: ENR[k] for k in ("CVE-2099-0001", "CVE-2099-0002", "samplerat")}, m2))
 ok("services: renders, the map left out when its regions are not on it", pdf[:4] == b"%PDF" and "Map left out" in txt)
+# 2026-12-24: in the list of all reports the bar ran through the tails of the name's last line
+pages = {s[0] for s in SPOTS if s[3].startswith("EVERY REPORT OF")}
+tails = getDescent(EXP.Doc(m2).F["r"], 8.4)
+room = [min(y for p, x, y, _ in SPOTS if (p, x) == (bp, bx) and y > top) + tails - top
+        for bp, bx, top in BARS if bp in pages]
+ok("…every report's bar stands clear of the name above it, one line or two (1 point or more under its tails)",
+   len(room) == len(d2["reports"]) and min(room) >= 1, f"{len(room)} bars, the nearest {min(room, default=0):.2f} points under the tails")
 ok("…pills: actively exploited, CVSS, EPSS, an infection on the hosts, a configuration issue", all(s in txt for s in (
     "Actively exploited", "CVSS 9.8", "EPSS 97%", "Infection / category · network communications", "Configuration / exposure")))
 ok("…fewer than 3 days: 'not enough days yet' in place of a grade", "not enough days yet" in txt)
@@ -327,10 +343,16 @@ def combo_d(**over):
     return d
 
 
+NOTED = ENR["examplebot"]["notes"][0]      # its code's text: "the hourly pattern"
 CMETA = {"platform_label": "Network communications", "scope": "Ghana · whole country", "selection": "Example Net", "day": "2026-11-17",
          "generated_by": "Grace Mensah", "header": "LG-C-0001 · examplebot"}
 pdf, txt = drawn(lambda: CP.build(combo_d(), CMETA))
 ok("the analyst's report renders", pdf[:4] == b"%PDF")
+# a note's codes: the analysts' report prints what each stands for, the combination and the Executive report the code alone (known by reading before)
+meant = {n: drawn(fn)[1] for n, fn in (("analysts", lambda: RP.build(SPEC)), ("combination", lambda: CP.build(combo_d(notes=[dict(NOTED, codes=[{"code": "LG-C-0777", "text": "the hourly pattern"}])]), CMETA)), ("Executive", lambda: EXP.build(base_d(True), ENR, META)))}
+ok("a note's code in the combination and the Executive report: the code, never what it stands for", all(code in meant[n] and "the hourly pattern" not in meant[n] for n, code in (("combination", "Combinations: LG-C-0777"), ("Executive", "LG-C-0001"))),
+   {n: "the hourly pattern" in t for n, t in meant.items()})
+ok("...NEGATIVE: the analysts' report prints it, so the row above can fail", "the hourly pattern" in meant["analysts"])
 for part in ("COMBINATION LG-C-0001", "Geographic Location", "The IP addresses with the most records", "The IP addresses (continued)",
              "Across reports, continued", "What the devices are", "WHAT THE NAME AND ITS VULNERABILITIES ARE", "Researcher/TI note on examplebot",
              "On this combination", "ANALYST · COMBINATION"):
@@ -403,7 +425,153 @@ ok("no TLP: no label drawn", d0.tlp_mark(10) == 0)
 ok("a pattern of the name only: said so", d0.chips(10, 400, 300, []) == 400 - 18)
 ok("context: an update without an author is still dated", CP.AnalystDoc.context_of("x", {"updated": "2026-11-01"}) == "Updated 2026-11-01")
 
-EXP.Doc.text, RP.P = _text, _P
+print("5. What to do about a name no source knows")
+ADVICE = "Check the report the name came from and follow its advice, whatever it is. " * 6
+UNKNOWN = {f"unknown{i}": {"found": False, "nosource": True, "title": "No source knows this name", "text": f"What is known of name {i}.",
+                           "advice": ADVICE if i < 3 else f"Own advice {i}: " + ADVICE} for i in range(14)}
+SOLE = "What to do: Own advice 9: " + ADVICE.strip()
+boxes = []
+for cls_ in (EXP.Doc, CP.AnalystDoc):
+    def boxed(self, x, y, w, *a, _draw=cls_.explanation, **k):
+        h = _draw(self, x, y, w, *a, **k)
+        if y is not None:
+            boxes.append((self.c.getPageNumber(), x, y, y - h))
+        return h
+    cls_.explanation = boxed
+for label, make in (("the analysts' report", lambda: RP.build(dict(SPEC, enrichment=UNKNOWN, enrichment_stats={}))),
+                    ("the Executive report", lambda: EXP.build(base_d(True), UNKNOWN, META)),
+                    ("the combination report", lambda: CP.build(combo_d(explained=list(UNKNOWN.items()), notes=[]), CMETA))):
+    boxes.clear()
+    pdf, txt = drawn(make)
+    flat = " ".join(txt.replace("<b>", "").replace("</b>", "").split())
+    ok(f"{label}: the whole advice, once", flat.count(SOLE) == 1, flat.count("What to do: Own advice 9"))
+    ok("…one several names share: printed once, the others point to it", flat.count("What to do: " + ADVICE.strip()) == 1
+       and flat.count("the same as for unknown0") == 2, flat.count("the same as for unknown0"))
+    if boxes:
+        low = min(b for _, _, _, b in boxes)
+        ok(f"…{len(boxes)} cards with a long advice: none past the page's foot, none over another", len(boxes) == 14 and low >= 30
+           and not any(p == q and x == x2 and b < t2 and b2 < t for i, (p, x, t, b) in enumerate(boxes) for q, x2, t2, b2 in boxes[i + 1:]), low)
+head = RP.enrichment_block("unknown9", dict(UNKNOWN["unknown9"], seen_in=["Sinkhole Events"]), "12 devices", S, 700)
+ok("the analysts' report keeps such a card whole on one page, its last line with it", isinstance(head, RP.KeepTogether)
+   and any("no source knows this name; explained" in getattr(f, "text", "") for f in head._content), type(head))
+pdf, txt = drawn(lambda: CP.build(combo_d(explained=list(UNKNOWN.items()), notes=[]), dict(CMETA, advisory=ADV)))
+ok("an advisory's cards leave what to do to its Recommended Actions", "What is known of name 9." in txt and "What to do:" not in txt)
+
+print("6. A sentence points only to what is there, and one of a thing is said in the singular (2026-12-24)")
+pdf, txt = drawn(lambda: RP.build(dict(SPEC, enrichment={}, sources=[], priorities=None, csv_name="figure.csv")))
+ok("a report without sources has no empty 'About this report'; without Priorities no word of them", "About this report" not in txt and "Priorities" not in txt)
+pdf, txt = drawn(lambda: RP.build(dict(SPEC, enrichment={}, csv_name="figure.csv")))
+ok("…NEGATIVE: with both, both are there", "About this report" in txt and "The Priorities section above shows the entries to follow up first." in txt)
+for what, kev in (("without them", {}), ("with them empty", {"date_added": "", "vendor": "", "product": ""}), ("with them as null", dict.fromkeys(("date_added", "vendor", "product")))):
+    cve = {"CVE-2099-0001": {**ENR["CVE-2099-0001"], "kev": {"action": "Apply the vendor's update.", "ransomware": "Known", **kev}}}
+    said = [drawn(fn)[1] for fn in (lambda: RP.build(dict(SPEC, enrichment=cve)), lambda: EXP.build(base_d(False), cve, m2),
+                                    lambda: CP.build(combo_d(explained=list(cve.items()), notes=[]), CMETA))]
+    ok(f"CISA's entry {what} (date, vendor, product): said without them in the three PDFs, never None or an empty bracket",
+       "to the Known Exploited Vulnerabilities catalog. Ransomware use: Yes" in said[0] and "Actively exploited; used in ransomware. " in said[1]
+       and "Actively exploited; used in ransomware. Required action" in said[2] and not any("None" in s or "(None" in s or "( )" in s for s in said),
+       [s[max(0, s.find("exploited: CISA")):][:160] for s in said[:1]])
+MANY = r"(?<![\d.,])1 (?:exact patterns|devices|hosts|events|records|services|combinations|different CVEs|other issues|CVEs|sends|advisories|recipients|decisions|entries|days)\b"
+ONE = {"value": "Greater Accra", "label": "Greater Accra", "count": 1, "hosts": 1}
+one = {"regions": [ONE] * 30, "region_details": {"Greater Accra": {"city_devices": [["Accra", 1]]}}}
+found = {}
+for comms in (True, False):
+    d1 = {**base_d(comms), **one, "reports": [{"label": "R", "value": "r", "hosts": 1, "count": 1}]}
+    d1["kpis"].update(services=1, kev_cves=1, cves=1, issues=2, records=1, events=1)
+    d1["multi"].update(devices=1, hosts=1, combinations=1)
+    d1["cross"].update(devices=1, hosts=1, combinations=1)
+    found[f"the Executive report, {'communications' if comms else 'services'}"] = drawn(lambda d=d1: EXP.build(d, {}, m2))[1]
+for own in (True, False):
+    d1 = combo_d(**one, across={"multi": 1, "own": own, "patterns_total": 1, "patterns": [dict(PATTERNS[0], devices=1)]}, explained=[], notes=[])
+    found[f"the combination report, {'its own' if own else 'other'} reports"] = drawn(lambda d=d1: CP.build(d, CMETA))[1]
+import quarterly_pdf as QP  # noqa: E402
+qd = QP.QDoc({"quarter": "2099Q1", "platform_label": "Quarterly report", "audience": "management", "status": ("VALID", ""), "made": "m", "generated": "g", "selection": "s"})
+QP._advisory_tables(qd, qd.new_page("x"), "x", {"months": []}, {"per_month": {}, "sends": 1, "advisories": [1], "to": [1], "impact": {}, "orgs": {}}, False)
+found["the quarterly report"] = " ".join(qd.drawn)
+import re  # noqa: E402
+ok("one device, pattern, service, combination, advisory: in the singular", not (many := {k: sorted(set(re.findall(MANY, t))) for k, t in found.items() if re.search(MANY, t)})
+   and "1 send of 1 advisory to 1 recipient" in found["the quarterly report"] and "1 device" in found["the combination report, other reports"], many)
+raw = r"\{fmt\((?:[^{}]|\{[^{}]*\})*\)\} (?:different |other )?[A-Za-z]+s\b"
+left = {m.__name__: re.findall(raw, open(m.__file__, encoding="utf-8").read()) for m in (EXP, CP, QP, AP)}
+ok("…and no figure of these PDFs is written before a fixed plural (executive_pdf.units)", not any(left.values()), left)
+
+print("7. Words, badges and marks of the PDFs that misled (2026-12-24)")
+import time  # noqa: E402
+ISSUE = {"kind": "issue", "found": False, "offline": True, "title": "No definition yet", "text": "It has no definition yet."}
+said = [drawn(fn)[1] for fn in (lambda: RP.build(dict(SPEC, enrichment={"Open directory": ISSUE})), lambda: EXP.build(base_d(False), {"Open directory": ISSUE}, m2),
+                                lambda: CP.build(combo_d(explained=[("Open directory", ISSUE)], notes=[]), CMETA))]
+ok("an issue without a definition was never looked up: no PDF says that no source knows it", all("No definition yet" in s and "No source knows" not in s for s in said),
+   [("No definition yet" in s, "No source knows" in s) for s in said])
+ok("the sources of the cards are counted without a plural to get wrong", "Looking Glass definition: 2" in drawn(lambda: RP.build(dict(SPEC, enrichment={
+    n: {"curated": True, "title": n, "description": "d"} for n in ("one", "two")})))[1])
+
+
+def contrast(c):
+    """White words on this colour (WCAG 2)."""
+    lin = [v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4 for v in (c.red, c.green, c.blue)]
+    return 1.05 / (.2126 * lin[0] + .7152 * lin[1] + .0722 * lin[2] + .05)
+
+
+ok("every badge: white words on it readable (4.5 : 1 or more)", all(contrast(c) >= 4.5 for c in RP.KINDS.values()), {k: round(contrast(c), 1) for k, c in RP.KINDS.items()})
+ok("the painted boxes stand under the header line, as the tables do", RP.Painted(10, 10, None).hAlign == "CENTER")
+MARKS = {"CVE-2099-0009": {"kind": "cve", "found": True, "exploited": True, "description": "Affects **ALL** versions. The detail view shows more.",
+                           "kev": {"name": "N", "vendor": "Example", "product": "Example Gateway", "action": "Apply mitigations. See URL in Notes.", "date_added": "2026-01-05"}}}
+said = [drawn(fn)[1] for fn in (lambda: RP.build(dict(SPEC, enrichment=MARKS)), lambda: EXP.build(base_d(False), MARKS, m2),
+                                lambda: CP.build(combo_d(explained=list(MARKS.items()), notes=[]), CMETA))]
+flat = [" ".join(s.split()) for s in said]
+ok("a CVE's text without its source's ** marks, the detail view named as the platform's", all("**" not in s and "ALL versions" in s and "The platform's detail view" in s for s in flat),
+   [s[max(0, s.find("Affects")):][:90] for s in flat])
+ok("CISA's 'Notes': said where they are", all("CISA's Notes are in its catalog entry, see References." in s for s in flat))
+ok("vendor and product of one name: once", "(Example Gateway)" in flat[0] and "Example Example" not in flat[0])
+TWO = {**ATTACK, "source": "s", "mapped_with": "16.1", "licence": "Licence."}
+ok("a mapping older than the names shown says so; the same version is said once", "Mapped with ATT&CK v16.1; the names are those of v18.1." in " ".join(
+    RP.attack_groups([("x", {"attack": TWO})])[2]) and "names are those" not in " ".join(RP.attack_groups([("x", {"attack": {**TWO, "mapped_with": "18.1"}})])[2]))
+RP.MAX_ROWS = 3
+txt = drawn(lambda: RP.build(SPEC))[1]
+RP.MAX_ROWS = real_max
+ok("a list that is not complete does not call itself so alone", "The complete list: Devices calling sinkholes (the first 3 of 6)" in txt)
+txt = drawn(lambda: RP.build(dict(SPEC, columns=SPEC["columns"] + [["_attack", "MITRE ATT&amp;CK"]], enrichment={})))[1]
+ok("the last columns are named as they stand", "The last 3 columns give what each infection / category is, which sources know it and its MITRE ATT&amp;CK techniques." in txt)
+intro_ = getattr(RP.pdf_refs, "intro_text", lambda gs: "then the Shadowserver reports")      # the earlier code: one fixed sentence
+ok("References: only the parts that are there, and what a level is", "then the Shadowserver reports" not in intro_([{"kind": "name"}])
+   and "a report's level is" in intro_([{"kind": "name"}, {"kind": "reports"}]) and "A report's level is Shadowserver's own rating of that report." in txt)
+ok("...and a report no page is known for is named, not dropped", "No page is known for: No link." in txt)
+
+for k_, x_ in (("an unknown name", {"nosource": True, "text": "One."}), ("CVE-2099-0009", MARKS["CVE-2099-0009"])):
+    ok(f"a card is one piece, its last line never alone on the next page: {k_}", isinstance(RP.enrichment_block(k_, x_, "", RP.styles(), 700), RP.KeepTogether))
+
+print("8. The Executive report's drawing (2026-12-24)")
+d_ = base_d(True)
+txt = drawn(lambda: EXP.build(d_, {}, m2))[1]
+ok("the region list: a city named as its region is there, and what has no region is counted", "Greater Accra" in txt and "more city" not in txt and "Region not known: 1 device" in txt)
+rounds = []
+doc_ = EXP.Doc({"platform_label": "x", "scope": "s", "selection": "s", "day": "d", "cities": [], "tz": None, "generated_by": "t"})
+doc_.new_page("x")
+rect, circle = doc_.c.roundRect, doc_.c.circle
+doc_.c.roundRect = lambda x, y, w, h, r, **k: (rounds.append((h, r)), rect(x, y, w, h, r, **k))[1]
+doc_.steps(30, 400, 200, 92, [{"label": "2", "count": 900}, {"label": "3", "count": 9}, {"label": "4", "count": 0}], "devices")
+ok("a step for 0 has no bar, and a low one no corner larger than itself", len(rounds) == 3 + 2 + 1 and all(r <= h / 2 for h, r in rounds), rounds)
+rounds.clear()
+doc_.bar(30, 300, 100, 5.5, 0)
+ok("a bar for 0 is the empty track", len(rounds) == 1, rounds)
+dots, SPOTS[:] = [], []
+doc_.c.circle = lambda x, y, r, **k: (dots.append((x, y, r)), circle(x, y, r, **k))[1]
+doc_.area(30, 500, 400, 200, [1] * 12 + [900] + [1] * 11, 12, "Events")
+label = next(s for s in SPOTS if s[3].startswith("Peak "))
+ok("the peak's label stands clear of its dot, inside the card", label[2] - 7.6 * .22 >= dots[-1][1] + dots[-1][2] + 1 and label[2] + 7.6 < 500 - 30, (label, dots))
+SPOTS.clear()
+doc_.bars(30, 300, 230, [{"label": "x" * 60, "hosts": 9}])
+ok("a long word without a space stays beside its bar, never over it", all(doc_.c.stringWidth(t, doc_.F["r"], 8.4) <= 230 * .44 - 6 + .01 for _p, _x, _y, t in SPOTS if "x" in t), SPOTS)
+note = {"role": "Researcher/TI", "by": "Grace", "date": "2026-12-01", "text": "Seen twice."}
+txt = drawn(lambda: doc_.explanation(30, 500, 360, "n", {"curated": True, "title": "t", "notes": [note, dict(note)]}, "", True))[1]
+ok("a note saved twice is printed once on a card", txt.count("Seen twice.") == 1, txt)
+t0 = time.monotonic()
+for form in ("Looking Glass maps the report “" + "” to this technique:" * 8000, "MITRE CTID maps CVE-2099-0001 to this technique (" + "(" * 80000,
+             "MITRE CTID maps CVE-2099-0001 to this technique (" + "):" * 60000, "Shadowserver names the infection “" + "” this way (" * 12000):
+    for rx, _said in AP._WHY_FORMS:
+        rx.match(form)
+ok("the sentences of an advisory's techniques are read in time, however they are written", time.monotonic() - t0 < 2, f"{time.monotonic() - t0:.1f} s")
+
+EXP.Doc.text, EXP.Doc.bar, RP.P = _text, _bar, _P
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 if NOT_HERE and not fails:
     print("SKIPPED: not run here: " + "; ".join(NOT_HERE))

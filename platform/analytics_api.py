@@ -10,6 +10,7 @@ same order, and keeps every name defined here under its old name.
 _A = None          # the app module (app.py), set by install()
 from shares import count, pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
 import counting_keys as _ck  # noqa: E402  (the one counting rule: what reads as no network)
+import much_viewed  # noqa: E402
 import followup_signs  # noqa: E402  (the follow-up signs: the ONE function this window and the pattern window call)
 
 
@@ -239,7 +240,10 @@ def api_insight_drill():
     key = _view_key("drill", day, demo, kind, value, metric)
     out = dict(_VIEW.get(key, lambda: _drill_core(day, kind, value, metric, demo, beacons=key[4])))
     rows = out.get("rows", [])
-    out["rows"] = rows if _A.request.args.get("all") == "1" else rows[:_A.DRILL_LIMIT]   # all=1: CSV export
+    if _A.request.args.get("all") == "1":                                                 # CSV export
+        return _A.jsonify(out)
+    out["rows"] = rows[:_A.DRILL_LIMIT]
+    much_viewed.saw((r.get("ref") for r in out["rows"]), demo, ("map", day, "src_ip"))
     return _A.jsonify(out)
 
 
@@ -336,7 +340,7 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
         n_fu = sum(1 for r in rows if r["score"] >= 2)
         out.update(title="Source hosts, ranked for follow-up", row_kind="src_ip",
                    intro=f"{len(rows):,} source hosts. {n_fu:,} of them have stronger signs of compromise "
-                         "(several kinds of activity, several reports or several infections) and are listed first.",
+                         "(several kinds of activity, several reports, several infections, or regular beaconing with critical records) and are listed first.",
                    columns=cols("ip", "followup", "events", "infections", "reports", "city", "network", "interval", "first", "last"),
                    rows=rows)
     elif metric == "cross":
@@ -360,7 +364,7 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
         rows.sort(key=lambda r: (r["rhythm"] != "Regular", -r["events"]))
         reg = sum(1 for r in rows if r["rhythm"] == "Regular")
         out.update(title="Repeat behaviour of hosts", row_kind="src_ip",
-                   intro=f"{count(len(rows), 'host')} {'was' if len(rows) == 1 else 'were'} seen at least three times. {reg:,} repeat at a regular rhythm, "
+                   intro=f"{count(len(rows), 'host')} {'was' if len(rows) == 1 else 'were'} seen at three or more different times. {reg:,} repeat at a regular rhythm, "
                          "which points to automated beaconing or scripted attacks; they are listed first.",
                    columns=cols("ip", "interval", "rhythm", "events", "infections", "followup", "city", "network", "first", "last"),
                    rows=rows, empty="No host has been seen often enough (three times or more) to measure a rhythm yet.")

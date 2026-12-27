@@ -22,11 +22,8 @@
 # the programs, not against root: if the user running Looking Glass has passwordless sudo, it can read the file too.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-# LG_PYX: the folder for compiled Python of a python -I run (the platform's deploy/pycache.sh when it is beside;
-# else nothing compiled is read or written)
-for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [[ -n "$_p" ]] && [[ -f "$_p/deploy/pycache.sh" ]] && { . "$_p/deploy/pycache.sh"; break; }; done
-: "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
-: "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+# the folder for compiled Python of a python -I run: this account's own, else nothing compiled is read or written
+LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"
 [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 DEST_DIR=/etc/looking-glass
 DEST=$DEST_DIR/mongo-admin.env
@@ -77,7 +74,19 @@ fi
 # copies of .env (they can hold the administrator account) live in env_backups/ (folder 700, files 600), which the web
 # service's unit hides from it; one an earlier release left beside .env is moved there first, never deleted
 # (env_backups.py beside this script: the one writer of a copy of a secret, shared with the platform's deploy/)
-python3 -I -X "$LG_PYX" ./env_backups.py . ../platform ../threatmap || echo "WARNING: copies of .env beside it were not moved into env_backups/."
+# in the platform's folder too, once shared_files.py says that nobody but root and this account can change it: nothing is written in
+# another (the end of this script names the command that its own account runs there)
+folders=(.); left=""; said=0
+plat=$(python3 -I -X "$LG_PYX" shared_files.py --copies 2>&1) || said=$?
+if [[ ( "$said" = 0 || "$said" = 7 ) && "$plat" = /*/app.py && "$plat" != *$'\n'* && -f "$plat" ]]; then
+  if [[ "$said" = 0 ]]; then folders+=("${plat%/app.py}"); else left="${plat%/app.py}"; fi
+  plat="it is not the platform of this pipeline"
+fi
+for d in ../platform ../threatmap; do
+  [[ ! -d "$d" || "$d" -ef "${left:-${folders[-1]}}" ]] || echo "WARNING: $d is left as it is (${plat##*$'\n'}): a copy of .env there may hold the administrator password."
+done
+[[ -z "$left" ]] || echo "WARNING: $left is left as it is (another account can change it): a copy of .env there may hold the administrator password."
+python3 -I -X "$LG_PYX" ./env_backups.py "${folders[@]}" || echo "WARNING: copies of .env beside it were not moved into env_backups/."
 SRC=${1:-env_backups/.env.before-pipeline-account}
 [[ -f "$SRC" ]] || { echo "No $SRC here: nothing to store."; exit 1; }
 # a MONGO_ line as a .env holds it: KEY=value, with spaces around "=" and an "export " in front allowed (as
@@ -103,16 +112,11 @@ if ! "${SUDO[@]}" cat "$DEST" | cmp -s - "$tmp"; then echo "PROBLEM: $DEST does 
 echo "Stored in $DEST (root, mode 600): $("${SUDO[@]}" cat "$DEST" | login_check)"
 shred -u "$SRC" 2>/dev/null || rm -f "$SRC"
 echo "Removed $SRC. To see the administrator account again: sudo cat $DEST"
-# Older backups of .env made by the installer and the scripts (env_backups/.env.before-*) can hold the same password:
-# blank it there (the rest of each backup stays), here and in the platform folder next to it; and an old copy left in
-# data/ (data/.env.before-*; env_backups.py above has already moved such copies into env_backups/, so these only catch
-# a copy it had to leave). The same three folders env_backups.py is run on above, each in env_backups/ and data/;
-# only that name, nowhere wider; a symbolic link is never written through
-for f in ./env_backups/.env.before-* ../platform/env_backups/.env.before-* ../threatmap/env_backups/.env.before-* \
-         ./data/.env.before-* ../platform/data/.env.before-* ../threatmap/data/.env.before-*; do
-  [[ -f "$f" ]] && [[ ! -L "$f" ]] || continue
-  u=$(grep -E '^[[:space:]]*(export[[:space:]]+)?MONGO_USER[[:space:]]*=' "$f" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)
-  [[ "$u" = "$user" ]] && grep -qE '^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]' "$f" || continue
-  sed -i -E "s|^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=.*|# the administrator password was moved to $DEST (sudo cat it)\nMONGO_PASSWORD=|" "$f"
-  echo "Blanked the administrator password in the backup $f"
-done
+# Older backups of .env made by the installer and the scripts (env_backups/.env.before-*) can hold the same password: it is
+# blanked there (the rest of each backup stays), and in an old copy the move above had to leave in data/ (.env.before-*), in the
+# folders looked at above; only that name, nowhere wider, never through a link (env_backups.py)
+python3 -I -X "$LG_PYX" ./env_backups.py --blank "$user" "${folders[@]}" --moved || echo "WARNING: the copies of .env here were not looked at: they may hold the administrator password."
+if [[ -n "$left" ]]; then
+  echo "WARNING: old copies of .env in $left may still hold the administrator password until you run, as that folder's account:"
+  printf '  sudo -u %q python3 -I -X pycache_prefix=/dev/null/looking-glass-no-pycache %q --blank %q %q\n' "$(stat -c %U "$left")" "$left/deploy/env_backups.py" "$user" "$left"
+fi

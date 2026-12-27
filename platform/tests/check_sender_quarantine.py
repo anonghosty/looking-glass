@@ -22,6 +22,7 @@ import csv, hashlib, io, json, os, shutil, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
@@ -94,6 +95,9 @@ con = sqlite3.connect(str(PIPE / ".mail_state.sqlite"))
 con.execute("INSERT INTO mail_auth (key, at, from_domain, signer, result, reason, subject, files, action, alg, bits, selector) "
             "VALUES ('o1', (SELECT MAX(at) FROM mail_auth), 'sender-three.example', 'sender-three.example', 'permerror', "
             "'unsupported algorithm rsa-sha1', 'Summer sale', '', 'kept', '', 0, 'k1')")
+LEFT_OUT = "its files were not kept: made up. To get them, made up"      # as the pipeline writes it without room for them
+if "left_out" in {r[1] for r in con.execute("PRAGMA table_info(mail_auth)")}:
+    con.execute("UPDATE mail_auth SET left_out = ? WHERE key IN ('q1', 's1')", (LEFT_OUT,))
 con.commit(); con.close()
 
 users, sessions, roles = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["roles"]
@@ -224,6 +228,9 @@ try:
        str(r.status_code))
     r2 = c.get("/api/audit/sender/quarantine.csv", headers=H)
     ok("CSV: given to an administrator", r2.status_code == 200 and r2.mimetype == "text/csv", str(r2.status_code))
+    ok("files not kept for want of room: the page's list and the CSV say so, for those e-mails only",
+       [x["result"] for x in d.get("odd", []) if LEFT_OUT in x["action_label"]] == ["permerror"]
+       and [x[1] for x in csv.reader(io.StringIO(r2.data.decode("utf-8-sig"))) if any(LEFT_OUT in v for v in x)] == ["sender-one.example"] * 2)
     ex = [e for e in logged if e[0] == "audit_export" and "quarantine" in e[2]]
     ok("an audit entry per download, with who and what", len(ex) == 2 and ex[0][1] == AUDITOR and ex[0][2] == "sender quarantine pdf"
        and ex[1][1] == ADMIN and ex[1][2] == "sender quarantine csv" and "3 e-mail(s)" in ex[0][3], str(ex))
@@ -248,6 +255,14 @@ try:
 
     print("PDF: at most the newest 2,000 e-mails listed; the CSV every one (review 2026-11-29: no cap)")
     import sender_quarantine_pdf as SQ  # noqa: E402
+    told, p_ = [], SQ._p
+    SQ._p = lambda text, st: told.append(str(text)) or p_(text, st)
+    try:
+        SQ.build({"from": "2026-12-01", "to": "2026-12-23", "generated": "now", "by": "t", "rows": [], "keep_days": 1})
+    finally:
+        SQ._p = p_
+    told = " ".join(told)
+    ok("the PDF says how long the files are kept, without the setting's name", "keeps the files for 1 day and then purges them" in told and "QUARANTINE_KEEP_DAYS" not in told, told[:900])
     ok("the PDF lists at most 2,000 e-mails one by one", getattr(SQ, "PDF_MAX", None) == 2000, str(getattr(SQ, "PDF_MAX", None)))
     keep_max = getattr(SQ, "PDF_MAX", None)
     SQ.PDF_MAX = 2                                       # 3 quarantined e-mails, 2 listed: the cap without 2,001 rows

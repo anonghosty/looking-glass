@@ -3,8 +3,8 @@
 """The daily code check (r91): the installed code files against the release's fingerprints, inside the platform.
 
 Every release lists the SHA-256 of every file it ships, in platform/ and database/ (.release_fingerprints, written by
-the release builder through deploy/stale_files.py). Once a day (and a few minutes after each start, so after every
-update), this compares the code files of the platform's folder and, when it is found, the database pipeline's folder
+the release builder through deploy/stale_files.py). A few minutes after each start (so after every update), once more
+after the pipeline's next run, then every 24 hours (daily()), this compares the code files of the platform's folder and, when it is found, the database pipeline's folder
 (the code folders and exclusions of deploy/stale_files.py) with that list, and finds:
   changed   a listed file whose content is not what the release shipped
   unknown   a file in a code folder that the release does not list (added here)
@@ -60,6 +60,7 @@ from flask import g, jsonify, request
 import people
 import pipeline_link
 import reqjson
+from stored_text import visible, written_out
 
 STATE = "code_integrity.json"            # data/: the last check, its findings, what was audited, the "not ours" decisions
 SF_LOCAL = ".local_fingerprints"         # <platform>/: the region maps rebuilt by the two map tools (deploy/stale_files.py)
@@ -68,6 +69,7 @@ SYSTEM_USER = "looking-glass"
 FIRST_AFTER = 180                        # seconds after a start before the first check, and after the first warm-up:
 WARM_WAIT_MAX = 900                      # svcwarm4: the first check waits for the warm-up's first round, this long at most
 CHECK_EVERY = 24 * 3600                  # then once a day
+PIPELINE_LOOK_EVERY = 60                 # after a start: whether the pipeline has looked at its own files since (daily())
 KIND_TEXT = {"changed": "Changed: not what the release shipped", "unknown": "Not in the release: added here",
              "link": "Changed: a symbolic link or a second name, not a file as the release shipped it"}
 # a file kept as yours earlier that changed since
@@ -83,6 +85,7 @@ NOT_SERVICE = ("Looking Glass cannot change its own code (as intended: its code 
 REFUSE = "The code check is for administrators (permission 'settings')."
 _LOCK = threading.Lock()
 _SF = {}
+STARTED = time.time()                    # this process: the bell waits for the check that follows a start
 
 
 # ------------------------------------------------------------------------------------------------ reading
@@ -97,11 +100,23 @@ def stale_files(base):
     return _SF[path]
 
 
-def _read_json(path):
+class Unfinished(Exception):
+    """A check that ended with an error; st: the state as it stands now, which says so."""
+
+    def __init__(self, st):
+        super().__init__(st["problem"])
+        self.st = st
+
+
+def _read_json(path, shown=False):
+    """A file of data/ as a dict, or None; shown: its text visible()."""
     try:
         with open(path, encoding="utf-8") as fh:
-            d = json.load(fh)
-        return d if isinstance(d, dict) else None
+            text = fh.read()
+        d = json.loads(text)
+        if not isinstance(d, dict):
+            return None
+        return written_out(d, text) if shown else d
     except (OSError, ValueError):
         return None
 
@@ -283,7 +298,7 @@ def scan(base):
                     continue                           # a HIGH one kept earlier as ours is reported all the same
             path = os.path.join(folder, *rel.rstrip("/").split("/"))
             try:
-                sha = hashlib.sha256(b"folder\0" + rel.encode("utf-8")).hexdigest() if rel.endswith("/") \
+                sha = hashlib.sha256(b"folder\0" + os.fsencode(rel)).hexdigest() if rel.endswith("/") \
                     else SF.sha256_of(path)
             except OSError:
                 continue
@@ -304,6 +319,10 @@ def scan(base):
         pdir = None
     cc = pipeline_link.code_check(pdir) if pdir else None
     if cc is not None:
+        old = too_old(cc.get("at"), time.time())
+        if cc.get("problem") or old:                     # its last whole check is not today's
+            cc.update(checked=False, why=cc.get("problem") or old)
+            res["problem"] = res["problem"] or f"database: {cc['why']}"
         res["parts"]["database"] = {"checked": bool(cc.get("checked")), "why": cc.get("why") or "",
                                     "files": cc.get("files") or 0, "folder": str(pdir)}
         # the pipeline's own findings, kept as ours on the same terms as the folders above (the architect, H, and the
@@ -330,7 +349,7 @@ def link_finding(part, ln, listed, SF):
     data folder ("data": its own bell alert, the start goes on); words: SF.link_words, the one wording."""
     rel = ln["rel"]
     want = listed.get(rel) or ("" if not any(r.startswith(rel + "/") for r in listed) else "a folder of the release")
-    mark = (b"hardlink\0" + "\0".join(ln.get("twins") or []).encode("utf-8")) if ln.get("hard") \
+    mark = (b"hardlink\0" + os.fsencode("\0".join(ln.get("twins") or []))) if ln.get("hard") \
         else (b"special\0" + str(ln.get("special")).encode("utf-8")) if ln.get("special") \
         else (b"symlink\0" + os.fsencode(ln["target"]))
     return {"key": f"{part}/{rel}", "part": part, "rel": rel, "kind": "link", "sha256": hashlib.sha256(mark).hexdigest(),
@@ -411,7 +430,7 @@ def write_compiled_list(base, items, now):
     no time, so it stays the same for the same files)."""
     body = ("# Looking Glass code check: compiled Python beside the code\n"
             "# <sha256>  <path>, one line per file\n"
-            + "".join(f"{sha}  {key}\n" for key, sha in sorted(items))).encode("utf-8")
+            + "".join(f"{sha}  {key}\n" for key, sha in sorted(items))).encode("utf-8", "backslashreplace")
     sha = hashlib.sha256(body).hexdigest()
     d = os.path.join(base, "data", COMPILED_LIST_DIR)
     name = f"compiled-{sha}.txt"
@@ -452,9 +471,53 @@ def compiled_summary(keys):
 
 
 # ------------------------------------------------------------------------------------------------ the check
+def too_old(at, now):
+    """Why a last whole check of this time is not today's: two of them are missing ("" when none is, or not known)."""
+    if not isinstance(at, (int, float)) or now - at <= 2 * CHECK_EVERY:
+        return ""
+    return f"the last whole check was {int((now - at) // 86400)} days ago, at {_when(at)}"
+
+
+def _audit_whole(st, audit, now):
+    """The audit log's word on whether the check is whole: one entry when it first is not, at most one a day while that
+    goes on, one when it is again. st keeps the day of the last one (the caller writes it); True when one was written.
+    An entry that cannot be written stops nothing: the page and the bell say it all the same."""
+    problem, said, day = st.get("problem") or "", st.get("unfinished_said") or "", _when(now)[:10]
+    if said == (day if problem else ""):
+        return False
+    try:
+        audit.add("code_integrity_unfinished" if problem else "code_integrity_finished", user=SYSTEM_USER,
+                  target="the daily code check", detail=problem or f"finished whole again; not whole before, last said {said}")
+    except Exception:                        # noqa: BLE001  (tried again by the next check)
+        return False
+    st["unfinished_said"] = day if problem else ""
+    return True
+
+
 def check(base, audit, now=None):
-    """Scan, write each new finding (path + SHA-256) to the audit log once, keep the state; returns the state."""
+    """The check; the state. One that ends with any error is written into the state as not finished (the last whole
+    one's findings and time stay), so the page and the bell say it, and raises Unfinished."""
     now = now or time.time()
+    try:
+        return _check(base, audit, now)
+    except Exception as e:                   # noqa: BLE001  (said, and raised again)
+        with _LOCK:
+            st = state(base)
+            last = _when(st["at"]) if isinstance(st.get("at"), (int, float)) else ""
+            st.update(checked=False, tried=now, why="the last check could not finish",
+                      problem=(f"the check of {_when(now)[:10]} could not finish ({type(e).__name__}); "
+                               + (f"the last whole check was at {last}, and what it found stays listed" if last
+                                  else "no check has finished yet")))
+            _audit_whole(st, audit, now)
+            try:
+                _write_json(os.path.join(base, "data", STATE), st)
+            except OSError:                  # a full disk: too_old() says it later
+                pass
+        raise Unfinished(st) from e
+
+
+def _check(base, audit, now):
+    """Scan, write each new finding (path + SHA-256) to the audit log once, keep the state; returns the state."""
     path = os.path.join(base, "data", STATE)
     with _LOCK:
         res = scan(base)
@@ -516,7 +579,7 @@ def check(base, audit, now=None):
                                      "; the release does not ship this file")))
                 audited.add(mark)
         for why in ([f"the record was refused: {loc['refused']}"] if loc["refused"] else []) + loc["problems"]:
-            mark = "local-bad|" + hashlib.sha256(why.encode("utf-8")).hexdigest()[:24]
+            mark = "local-bad|" + hashlib.sha256(os.fsencode(why)).hexdigest()[:24]
             if mark not in audited:
                 audit.add("code_integrity_local_ignored", user=SYSTEM_USER, target=f"platform/{SF_LOCAL}",
                           detail=f"not accepted: {why}")
@@ -581,11 +644,13 @@ def check(base, audit, now=None):
                 _write_json(os.path.join(base, "data", APPROVED), ap)
                 audit.add("code_integrity_approval_dropped", user=SYSTEM_USER, target=f"{len(gone)} file(s)",
                           detail="kept as ours earlier, now exactly as the release ships them: " + ", ".join(gone[:40]))
-        st.update(at=now, checked=res["checked"], why=res["why"], problem=res["problem"], findings=res["findings"],
+        st.update(at=now, tried=now, checked=res["checked"], why=res["why"], problem=res["problem"], findings=res["findings"],
                   local=loc, no_lists=list(res.get("no_lists") or []),
                   parts={k: {x: v[x] for x in ("checked", "why", "files")} for k, v in res["parts"].items()},
                   audited=sorted(audited))
         _write_json(path, st)
+        if _audit_whole(st, audit, now):
+            _write_json(path, st)
         try:                                 # the pipeline's content check of shared/, once a day with this one
             import pipeline_secrets
             pipeline_secrets.daily(base, audit, now)
@@ -626,7 +691,7 @@ def _unmark(base, keys):
 
 def bell(base, now=None):
     """The administrators' alert while findings stand (and when the list cannot be trusted), for system_alerts.Alerts."""
-    st = state(base)
+    st = _read_json(os.path.join(base, "data", STATE), shown=True) or {}
     out = []
     fs = [f for f in st.get("findings") or [] if isinstance(f, dict) and f.get("key")]
     at = float(st.get("at") or now or time.time())
@@ -762,11 +827,14 @@ def bell(base, now=None):
                              "release ships these lists; install or update from a release (the guided installer or "
                              "Settings → Update), then check the installation with deploy/verify_install.py --fetch."),
                     "at": at, "link": "/security#cardCode", "perms": ("settings",)})
-    if st.get("problem"):
-        out.append({"key": "code-integrity-refused:" + hashlib.sha256(str(st["problem"]).encode()).hexdigest()[:16],
+    # after a start the first check follows within minutes: until then an old one is not news
+    waits = time.time() - STARTED < FIRST_AFTER + WARM_WAIT_MAX
+    problem = st.get("problem") or ("" if waits else too_old(st.get("at"), now or time.time()))
+    if problem:
+        out.append({"key": "code-integrity-refused:" + hashlib.sha256(str(problem).encode()).hexdigest()[:16],
                     "problem": True, "title": "The daily code check could not run",
-                    "text": f"{st['problem']}. Check the installation with deploy/verify_install.py --fetch.",
-                    "at": at, "link": "/security#cardCode", "perms": ("settings",)})
+                    "text": f"{problem}. Check the installation with deploy/verify_install.py --fetch.",
+                    "at": float(st.get("tried") or at), "link": "/security#cardCode", "perms": ("settings",)})
     return out
 
 
@@ -801,7 +869,44 @@ def quarantine_command(base, part, folder, rel):
     """The command an administrator runs on the server, as themselves (the service cannot change its own code): it
     moves <folder>/<rel> to <folder>/backups/quarantine-<time>/<rel>, never deleting it (deploy/verify_install.py)."""
     tool = os.path.join(os.path.abspath(base), "deploy", "verify_install.py")
-    return " ".join(shlex.quote(x) for x in ("python3", tool, "--folder", folder, "--part", part, "--quarantine", rel))
+    return stale_files(base).quarantine_command(tool, folder, part, rel)
+
+
+def pipeline_checked_at(base):
+    """When the pipeline last looked at its own files (shared/code_check.json); 0: not yet, None: it writes no such file."""
+    try:
+        pdir = pipeline_link.find_dir(base)
+        part = pipeline_link.code_check(pdir) if pdir else None
+        return None if part is None else int(part.get("at") or 0)
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def daily(run, pipeline_at, first=FIRST_AFTER, log=None, pause=time.sleep, clock=time.time):
+    """The service's checks, for as long as it runs: one after the start, then one every 24 hours. What the start's check says
+    of the pipeline's files is from before the start (an update changes both); so one more check, never a second one,
+    follows the first time the pipeline has looked at them since."""
+    started, more = clock(), True
+    pause(first)
+    if first:
+        after_warmup(log)
+    while True:
+        at = pipeline_at()                         # before the check: what comes while it runs is not in it
+        more = more and at is not None and at <= started
+        try:
+            run()
+        except Exception:                          # noqa: BLE001  (logged; tried again at the next check)
+            if log:
+                log.exception("code check failed")
+        left = CHECK_EVERY
+        while left > 0:
+            step = PIPELINE_LOOK_EVERY if more else left
+            pause(step)
+            left -= step
+            if more and (pipeline_at() or 0) > started:
+                more, left = False, 0
+                after_warmup(log)
+
 
 def after_warmup(log=None, most=WARM_WAIT_MAX):
     """svcwarm4 (d): the first check reads every code file (its hashing holds the interpreter beside the requests); it
@@ -814,7 +919,7 @@ def after_warmup(log=None, most=WARM_WAIT_MAX):
     while loader_gate.busy() and time.monotonic() - t0 < most:
         time.sleep(1.0)
     if log:
-        log.warning("code check: the first check starts %.0fs after its start delay (after the first warm-up)",
+        log.warning("code check: starts after %.0fs of waiting for the first warm-up and the day loads",
                     time.monotonic() - t0)
 
 # ------------------------------------------------------------------------------------------------ the routes
@@ -824,26 +929,12 @@ def install(app, ctx):
     base, hp, audit = ctx["base_dir"], ctx["has_perm"], ctx["audit"]
     log = ctx.get("logger")
 
-    first = [FIRST_AFTER]
-
-    def loop():
-        time.sleep(first[0])
-        if first[0]:
-            after_warmup(log)
-        while True:
-            try:
-                check(base, audit)
-            except Exception:              # noqa: BLE001  (logged; tried again at the next check)
-                if log:
-                    log.exception("code check failed")
-            time.sleep(CHECK_EVERY)
-
     if ctx.get("serving"):
         # at the start: the links only (no file is read; a few milliseconds). A link found makes the full check run
         # now rather than after FIRST_AFTER, so its audit entry and the bell follow within seconds
-        if start_links(base, log):
-            first[0] = 0
-        threading.Thread(target=loop, daemon=True, name="code-check").start()
+        first = 0 if start_links(base, log) else FIRST_AFTER
+        threading.Thread(target=lambda: daily(lambda: check(base, audit), lambda: pipeline_checked_at(base), first, log),
+                         daemon=True, name="code-check").start()
 
     def me():
         return (getattr(g, "user", None) or {}).get("user", "")
@@ -864,19 +955,21 @@ def install(app, ctx):
                 kt = ("HIGH: " if f.get("high") else "") + f"{kt} ({link_text(f)})"
             elif is_shadowing(f):
                 kt = f"HIGH: {f.get('why') or 'compiled Python imported in place of a module'}; {kt}"
-            fs.append({"key": f["key"], "kind": f["kind"], "kind_text": kt, "high": bool(f.get("high")),
+            fs.append({"key": visible(f["key"]), "kind": f["kind"], "kind_text": visible(kt), "high": bool(f.get("high")),
                        "compiled": is_compiled(f), "listed": f["key"] in listed, "kept_before": again,
                        "landed": landed(f, shas),
                        "sha256": f["sha256"], "expected": f.get("expected", ""), "former": bool(f.get("former")),
                        "first_seen": _when(f.get("first_seen")),
                        "decided": {"by": d.get("by", ""), "at": _when(d.get("at")), "command": d.get("command", "")} if d else None})
-        changed_again = {x["key"] for x in fs if x["kept_before"]}
-        return {"checked": bool(st.get("checked")), "why": st.get("why", ""), "problem": st.get("problem", ""),
+        changed_again = {x["key"] for x in fs if x["kept_before"]}      # as shown
+        old = "" if st.get("problem") else too_old(st.get("at"), time.time())
+        return {"checked": bool(st.get("checked")) and not old, "why": old or st.get("why", ""),
+                "problem": st.get("problem") or old,
                 "at": _when(st.get("at")), "parts": st.get("parts") or {}, "findings": fs,
                 "approved": len(ap_now), "guide": GUIDE,
                 # what was kept as ours stays visible (the architect: approved must not mean invisible); who and when
                 # are in the audit log (code_integrity_approved). A file changed again since is listed above instead
-                "approved_list": [{"key": k, "sha256": v} for k, v in sorted(ap_now.items()) if k not in changed_again],
+                "approved_list": [{"key": k, "sha256": v} for k, v in sorted(visible(ap_now).items()) if k not in changed_again],
                 "not_service": NOT_SERVICE,
                 "quarantine_run": quarantine_run_commands(base),
                 "local": local_view(st.get("local")),
@@ -888,7 +981,7 @@ def install(app, ctx):
         bell's link leads here (the maintainer, 2026-12-02). File names and reasons only, never a file's content."""
         try:
             import pipeline_secrets
-            return [{"title": a["title"], "text": a["text"], "since": _when(a.get("at"))} for a in pipeline_secrets.bell(base)]
+            return [{"title": visible(a["title"]), "text": visible(a["text"]), "since": _when(a.get("at"))} for a in pipeline_secrets.bell(base)]
         except Exception:                            # noqa: BLE001  (never break the card over this)
             return []
 
@@ -910,8 +1003,15 @@ def install(app, ctx):
         file is no longer flagged or has changed since."""
         key, sha = str(body.get("key") or ""), str(body.get("sha256") or "")
         st = check(base, audit)
-        f = next((x for x in st.get("findings") or [] if x["key"] == key and x["sha256"] == sha), None)
+        f = next((x for x in st.get("findings") or [] if visible(x["key"]) == key and x["sha256"] == sha), None)
         return f, st
+
+    @app.errorhandler(Unfinished)
+    def unfinished(e):
+        """Any route whose check could not finish: said, with the list as it stands."""
+        if log:
+            log.error("code check failed", exc_info=e)
+        return jsonify(error=f"{e}.", **view(e.st)), 500
 
     @app.route("/api/admin/code-check")
     def api_code_check():
@@ -919,7 +1019,10 @@ def install(app, ctx):
             return jsonify(error=REFUSE), 403
         st = state(base)
         if not st or moved_since(st):                 # never checked yet (just started), or a marked file has left: now
-            st = check(base, audit)
+            try:
+                st = check(base, audit)
+            except Unfinished as e:                   # the card says it
+                st = e.st
         return jsonify(**view(st))
 
     def moved_since(st):
@@ -967,7 +1070,7 @@ def install(app, ctx):
                            **view(st)), 409
         import password_policy                       # the one password re-check
         bad = password_policy.check_own_password(ctx, "code_integrity_password_failed",
-                                                 f"Security → Code check: wrong password (keeping {f['key']})")
+                                                 f"Security → Code check: wrong password (keeping {visible(f['key'])})")
         if bad:
             return bad
         u = me()
@@ -1001,7 +1104,7 @@ def install(app, ctx):
                            **view(st)), 409
         import password_policy
         bad = password_policy.check_own_password(ctx, "code_integrity_password_failed",
-                                                 f"Security → Code check: wrong password (not ours: {f['key']})")
+                                                 f"Security → Code check: wrong password (not ours: {visible(f['key'])})")
         if bad:
             return bad
         folder = named_folders(base).get(f["part"])
@@ -1035,12 +1138,13 @@ def install(app, ctx):
         body = reqjson.body()
         key = str(body.get("key") or "")
         st = state(base)
+        key = next((k for k in st.get("decided") or {} if visible(k) == key), key)      # the name the page shows
         if not isinstance((st.get("decided") or {}).get(key), dict):
             return jsonify(error="That file is not marked \"not ours\" (or it was already taken back): look again.",
                            **view(st)), 409
         import password_policy
         bad = password_policy.check_own_password(ctx, "code_integrity_password_failed",
-                                                 f"Security → Code check: wrong password (undo not ours: {key})")
+                                                 f"Security → Code check: wrong password (undo not ours: {visible(key)})")
         if bad:
             return bad
         u = me()
@@ -1083,7 +1187,7 @@ def install(app, ctx):
         body = reqjson.body() or {}
         want = {str(k): str(v) for k, v in body["files"].items()} if isinstance(body.get("files"), dict) else None
         if want is not None:                         # only what the dialog listed, at the SHA-256 it showed
-            todo = [f for f in todo if want.get(f["key"]) == f["sha256"]]
+            todo = [f for f in todo if want.get(visible(f["key"])) == f["sha256"]]
         if not todo:
             return jsonify(error="No added file is flagged now (or each one changed since the list was shown): look again.",
                            **view(st)), 409
@@ -1136,7 +1240,7 @@ def install(app, ctx):
         want = {str(k): str(v) for k, v in body["files"].items()} if isinstance(body.get("files"), dict) else None
         if want is None:                             # the page always sends the list it showed: nothing blind
             return jsonify(error="The list of files was not sent: look again.", **view(st)), 400
-        todo = [f for f in todo if want.get(f["key"]) == f["sha256"]]
+        todo = [f for f in todo if want.get(visible(f["key"])) == f["sha256"]]
         if not todo:
             return jsonify(error="No compiled file is waiting to be marked now (or each one changed since the list was "
                                  "shown): look again.", **view(st)), 409
@@ -1189,7 +1293,7 @@ def install(app, ctx):
         want = {str(k): str(v) for k, v in ((reqjson.body() or {}).get("files") or {}).items()} \
             if isinstance((reqjson.body() or {}).get("files"), dict) else None
         if want is not None:                         # only what the dialog listed, at the SHA-256 it showed
-            todo = [f for f in todo if want.get(f["key"]) == f["sha256"]]
+            todo = [f for f in todo if want.get(visible(f["key"])) == f["sha256"]]
         if not todo:
             return jsonify(error="No changed file is waiting now (or each one changed since the list was shown): look again.",
                            **view(st)), 409

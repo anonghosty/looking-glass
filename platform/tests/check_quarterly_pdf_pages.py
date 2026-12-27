@@ -133,5 +133,17 @@ for fn in ("def table", "def notes"):
     body = body[:body.index("\n    def ", 10)] if "\n    def " in body[10:] else body
     ok(f"{fn[4:]}() asks whether it is at a page's top through fresh(), not a fixed height alone", "self.fresh(y)" in body)
 
+print("5. Plain words (2026-12-24)")
+import quarterly as Q  # noqa: E402
+named = Q.infection_name(Q.infection_key({}, "event4_sinkhole_http", "communication"), {})
+ok("a row without an infection is never counted under its report's name as if that were one", named.startswith("No infection named (") and named.endswith(")"), named)
+told = open(Q.__file__, encoding="utf-8").read()
+told = told[told.index("def guards("):]
+told = [ln for ln in told[:told.index("\ndef ", 10)].splitlines() if ln.strip().startswith(("ok(\"", "ok(f\""))]
+ok("the accuracy checks are named in plain words (no count_documents, no <=)", len(told) >= 6 and not [ln for ln in told if "count_documents" in ln.split("\", ")[0] or "<=" in ln.split("\", ")[0]], told)
+pages23 = src[src.index("d.new_page(\"Reports and networks\")"):src.index("d.new_page(\"Where and what\")")]
+ok("that each card has its own scale is said once, on the first of the two pages with cards side by side, for both",
+   src.count("OWN_SCALE,") == 1 and "d.text(M, 36, OWN_SCALE" in pages23 and QP.OWN_SCALE.startswith("Here and on the next page, each card's bars "), QP.OWN_SCALE)
+
 print(f"\n{checks - len(fails)} of {checks} quarterly PDF page checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

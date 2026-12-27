@@ -7,7 +7,7 @@
 - the researcher's answers, the latest day and every single and pair tick of a pattern: no address, no host field,
   no per-address label, no count from 1 to 4 anywhere; shared addresses as counts per network at the floor (the
   maintainer, 2026-12-08: "a count like how the device principle is");
-- the analyst's answer: the shared addresses themselves, with names, hours and ports; the hosts of a pattern;
+- the analyst's answer: the shared addresses themselves, with names, hours and ports, and no other address;
 - a bad id, too many ticks, a tick that is not an item: refused; an LG-O code opens its pattern.
 DB-free. Run from the platform's folder: .venv/bin/python tests/check_hostpat_routes.py
 """
@@ -258,7 +258,10 @@ ok("...and their network's name", all(s["network"].startswith("AS") for s in sh)
 pa = get("analyst", f"/api/intel/patterns/{pat['pattern']}?tick=rep%3Ascan_ssh").get_json()
 ok("NEGATIVE (E1): scan_ssh, not in the shown set, keeps no host", pa["total"] == 0, pa)
 pt = get("analyst", f"/api/intel/patterns/{pat['pattern']}?tick=rep%3Ascan_telnet").get_json()
-ok("a tick of a shown issue keeps the analyst's 7 a day (5 + 2)", pt["total"] == 21 and all(len(h) == 7 for h in pt["days"].values()), pt)
+ok("a tick of a shown issue keeps the analyst's 7 a day (5 + 2)", pt["total"] == 21 and list(pt["days"].values()) == [7] * 3, pt)
+sent = set(IPV4.findall(json.dumps(ja)))
+ok("no address but the abnormal issue counts' own, as the page shows no other", sent == {s["ip"] for s in sh}, f"{len(sent)} sent, {len(sh)} shown")
+ok("...and none in one pattern's answer", not IPV4.findall(json.dumps(pt)), len(set(IPV4.findall(json.dumps(pt)))))
 ok("the findings, one per pattern at the floor, persistent first", [f["kind"] for f in ja["findings"]["pattern"]] == ["pattern"] * 3
    and all(len(f["days"]) == 3 for f in ja["findings"]["pattern"]), ja["findings"]["pattern"])
 

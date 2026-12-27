@@ -25,6 +25,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,7 @@ esac; exit 1''',
     "apt-cache": r'''w=Installationskandidat; [ "${LC_ALL:-}" = C ] && w=Candidate; echo "caddy:"; echo "  Installed: x"; echo "  $w: ${CAND:-(none)}"''',
     "apt-get": r'''echo "apt-get $*" >> "$T/calls.log"; case "$*" in *only-upgrade*) [ -n "${NEW_VER:-}" ] && echo "$NEW_VER" > "$T/caddy.ver" ;; esac; exit 0''',
     "sleep": "exit 0",
+    "chgrp": r'''echo "chgrp $*" >> "$T/calls.log"; exit 0''',
     "curl": r'''echo "curl $*" >> "$T/calls.log"; [ -n "${FAIL_CURL:-}" ] && exit 7; exit 0''',
 }
 
@@ -192,6 +194,46 @@ def main():
         ok("a Caddyfile someone else wrote: refused, left as it was", rc != 0 and "was not written by Looking Glass" in out
            and read(p["conf"]) == mine, out[-300:])
 
+        T, P, s = box(); cleanup.append(T)
+        logs = os.path.join(T, "var", "log", "looking-glass-caddy")
+        rc, out = run(T, s, *setup_args(P))
+        ok("the log's folder: for Caddy and the installation's own group, whose files take that group", rc == 0
+           and stat.S_IMODE(os.stat(logs).st_mode) == 0o2750 and "cannot show the visitors" not in out, (oct(os.stat(logs).st_mode), out[-300:]))
+        with open(os.path.join(T, "stub", "getent"), "w") as f:
+            f.write('#!/bin/bash\n[ "$1" = group ] && echo "made-up:x:1:somebody-else"\nexit 0\n')
+        rc, out = run(T, s, "sync", "--project", P)
+        ok("…other accounts are in that group: closed again to all but Caddy, and said", rc == 0
+           and stat.S_IMODE(os.stat(logs).st_mode) == 0o700 and "cannot show the visitors: other accounts are in the group" in out, (oct(os.stat(logs).st_mode), out[-300:]))
+        for f in ("requests.log", "requests-made-up.log", "other.txt"):
+            open(os.path.join(logs, f), "w").close()
+        os.symlink(os.path.join(T, "calls.log"), os.path.join(logs, "a-link.log"))
+        os.link(os.path.join(logs, "other.txt"), os.path.join(logs, "a-second-name.log"))
+        given = [c for c in (read(os.path.join(T, "calls.log")) or "").splitlines() if c.startswith("chgrp ")]
+        with open(os.path.join(T, "stub", "getent"), "w") as f:
+            f.write("#!/bin/bash\nexit 0\n")
+        src, setting = read(s), os.path.join(T, "protected_hardlinks")
+        with open(s, "w") as f:
+            f.write(src.replace("/proc/sys/fs/protected_hardlinks", setting))
+        with open(setting, "w") as f:
+            f.write("0\n")
+        rc, out = run(T, s, "sync", "--project", P)
+        ok("…that account has left the group, but the kernel lets accounts link to files of others: the log files are left, and said", rc == 0
+           and "chgrp " not in (read(os.path.join(T, "calls.log")) or "") and "fs.protected_hardlinks is not 1" in out, out[-300:])
+        with open(setting, "w") as f:
+            f.write("1\n")
+        rc, out = run(T, s, "sync", "--project", P)
+        given_now = [c.split() for c in (read(os.path.join(T, "calls.log")) or "").splitlines() if c.startswith("chgrp ")][len(given):]
+        ok("…with the kernel's usual setting: open again, the log files made meanwhile too, no link and nothing else", rc == 0 and not given
+           and stat.S_IMODE(os.stat(logs).st_mode) == 0o2750 and len(given_now) == 1 and given_now[0][:4] == ["chgrp", "-h", "--", str(os.stat(P).st_gid)]
+           and sorted(given_now[0][4:]) == [os.path.join(logs, f) for f in ("requests-made-up.log", "requests.log")],
+           (oct(os.stat(logs).st_mode), given, given_now, out[-300:]))
+        T, P, s = box(); cleanup.append(T); p = paths(T)
+        elsewhere = os.path.join(T, "elsewhere"); os.mkdir(elsewhere, 0o755)
+        os.symlink(elsewhere, os.path.join(T, "var", "log", "looking-glass-caddy"))
+        rc, out = run(T, s, *setup_args(P))
+        ok("…a link in its place: refused, what it points to as it was, nothing of ours left", rc != 0 and "is a link: move it aside" in out
+           and stat.S_IMODE(os.stat(elsewhere).st_mode) == 0o755 and not ours_left(T), (ours_left(T), out[-300:]))
+
         print("2. sync")
         T, P, s = box(); cleanup.append(T); p = paths(T)
         old_site(T, P)
@@ -234,6 +276,7 @@ def main():
         rc, out = run(T, s, "update", NEW_VER="2.11.9")
         ok("the right key: Caddy updated (says from which version to which), restarted",
            rc == 0 and "Caddy updated: 2.10.0 -> 2.11.9" in out and "systemctl restart caddy" in (read(os.path.join(T, "calls.log")) or ""), out[-500:])
+        ok("…its hardening too: the log's folder is open to Caddy", "/var/log/looking-glass-caddy" in (read(p["dropin"]) or ""), read(p["dropin"]))
         ok("…and the Caddyfile written again as this version writes it (the cap, tls_trust_pool)", capped(read(p["conf"])), (read(p["conf"]) or "")[-500:])
         ok("…and the automatic-updates file it had not (status's advice for 'OFF' is to run update)", os.path.isfile(p["autoupd"]))
 

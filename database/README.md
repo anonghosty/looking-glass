@@ -33,10 +33,10 @@ shadowserver check              # verify the whole setup
 shadowserver help               # all commands (man shadowserver: the full manual)
 ```
 
-Requirements: Ubuntu 24.04 or later (Desktop or Server; on the computer, in a virtual machine or on WSL 2) with
-systemd (on WSL: `/etc/wsl.conf` → `[boot] systemd=true`), Python 3.12, 3.13 or 3.14, an x86_64 or aarch64 processor,
+Requirements: Ubuntu 24.04 LTS or 26.04 LTS, [never an interim release](../docs/INSTALLATION.md#what-you-need), with
+systemd (on WSL: `/etc/wsl.conf` → `[boot] systemd=true`), Python 3.12 or 3.14, an x86_64 or aarch64 processor,
 internet access, sudo rights for `deploy`, and a mailbox that receives your Shadowserver reports (sign up for free at
-https://www.shadowserver.org/what-we-do/network-reporting/). `deploy.sh` refuses anything else before installing.
+https://www.shadowserver.org/what-we-do/network-reporting/). `deploy.sh` checks system, Python and processor first.
 
 Python libraries come only from `requirements.lock`, each file checked against its sha256 (`safe_libraries.py`; the
 platform's docs/INSTALLATION.md, "The libraries").
@@ -81,21 +81,21 @@ go to `sorting_backup/<service>/`, replacing an older copy (`<number>`: your CSI
 `-netblock` or `-domain` instead of `-geo`: reports without an IP address usually come through a domain filter. With
 the default suffix, a name this does not take loads under the type the API listed for that file, or under a known type
 followed by `-` and any last word (`-ip`, `-rhost`; not after `-geo` and the like; logged); other names: set `REPORT_SUFFIX`. The rest of a zip goes to
-`unzipped_backup/<zip name>/`; corrupt zips are deleted; report CSVs that arrived unzipped are sorted the same way.
+`unzipped_backup/<zip name>/`; corrupt zips are deleted; loose CSVs are sorted, a Special Report sent again where MongoDB lists it.
 
 **Special reports** (`YYYY-MM-DD-special[-<name>]-...`, dated the day shared, times often 00:00) load into their own
 collection, `special_<name>` (`special` without a name; hyphens become underscores). The platform never replays them or counts
-them in a day's totals or the Executive 7-day comparison; it lists them apart on its intro page.
+them in a day's totals or the Executive 7-day comparison; its intro page lists them apart.
 
 **Step 3, load.** New files load in 6 worker processes, biggest first. Each CSV row becomes one document; duplicate
-rows in a file are dropped, and the unique index rejects rows already stored. If the e-mail step fails, the run still sorts and loads what is on disk.
+rows in a file are dropped, and the unique index rejects rows already stored. If the e-mail step fails, what is on disk is still sorted and loaded.
 
 **Step 4, the quarterly purge.** After loading, every run checks whether a purge is due (`quarterly_purge.py`). It is
 **off** until an administrator turns it on (Settings → Quarterly). When it runs, what it deletes, refuses and records, and
 confirming it here each quarter: [OPERATIONS.md](../docs/OPERATIONS.md#the-quarterly-report-and-the-purge). Only
 collections with the row index starting with `filename` are touched. Files dated before the cutoff are not loaded again;
 `SORTED_KEEP_DAYS` removes their sorted copies. The pipeline's `quarterly_purge_status.json` is
-owner-only. A forged permit can only start the purge the rules allow, on their day.
+owner-only.
 
 ---
 
@@ -106,6 +106,8 @@ After `./deploy.sh`, `shadowserver` works from any folder, with tab completion. 
 
 ### `shadowserver run [options]`: run the pipeline
 
+Start it as the pipeline's account, without sudo.
+
 | Option | Meaning | Default |
 |---|---|---|
 | `--stage all` | e-mail → unzip/sort → load | ✔ |
@@ -113,7 +115,7 @@ After `./deploy.sh`, `shadowserver` works from any folder, with tab completion. 
 | `--stage load` | only load `sorting_backup/` into MongoDB | |
 | `--days N` | pull e-mails from the last `N` days | `EMAIL_DAYS`, else 7 |
 | `--workers N` | parallel loader processes (~100 to 200 MB RAM each) | `WORKERS` = 6 |
-| `-q`, `--quiet` | summary lines only (used by the schedule) | |
+| `-q`, `--quiet` | summary lines only | |
 | `-v`, `--verbose` | also attachments already saved, plus debug info | |
 | `--check` | run the setup checks and exit | |
 | `--env-file PATH` | use another settings file | `./.env` |
@@ -142,16 +144,15 @@ Schedule:      every day at 06:30 (shadowserver schedule off to remove)
 
 `OK` / `WARN` / `FAIL` for MongoDB (installed, running, memory, `/etc/mongod.conf` localhost-only with login), the
 pipeline (`.env` mode 600 and complete, packages, data folders, free memory, MongoDB login, cache size), the data
-(unique indexes, document structure, row total, unloaded folders, interrupted loads), a real read-only IMAP login and
-the schedule. Exit code 1 if any check fails. No sudo.
+(unique indexes, document structure, row total, unloaded folders, Special Reports listed twice, interrupted loads), a
+real read-only IMAP login and the schedule. Exit code 1 if any check fails. No sudo.
 
 ### Other commands
 
 - `shadowserver logs [-f] [N]`: the last `N` lines (default 40) of the newest log; `-f` follows it (Ctrl-C stops
   following, not the run).
 - `shadowserver schedule [HH:MM | off | show]`: see [section 5](#5-scheduling-the-runs).
-- `shadowserver help` · `man` · `version`: short help, the full manual (also `man shadowserver`), the version and
-  project folder.
+- `shadowserver help` · `man` · `version`: short help, the full manual, the version and project folder.
 - `shadowserver deploy [options]`: install or update everything (sudo); safe to repeat.
 
 | `deploy` option | Meaning |
@@ -227,14 +228,15 @@ All settings are in `.env` in the project folder, mode `600` (it holds the passw
 | `IMAP_FOLDER` | folder to read (every message in it is read; best one for Shadowserver only) | `inbox` |
 | `IMAP_TLS_CA_FILE` | the certificate file (PEM) of a mail server with its own certificate or authority: that file alone is trusted, name and dates still checked | none |
 | `IMAP_ACCEPT_EXPIRED_CERT` | `yes` accepts the mail server's expired certificate; only for a pipeline on another computer, not recommended ([docs/MAIL_SETUP.md](../docs/MAIL_SETUP.md), D) | off |
-| `MAIL_AUTH` | sender check (section 13): `log` records DKIM results; `enforce` also holds back reports that fail; `off` | `log` |
+| `MAIL_AUTH` | sender check (section 13): `log` records DKIM results; `enforce` holds back reports that fail; `off` | `log` |
 | `SHADOWSERVER_API_KEY` / `SHADOWSERVER_API_SECRET` | report API key and secret, saved from Settings → Workers | none |
 | `SHADOWSERVER_API_URL` | report API address, `https://` only; redirects never followed | `https://transform.shadowserver.org/api2/` |
 | `REPORT_API_LIST_LIMIT` | most reports in one day's list (100 to 100000); reaching it is warned about | `5000` |
-| `PLATFORM_DIR` | where the platform is when not beside the pipeline (`../platform` or `../threatmap`); each run applies its Settings → Workers requests | none |
-| `MAIL_AUTH_DOMAIN` | the domain that must have signed a genuine report | `shadowserver.org` |
-| `QUARANTINE_KEEP_DAYS` | days a quarantined e-mail keeps its files (1 to 3650, else 10); the record stays; a shorter time from Settings → Workers waits for `./confirm_request.sh` | `10` (also when unset) |
-| `EMAIL_DAYS` | default for `--days` | `7` (also when unset; asked by the installer) |
+| `PLATFORM_DIR` | the platform's folder when not beside the pipeline (`../platform` or `../threatmap`); each run applies its requests, starts its checks and opens `shared/` to its account | none |
+| `MAIL_AUTH_DOMAIN` | the domain that must have signed a report | `shadowserver.org` |
+| `QUARANTINE_KEEP_DAYS` | days a quarantined e-mail keeps its files (1 to 3650, else 10); the record stays; a shorter time waits for `./confirm_request.sh` | `10` |
+| `QUARANTINE_MAX_MB` | most MB of held e-mails' files; raise it if the bell asks for room | `20480` |
+| `EMAIL_DAYS` | default for `--days` | `7` (asked by the installer) |
 | `MONGO_HOST` / `MONGO_PORT` | MongoDB address | `127.0.0.1` / `27017` |
 | `MONGO_USER` / `MONGO_PASSWORD` | MongoDB login (`deploy` creates a root user) | none |
 | `MONGO_AUTH_SOURCE` | authentication database | `admin` |
@@ -256,13 +258,14 @@ All settings are in `.env` in the project folder, mode `600` (it holds the passw
 | `ZIP_MAX_UNPACKED_MB` | largest unpacked size of one zip | `2048` |
 | `ZIP_MAX_RATIO` | highest compression ratio (report CSVs stay under 50, zip bombs pass 1000) | `200` |
 | `ZIP_MAX_FILES` | most files in one zip (Shadowserver sends one) | `100` |
-| `ZIP_KEEP_FREE_MB` | disk kept free while unpacking, else the zip waits for the next run | `1024` |
+| `ZIP_KEEP_FREE_MB` | disk kept free: else zips and attachments wait, held e-mails' files are not kept | `1024` |
 
-**Unpacking limits (zip bombs).** Real bytes are counted (a zip's stated sizes can be forged) and unpacking stops at
-the first limit passed. Unpacking goes into a `.partial` folder, so a refused zip leaves nothing behind; it moves to
-`quarantine/` with a `.reason.txt` naming the limit, and is not retried. For a genuine report, raise that limit and
-move the zip back into `attachments_backup/`. A zip with password-encrypted files, or packed in
-another way than stored or deflate, is quarantined too. File names inside a zip can never place a file outside its folder.
+**Unpacking limits (zip bombs).** Real bytes are counted (stated sizes can be forged) and unpacking stops at
+the first limit passed. A refused zip leaves nothing behind; it moves to `quarantine/` with a `.reason.txt` naming the
+limit, not retried. For a genuine report, raise that limit and move the zip back into `attachments_backup/`. A zip with
+password-encrypted files, or packed other than stored or deflate, is quarantined too. No file name in a zip leads outside
+its folder. An attachment waits up to 60 days for disk, then a warning: keep its e-mail. With `REPORT_SOURCE=api`:
+`shadowserver run --days N`.
 
 ---
 
@@ -273,7 +276,7 @@ another way than stored or deflate, is quarantined too. File names inside a zip 
 `deploy` installs MongoDB **natively** (no Docker), following
 <https://www.mongodb.com/docs/v8.0/tutorial/install-mongodb-on-ubuntu/>:
 
-- **Packages:** `mongodb-org` 8.0 from `repo.mongodb.org` (`mongod` 8.0.34, `mongosh` 2.14.1, `mongodump`/`mongorestore` 100.20.1). On Ubuntu 26.04, until MongoDB publishes packages for it, the official **24.04 (noble)** build.
+- **Packages:** `mongodb-org` 8.0 from `repo.mongodb.org`, 8.0.40 or later ([updating](../docs/OPERATIONS.md#keeping-ubuntu-and-mongodb-up-to-date)). On Ubuntu 26.04, until MongoDB publishes packages for it, the official **24.04 (noble)** build.
 - **Signing key:** `/usr/share/keyrings/mongodb-server-8.0.gpg`. **Source list:** `/etc/apt/sources.list.d/mongodb-org-8.0.list`.
 - **Config:** `/etc/mongod.conf`, written by `deploy` (original kept as `/etc/mongod.conf.orig`): `127.0.0.1` only, port 27017, `authorization: enabled`, WiredTiger cache 1.5 GB, data in `/var/lib/mongodb`, log in `/var/log/mongodb/mongod.log`.
 - **Service:** systemd `mongod`, starting with WSL. The drop-in `/etc/systemd/system/mongod.service.d/shadowserver.conf` adds `MemoryMax=3G`, `LimitNOFILE=64000` and restart-on-failure.
@@ -290,9 +293,7 @@ Database `shadowserver`:
 | `files_<service>` | file in the service folder | `filename`, `category`, `path` |
 
 - **Index:** `<service>` has a unique index on `(filename, category, line_hash)`.
-- **Known limits of `line_hash`** (kept: every stored hash depends on them): only the header's fields go in, so rows
-  differing only beyond the header count as one; values are joined with `,` without CSV quoting, so `"x,y","z"` and
-  `"x","y,z"` in one file count as one row. `tests/test_line_hash.py` pins both.
+- **`line_hash`** is kept as it was, because every stored hash depends on it; `tests/test_line_hash.py` pins its rules.
 - **Rows that cannot be written** (not duplicates) fail the run: exit code 1, the platform's bell gives the count, and
   the next run retries the file (stored rows are skipped).
 - **JSON files** in a service folder become one document each: `filename`, `category`, `line_hash` (of the whole file) plus the JSON fields.
@@ -417,10 +418,8 @@ get a stable name from the URL; attachment names are cleaned (a `/` could write 
 
 ## 11. Reliability
 
-- **No overlapping runs:** `run.sh` and the pipeline both take `shared/.pipeline.lock` (`run.sh` passes it on as
-  `LG_RUN_LOCK_FD=9`), so a second run, also from your own cron line, stops with exit code 1. The lock ends with the
-  process, even after a crash. It is opened read-only: one left by `sudo ./run.sh` blocks nothing. A symbolic link in its
-  place is refused.
+- **No overlapping runs:** `run.sh` and the pipeline both take `shared/.pipeline.lock`; a second run stops.
+  With two accounts, `cp` and `tar` drop its ACL: the platform is shut out until the next run.
 - **One e-mail does not stop the others:** one that cannot be processed is held whole in `quarantine/mail_auth/`, counted on
   the bell and named in the log ([TROUBLESHOOTING](../docs/TROUBLESHOOTING.md)).
 - **A message the mailbox does not hand over** is counted, the others are read; the next run asks for it after the newer ones.
@@ -480,40 +479,38 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
   logged as `NEW REPORT TYPE`, and the Audit portal (Sender check) lists it with whether the definitions know it. The
   first run records the starting point.
 - **Who sent a report.** Anyone can e-mail the mailbox. Shadowserver signs its reports with DKIM, so `mail_auth.py`
-  checks each downloaded message against Shadowserver's public key in DNS (your mail server needs no DKIM), recording
+  checks each downloaded message against Shadowserver's public key in DNS (your mail server needs none), recording
   the result in `.mail_state.sqlite`; anything but `pass` is a warning:
   - `pass`: valid signature by `MAIL_AUTH_DOMAIN` over the single From header, From in that domain or a subdomain.
-  - `other`: signed by another domain, or more From, Content-Type, Content-Transfer-Encoding or MIME-Version headers
-    than the signature covers (an unsigned one may appear once; Shadowserver does not sign Content-Type or
-    MIME-Version).
+  - `other`: signed by another domain, more of a header the pipeline reads than the signature
+    covers (an unsigned one, such as Content-Type, may appear once), or the e-mail's own file name
+    is not signed.
   - `fail`: changed or forged. `none`: not signed. `temperror`: DNS did not answer. `permerror`: cannot be checked,
-    including headers Python's e-mail parser would read differently from the check.
-  - `MAIL_AUTH=log` only records, since a footer or forwarding rule also breaks a genuine signature. Results:
-    `python3 mail_auth.py 7` (last 7 days).
+    or Python's e-mail parser reads the headers differently.
+  - `MAIL_AUTH=log` records the result, for the first week: a footer or forward also breaks a genuine signature. For
+    production use `enforce`. Results: `python3 mail_auth.py 7` (last 7 days).
 - **Blocking** (`MAIL_AUTH=enforce`, asked by the installer, or Settings → Workers) holds back `fail`, `none`, `other` and
   `permerror` (attachments kept, links only noted, nothing loaded); `temperror` is retried next run. What is quarantined
   whatever the setting: [SECURITY.md, Report intake](../docs/SECURITY.md#service-hardening); where it is kept and for how long:
   [OPERATIONS.md](../docs/OPERATIONS.md#the-report-pipelines-runs). An administrator releases a genuine report in
   Settings → Workers, or here (`python3 mail_auth.py held`, then `release <id>`); the next run loads it.
-- The bell names the domains that re-sign mail From `MAIL_AUTH_DOMAIN`. A weak algorithm or key (rsa-sha1, or RSA under
-  1024 bits) is noted. A held-back e-mail with an attachment named `RELEASE`, `meta.json`, `meta.json.tmp`,
-  `held-message.eml` or `READ_AGAIN` is never released.
-- **Quarantine keep time** (`QUARANTINE_KEEP_DAYS`): every run, even if the mailbox cannot be read, purges older
-  quarantined files and keeps the record (`quarantine/mail_auth/purged/`, the mail state).
+- The bell names the domains that re-sign mail From `MAIL_AUTH_DOMAIN`. A signature with a weak algorithm or key
+  (rsa-sha1, or RSA under 1024 bits) is never accepted as valid, and is noted. A held-back e-mail with an
+  attachment named `RELEASE`, `meta.json`, `meta.json.tmp`, `held-message.eml` or `READ_AGAIN` is never released.
+- **Quarantine keep time** (`QUARANTINE_KEEP_DAYS`): every run purges older files and keeps the record
+  (`quarantine/mail_auth/purged/`, the mail state).
 - **The pipeline's own MongoDB account**, `lookingglass_pipeline`, has the role `lookingglass_pipeline_on_<MONGO_DB>`
   (read, add, change and delete rows, create and list collections and indexes) and read-only server status. It cannot
-  drop or rename a collection or index (MongoDB's `readWrite` could, letting code run through a hostile e-mail wipe
-  every report; the purge only deletes rows), touch another database, create accounts or change the server.
+  drop or rename a collection or index, touch another database, create accounts or change the server.
   `deploy.sh` creates the administrator (`root`) account the first time; `./create_pipeline_db_user.py` (run by the
   installer) makes the pipeline's account, checks its rights from MongoDB's own answer and switches `.env` to it.
-- **An earlier version's account has `readWrite`:** set its rights again once
+- **After an update from an earlier version,** set the account's rights again once
   ([INSTALLATION.md](../docs/INSTALLATION.md#the-pipelines-own-database-account)). The pipeline works until then.
 - **The administrator account is readable by root only** (`/etc/looking-glass/mongo-admin.env`, mode 600).
   `create_pipeline_db_user.py` moves it there with `./store_mongo_admin.sh` (sudo), checks it signs in (over TLS when
   `MONGO_TLS=1`; a remote MongoDB without TLS is refused unless `MONGO_ALLOW_PLAINTEXT=1`), removes the copy here and
-  blanks the password in older `.env` backups, so the pipeline's and platform's Linux user, and a hostile e-mail,
-  cannot read it. Root and passwordless sudo still can (`sudo cat` it); tighter still, keep it in a password manager and
-  `sudo rm` the file (a re-install asks for it).
+  blanks the password in older `.env` backups. Root and passwordless sudo can still read it
+  (`sudo cat`); tighter still, keep it in a password manager and `sudo rm` the file (a re-install asks for it).
 - **A MongoDB run by someone else:** `./create_pipeline_db_user.py --print` shows the commands for its administrator
   (for an earlier account: a `db.createRole`, then a password-keeping `db.updateUser`); they never give you their
   password; put the account they create into `.env`. Without the `clusterMonitor` role in them, only the cache-size check warns.

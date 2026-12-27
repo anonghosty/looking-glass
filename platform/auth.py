@@ -51,7 +51,7 @@ import secrets
 import struct
 import threading
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from flask import abort, g, jsonify, redirect, render_template, render_template_string, request
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -59,16 +59,21 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import reqjson
 import address_jail
 import asn_lookup
+import audit_chain
 import counter_clock
+import decoy_names
 import lock_lift_watch
+import much_viewed
 import switches
 import throttle_prune
 import password_policy
 import external_access
 import first_administrator
+import known_browsers
 import system_alerts
 import signin_watch
 import signup_conflicts
+import stored_text
 import filesig  # noqa: E402
 
 # one-time sign-up links (invites.py sets these): check(token) -> the open invite or None; use(token, user) -> it, once
@@ -81,8 +86,10 @@ PASSKEYS = {}
 # that one path exactly (so "/api/intel" is never also "/api/intelligence"; tests/check_path_lists.py)
 OWN_PATHS = ("/api/me", "/account", "/api/passkeys", "/api/passkeys/", "/api/stepup/", "/api/dbsc/",   # dbsc.py: every role
              "/api/tour",   # each person's own tutorial memory, every role (tour_prefs.py checks sign-in and CSRF)
+             "/api/account/browsers",   # how many browsers know the person's account, and forgetting them (known_browsers.py)
              "/api/account/password")   # each person's own password change (own_password.py, 2026-12-02)
 PUBLIC_PATHS = ("/login", "/login/passkey-options", "/register", "/forgot", "/logout", "/healthz", "/favicon.ico")
+ENTRY_PATHS = ("/login", "/register", "/forgot")       # the pages before the sign-in: closed to a locked address
 # what every role passes on to the route's own permission check: the person's own pages (OWN_PATHS), Admin and the Audit
 # portal's page (the routes there check 'users' / 'audit' themselves)
 ROUTE_CHECKS_PATHS = (*OWN_PATHS, "/admin", "/api/admin/", "/audit")
@@ -145,6 +152,12 @@ NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{2,40}$")
 # a NEW account's name (sign-up, manage_users.py add): as NAME_RE, but never starting with "-", so a name can never be
 # read as an option where it is passed to a command (n9b, 2026-12-08); NAME_RE still finds an older account's name
 NEW_NAME_RE = re.compile(r"^[a-zA-Z0-9._][a-zA-Z0-9._-]{1,39}$")
+
+
+def listable_name(typed):
+    """What was typed as a name, when it may be listed under Suspicious (tried_names.py), else "": the whole text, never
+    cut, has the shape of an account's name and would not do as a password here, so an account's own password never shows."""
+    return typed if NEW_NAME_RE.fullmatch(typed) and password_problem("", typed) else ""
 NEW_NAME_RULE = "2-40 letters, digits, dot, dash or underscore, not starting with a dash"
 PASSWORD_CHANGED = "Password changed. Log in with the new password."
 LOGIN_NOTICES = frozenset((PASSWORD_CHANGED,))        # the sign-in page shows no other ?notice= text
@@ -532,6 +545,26 @@ def _read_accounts(path):
     return data
 
 
+def end_sessions(u):
+    """Every session of this account made before now ends at its next request, and a sign-in still between its steps is
+    refused: both carry what session_stamp() gave. The mark is random, so no clock is asked, and an older users.json put
+    back never holds the same one again. It stays in data/: in no answer, log line or export."""
+    u["changed"], u["sessions_mark"] = int(_now()), secrets.token_hex(8)
+
+
+def session_stamp(u):
+    """What a session, or an open sign-in step, carries of its account."""
+    return {"changed": u.get("changed", 0), "mark": u.get("sessions_mark", "")}
+
+
+def session_holds(u, s):
+    """Nothing has ended this session since it was made. One made by an older version carries no stamp: it ends with the
+    first mark, and by the time of the change as before."""
+    if "mark" in s:
+        return session_stamp(u) == {"changed": s.get("changed"), "mark": s["mark"]}
+    return not u.get("sessions_mark") and u.get("changed", 0) <= s["created"]
+
+
 class Users:
     """data/users.json: {"users": {name: {...}}}. Re-read when the file changes. A file that is there but cannot be read
     is never taken for an installation without accounts, nor written over: `unread` says why, until it can be read.
@@ -612,18 +645,21 @@ class Users:
             _secure_write(self.path, self.data)
             self.mtime = filesig.sig(self.path)
 
-    def set_password(self, name, password, role=None, status=None):
+    def set_password(self, name, password, role=None, status=None, made_by=""):
+        """made_by: how an account nobody approves was made ("server"), kept for the access review (audit_portal.made_how)."""
         with self.lock:
             self._load()
             u = self.data.setdefault("users", {}).setdefault(name, {"role": role or LOWEST_ROLE, "created": int(_now()), "status": status or "active"})
             keep_old_hash(u)                            # the last five are remembered (password_reused)
             u["hash"] = generate_password_hash(password)
-            u["changed"] = int(_now())
+            end_sessions(u)
             u["pw_set_at"] = int(_now())                # when this password was set (password_policy.py)
             if role:
                 u["role"] = role
             if status:
                 u["status"] = status
+            if made_by:
+                u["made_by"] = made_by
             self.save()
 
 
@@ -698,12 +734,14 @@ class Roles:
             _secure_write(self.path, clean)
 
 
+GAP_KINDS, GAP_NAME = 5, 80      # a gap names at most this many kinds of entry with their account, each at most so long
+
+
 class Audit:
     def __init__(self, path, logger=None):
         self.path, self.log, self.lock = path, logger, threading.Lock()
-        import audit_chain                      # tamper-evident lines, archives kept for the retention (audit_chain.py)
-        self.chain = audit_chain.Chain(path)
-        # {since, last, count, error} while entries cannot be written; also kept on disk beside the log (best effort:
+        self.chain = audit_chain.Chain(path)      # tamper-evident lines, archives kept for the retention
+        # {since, last, count, error, what} while entries cannot be written; also kept on disk beside the log (best effort:
         # a full disk may refuse that too), so a restart in the middle does not lose the gap (review 2026-11-15)
         self.gap_path = os.path.join(os.path.dirname(os.path.abspath(path)), "audit_write_failed.json")
         self.failing = self._read_gap()
@@ -716,6 +754,7 @@ class Audit:
                 f = json.load(fh)
             if isinstance(f, dict) and all(k in f for k in ("since", "last", "count", "error")):
                 return {"since": float(f["since"]), "last": float(f["last"]), "count": int(f["count"]), "error": str(f["error"])[:120],
+                        "what": {str(k)[:GAP_NAME]: int(n) for k, n in list(dict(f.get("what") or {}).items())[:GAP_KINDS]},
                         "restarts": int(f.get("restarts", 0)) + 1}
         except (OSError, ValueError, TypeError):
             pass
@@ -737,7 +776,7 @@ class Audit:
         except OSError:
             pass
 
-    def add(self, event, user="", target="", detail="", ip=None, ua=None, state="", ref="", step="", flow=""):
+    def _entry(self, event, user, target, detail, ip, ua, state, ref, step, flow):
         try:
             ip = ip if ip is not None else (request.remote_addr or "")
             ua = ua if ua is not None else request.headers.get("User-Agent", "")
@@ -753,47 +792,81 @@ class Audit:
             rec["step"] = step
         if flow:                                # a sign-in's entries: its flow id, made by the server (signin_watch.py)
             rec["flow"] = str(flow)[:32]
+        return rec
+
+    def _gap_entry(self, f):
+        """The gap itself as an entry: how many could not be written, between when and when, why, and which."""
+        n, rs, what = f["count"], f.get("restarts", 0), f.get("what") or {}
+        names = [k + (f" ({v} times)" if v > 1 else "") for k, v in what.items()]
+        others = n - sum(what.values())
+        if names and others > 0:
+            names.append(f"and {others} other{'s' if others != 1 else ''}")
+        return {"t": round(_now(), 3), "event": "audit_write_failed", "user": "", "target": "",
+                "detail": (f"{n} audit entr{'y' if n == 1 else 'ies'} could not be written between "
+                           f"{_utc(f['since'])} and {_utc(f['last'])}: {f['error']}"
+                           + (f" (the service restarted {rs} time{'s' if rs != 1 else ''} meanwhile)" if rs else "")
+                           + (f". Not written: {', '.join(names)}" if names else "")),
+                "ip": "", "location": location(""), "ua": ""}
+
+    def _missed(self, event, user, e):
+        """An entry that could not be written, whatever the reason: counted in the gap, with its kind and account."""
+        f = self.failing or {"since": _now(), "count": 0}
+        what = dict(f.get("what") or {})
+        name = stored_text.visible(f"{event} by {user}" if user else str(event))[:GAP_NAME]
+        if name in what or len(what) < GAP_KINDS:
+            what[name] = what.get(name, 0) + 1
+        why = stored_text.visible(f"{type(e).__name__}: {getattr(e, 'strerror', None) or e}")[:120]
+        f.update(last=_now(), count=f["count"] + 1, error=why, what=what)
+        self.failing = f
+        self._write_gap(f)
+        system_alerts.note_audit_write(dict(f))
+        if self.log:
+            self.log.error("audit log NOT written (%s entries since %s): %s; event %s user=%s",
+                           f["count"], _utc(f["since"]), f["error"], event, user)
+
+    def add(self, event, user="", target="", detail="", ip=None, ua=None, state="", ref="", step="", flow="", decoy=False):
+        signin_watch.BELL.note(event, decoy)
         # A write that fails (a full disk, a read-only folder) no longer vanishes (review 2026-11-15): it is logged as an
         # error and shown in the admins' bell while it lasts (system_alerts.py), and the first entry written once the log
-        # works again is the gap itself (audit_write_failed: how many entries, between when and when, why), so the
+        # works again is the gap itself (audit_write_failed: how many entries, between when and when, why, and which), so the
         # evidence log records its own hole and the chain stays whole.
+        rec = failed = None
+        try:                                    # before the lock: a slow look-up of the place holds nobody else
+            rec = self._entry(event, user, target, detail, ip, ua, state, ref, step, flow)
+            if decoy:                           # a try at a name that belongs to nobody (decoy_names.py): that, never which
+                rec["decoy"] = True
+        except Exception as e:                  # noqa: BLE001 (counted below, like an entry that cannot be written)
+            failed = e
         with self.lock:
             try:
+                if failed:
+                    raise failed
                 if self.failing:
                     f = self.failing
-                    n = f["count"]
-                    rs = f.get("restarts", 0)
-                    self.chain.append({"t": round(_now(), 3), "event": "audit_write_failed", "user": "", "target": "",
-                                       "detail": (f"{n} audit entr{'y' if n == 1 else 'ies'} could not be written between "
-                                                  f"{_utc(f['since'])} and {_utc(f['last'])}: {f['error']}"
-                                                  + (f" (the service restarted {rs} time{'s' if rs != 1 else ''} meanwhile)" if rs else ""))[:300],
-                                       "ip": "", "location": location(""), "ua": ""})
+                    self.chain.append(self._gap_entry(f))
                     self.failing = None
                     self._clear_gap()
                     system_alerts.note_audit_write(None, recovered=f, now=_now())
                 self.chain.append(rec)          # chained to the line before; rotated into the archive, never deleted early
-            except OSError as e:
-                f = self.failing or {"since": _now(), "count": 0}
-                f.update(last=_now(), count=f["count"] + 1, error=f"{type(e).__name__}: {e.strerror or e}"[:120])
-                self.failing = f
-                self._write_gap(f)
-                system_alerts.note_audit_write(dict(f))
-                if self.log:
-                    self.log.error("audit log NOT written (%s entries since %s): %s; event %s user=%s",
-                                   f["count"], _utc(f["since"]), f["error"], event, user)
+                if self.chain.told:             # the log had not ended as it should: recorded just before this entry
+                    system_alerts.note_audit_past(self.chain.told, now=_now())
+                    self.chain.told = None
+            except Exception as e:              # noqa: BLE001 (any failure: the entry is counted, what was asked goes on)
+                self._missed(event, user, e)
         if self.log:
-            self.log.warning("audit %s user=%s target=%s ip=%s %s", event, user, target, ip, rec["detail"])
+            self.log.warning("audit %s user=%s target=%s ip=%s %s", event, user, target, rec["ip"] if rec else ip,
+                             rec["detail"] if rec else "(the entry could not be made)")
 
     def records(self):
-        """Every entry kept (the archives within the retention, then the current file), oldest first."""
-        rows = []
-        for line in self.chain.lines():
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict):           # JSON that is not an entry (5, "x", [1]) is left out; the check reports it
-                rows.append(rec)
+        """Every entry kept (the archives within the retention, then the current file), oldest first; .unread: what could
+        not be read, in words."""
+        import audit_verifier
+        rows, bad = audit_chain.Entries(), []
+        for line in self.chain.lines(bad):      # a line that is no entry is left out; the check reports it
+            rec = audit_verifier.entry(line) or (audit_verifier.glued(line) or [None])[0]
+            if rec:
+                rows.append(stored_text.written_out(rec, line))
+        rows.unread = audit_chain.unread_text(bad)
         return rows
 
     @staticmethod
@@ -829,9 +902,11 @@ class Audit:
         """(total shown, rows, self-test events hidden). label(username) names accounts "Full Name (username)"
         (people.py); the search then also finds a person by their name."""
         rows = self.records()
+        unread = rows.unread
         rows.reverse()
         for r in rows:                          # a sign-in's flow id joins entries on the server only (signin_watch.py):
             r.pop("flow", None)                 # out before the search, and never sent to a browser
+            r.pop("decoy", None)
         if label:
             names = {}
             for r in rows:
@@ -852,7 +927,9 @@ class Audit:
         else:
             kept = [r for r in rows if not self.is_selftest(r)]
             hidden, rows = len(rows) - len(kept), kept
-        return len(rows), rows[offset:offset + limit], hidden
+        shown = audit_chain.Entries(rows[offset:offset + limit])
+        shown.unread = unread
+        return len(rows), shown, hidden
 
 
 class Sessions:
@@ -860,6 +937,7 @@ class Sessions:
         self.path, self.idle, self.max = path, idle, maximum
         self.lock = threading.Lock()
         self._dirty_at = 0
+        self.account = lambda _name: None                     # install() gives users.get: create() copies the stamp
         try:
             with open(path, encoding="utf-8") as f:
                 self.s = json.load(f)
@@ -883,12 +961,15 @@ class Sessions:
             return self.PERSIST_MAX, self.PERSIST_MAX
         return self.idle, self.max
 
-    def create(self, user, ip, ua, persist=False):
+    def create(self, user, ip, ua, persist=False, stamp=None):
+        """The one place a session is made. stamp: the account as it was when the password was checked, else as it is now."""
         token = secrets.token_urlsafe(32)                     # 256 bits
+        u = None if stamp else self.account(user)             # before the lock: users.lock is taken first everywhere
+        stamp = stamp or (session_stamp(u) if u else {})
         with self.lock:
             now = _now()
             self.s[_h(token)] = {"user": user, "ip": ip, "ua": _h(ua), "ua_text": (ua or "")[:200], "location": location(ip),
-                                 "created": now, "seen": now, "rotated": now, "persist": bool(persist), "csrf": secrets.token_urlsafe(24)}
+                                 "created": now, "seen": now, "rotated": now, "persist": bool(persist), "csrf": secrets.token_urlsafe(24), **stamp}
             self._persist(force=True)
         return token
 
@@ -975,7 +1056,7 @@ class Throttle:
     office or partner behind a single public address can lock itself out; an admin can now see and lift locks):
     LOGIN_ACCOUNT_FAILS (5, 3..20) wrong tries for an account from one address lock that pair for LOGIN_ACCOUNT_LOCK_MIN
     (15, 5..240) minutes; LOGIN_ADDRESS_FAILS (20, 10..500) failures from one address within LOGIN_ADDRESS_WINDOW_MIN
-    (60, 15..1440) minutes lock the address for that window; locked again within a day it waits twice as long each time,
+    (60, 15..1440) minutes, tries at a locked name included (refused), lock the address for that window; locked again within a day it waits twice as long each time,
     up to LOGIN_ADDRESS_LOCK_MAX_HOURS (4, 1..24) hours (address_jail.py). An IPv6 address counts by its /64 (addr_key).
     Wrong authenticator or recovery codes are also counted per account across every address (code_failed):
     LOGIN_CODE_FAILS (10, 5..50) within LOGIN_CODE_WINDOW_MIN (60, 15..1440) minutes stop the authenticator step of the
@@ -1226,7 +1307,12 @@ class Throttle:
         """Whole minutes until this name from this address may try again (the longer lock if both the account and the
         address are locked); the configured lock when nothing is locked yet (review 2026-11-15: the messages said "15
         minutes" whatever LOGIN_ACCOUNT_LOCK_MIN was)."""
-        now, waits, k, ip = _now(), [], self._nk(name), addr_key(ip)
+        end = self.wait_end(ip, name)
+        return max(1, -(-int(end - _now()) // 60)) if end else self.account_window // 60
+
+    def wait_end(self, ip, name=None):
+        """When that wait ends (Unix time), 0 when nothing is locked."""
+        ends, k, ip = [0], self._nk(name), addr_key(ip)
         with self.lock:
             for key, need, win in (((ip, k), self.account_fails, self.account_window) if name else (None, 0, 0),
                                    ((ip, None), self.address_fails, self.address_window)):
@@ -1234,12 +1320,8 @@ class Throttle:
                     continue
                 r = sorted(self._recent(key, win))
                 if len(r) >= need:
-                    waits.append(r[len(r) - need] + win - now)
-            if self._jailed(ip):
-                waits.append(self._jailed(ip) - now)
-        if not waits:
-            return self.account_window // 60
-        return max(1, -(-int(max(waits)) // 60))
+                    ends.append(r[len(r) - need] + win)
+            return max(*ends, self._jailed(ip))
 
     def own_wait_minutes(self, ip, name):
         """Whole minutes until this account's own locks end (from this address, and on its codes), whatever the address's."""
@@ -1309,7 +1391,7 @@ class Throttle:
 
     def unlock(self, ip, name=None):
         """Lift a lock: one account from one address (name), or the whole address (every account tried from it).
-        With a name, the account's wrong-code count from every address is lifted too. Returns how many counters were
+        With a name, the account's wrong-code count from every address and its known browsers' are lifted too. Returns how many counters were
         cleared. Registration and reset counters stay. name: an account's name, or the key lockouts() gave for a typed
         name that is no account."""
         self._settle_names()
@@ -1318,7 +1400,10 @@ class Throttle:
         with self.lock:
             if name:
                 n = 1 if self.fail.pop((ip, k), None) is not None else 0
-                n += sum(1 for c in (self.CODE, self.CODE_RESET) if self.fail.pop((c, k), None) is not None)
+                seat = known_browsers.seat(k)
+                n += sum(1 for c in ((self.CODE, k), (self.CODE_RESET, k), (seat, k)) if self.fail.pop(c, None) is not None)
+                self.fail.pop((seat, None), None)
+                self.fail.pop((address_jail.KEY, seat), None)
                 self._save()
                 return n
             gone = [k for k in self.fail if isinstance(k, tuple) and len(k) == 2 and k[0] == ip]
@@ -1333,14 +1418,26 @@ class Throttle:
         k, ip = self._nk(name), addr_key(ip)
         with self.lock:
             self._tick()
-            now = _now()
-            self.fail.setdefault((ip, k), []).append(now)
-            self.fail.setdefault((ip, None), []).append(now)
-            if len(self._recent((ip, None), self.address_window)) >= self.address_fails and not self._jailed(ip):
-                key = (address_jail.KEY, ip)
-                self.fail[key] = address_jail.lock(self.fail.get(key), now, self.address_window, self.address_lock_max)
-            self.sweeper.maybe(self.fail, now)
-            self._save()
+            self.fail.setdefault((ip, k), []).append(_now())
+            self._count_address(ip)
+
+    def refused(self, ip):
+        """A try refused because its name is locked counts towards the address's lock (the user, 2026-12-25), never
+        towards the name's own: that one would not end. At a locked address nothing is added: its lock keeps its length."""
+        ip = addr_key(ip)
+        with self.lock:
+            if not self._address_full(ip):
+                self._count_address(ip)
+
+    def _count_address(self, ip):
+        """One more failure of this address, and its lock when they are enough. ip: addr_key(ip); lock held."""
+        now = _now()
+        self.fail.setdefault((ip, None), []).append(now)
+        if len(self._recent((ip, None), self.address_window)) >= self.address_fails and not self._jailed(ip):
+            key = (address_jail.KEY, ip)
+            self.fail[key] = address_jail.lock(self.fail.get(key), now, self.address_window, self.address_lock_max)
+        self.sweeper.maybe(self.fail, now)
+        self._save()
 
     def ok(self, ip, name):
         k, ip = self._nk(name), addr_key(ip)
@@ -1506,12 +1603,13 @@ def _is_loopback(addr):
         return False
 
 
+NEXT = re.compile(r"/(?!/)[^\s\\\x00-\x1f\x7f-\x9f\ufeff]*")      # the same as static/js/welcome.js
+
+
 def _safe_next(n):
-    """Only same-site paths after login (no open redirect to another site)."""
-    if not n or not n.startswith("/") or n.startswith("//") or n.startswith("/\\"):
-        return "/"
-    parts = urlsplit(n)
-    return n if not parts.scheme and not parts.netloc else "/"
+    """Only same-site paths after login (no open redirect to another site): one slash first, and no white space, backslash
+    or control character anywhere (a browser drops or turns some of them)."""
+    return n if n and NEXT.fullmatch(n) else "/"
 
 
 # ---------------------------------------------------------------- the app side
@@ -1573,6 +1671,8 @@ def install(app, base_dir, logger):
     sessions = Sessions(os.path.join(data_dir, "sessions.json"),
                         idle=int(os.environ.get("SESSION_IDLE_MINUTES", "60")) * 60,
                         maximum=int(os.environ.get("SESSION_MAX_HOURS", "12")) * 3600)
+    sessions.account = lambda name: users.get(name)          # asked at each sign-in (a check may put its own users.get)
+
     def is_account(n):
         """For the throttle: is this typed name an account? (names are unique whatever the letter case) None when it cannot
         be told: the accounts file cannot be read."""
@@ -1588,6 +1688,7 @@ def install(app, base_dir, logger):
         audit.add("login_counters_damaged", user="Looking Glass", target="data/login_counters.json", ip="", ua="",
                   detail=f"{throttle.damaged}: sign-in locks from before this start may be lost; the file is kept as "
                          "login_counters.json.damaged at the next failed sign-in")
+    known = known_browsers.Store(data_dir)
     pw_policy = password_policy.Policy(data_dir)        # password expiry (Settings → Password policy)
     insecure_remote = switches.on("ALLOW_INSECURE_REMOTE_LOGIN")
     mfa_required = switches.on("MFA_REQUIRED")
@@ -1610,6 +1711,29 @@ def install(app, base_dir, logger):
 
     def client():
         return request.remote_addr or "", request.headers.get("User-Agent", "")
+
+    def known_accounts():
+        """The active accounts this browser is known to (known_browsers.py): what ended their sessions ended this too."""
+        given = known.names(request.cookies.get(known_browsers.cookie(request.is_secure)), _now())
+        found = [(n, users.get(n) or {}) for n in given]
+        return [n for n, u in found if u.get("status") == "active" and session_stamp(u) == given[n]]
+
+    def open_seats(names):
+        return [n for n in names if not throttle.locked(known_browsers.seat(n), n)]
+
+    def counted_at(ip, name):
+        """Where a try at this name counts: the address; or, only where that is locked, the place of the account's known
+        browsers, when this is one and that place is not locked as well."""
+        return known_browsers.seat(name) if throttle.locked(ip, name) and name in open_seats(known_accounts()) else ip
+
+    def wrong_at(at, ip, name):
+        """One wrong try, and at a known browser's place the address's too, as any refused try."""
+        throttle.failed(at, name)
+        if at != ip:
+            throttle.refused(ip)
+
+    def said_at(at, ip):
+        return "" if at == ip else ", from a browser known to this account while its address was locked"
 
     def perms_of(name):
         u = users.get(name) or {}
@@ -1638,7 +1762,7 @@ def install(app, base_dir, logger):
             return None
 
     def conflict_of(name, email):
-        """(why, state) for a sign-up: why "name" or "email" (a taken one) or "" (free); state the matched account's:
+        """(why, state) for a sign-up: why "name" or "email" (a taken one), "decoy" (decoy_names.py) or "" (free); state the matched account's:
         active, pending, disabled or deleted (signup_conflicts.STATES). The deleted-address hash is made for every sign-up
         first, whatever follows, so every sign-up takes the same work."""
         low, em = (name or "").lower(), str(email or "").strip().lower()
@@ -1649,6 +1773,8 @@ def install(app, base_dir, logger):
                 return "name", signup_conflicts.state_of(u.get("status"))
         if low in (users.data.get("deleted_names") or ()):
             return "name", "deleted"
+        if decoy_names.STORE.holds(low):
+            return "decoy", ""
         if em:
             for u in current.values():
                 if ((u.get("profile") or {}).get("email") or "").lower() == em:
@@ -1717,6 +1843,11 @@ def install(app, base_dir, logger):
         users.all()
         if users.unread and p != "/logout" and (p in ("/login", "/register", "/forgot") or request.method not in ("GET", "HEAD")):
             return accounts_unreadable()
+        # a locked address gets only the card that says so (page), for every page before the sign-in; a sign-in sent there
+        # goes on to its route, which writes the try down. Who is signed in there works on (the user, 2026-12-25)
+        if (p in ENTRY_PATHS and not (p == "/login" and request.method == "POST") and throttle.address_locked(client()[0])
+                and not (p == "/login" and open_seats(known_accounts()))):
+            return page("login.html", 429)
         if p in PUBLIC_PATHS or p in PUBLIC_STATIC:            # exact paths only (path_in)
             return None
         ip, ua = client()
@@ -1738,8 +1869,8 @@ def install(app, base_dir, logger):
             u = users.get(s["user"])
             if not u and users.unread:                         # not removed: nobody can tell; the session stays
                 return accounts_unreadable()
-            # account removed, revoked, or its password changed after this login: the session ends
-            if not u or u.get("status") != "active" or u.get("changed", 0) > s["created"]:
+            # account removed, revoked, or its password, authenticator or role changed after this login: the session ends
+            if not u or u.get("status") != "active" or not session_holds(u, s):
                 sessions.end(key=s["key"])
             else:
                 g.user = dict(s, role=u.get("role", LOWEST_ROLE), perms=roles.perms(u.get("role", LOWEST_ROLE)))
@@ -1842,6 +1973,21 @@ def install(app, base_dir, logger):
         u = getattr(g, "user", None) or {}
         return bool(u.get("automation")) or not u.get("persist") or _now() - u.get("created", 0) < 12 * 3600
 
+    def request_shape():
+        import tried_names                              # here: it imports findings.py, which the tools do without
+        return tried_names.shape(request.environ, switches.on("TRUST_PROXY"))
+
+    def note_unknown(ip, listed, weak=None, seen=None, decoy=""):
+        """A try at a name that is no account, for the list under Suspicious; the self-tests' own are left out. decoy: the
+        name, when it is one of decoy_names.py: counted there alone, as more people read the list."""
+        import tried_names
+        if audit.is_selftest({"ip": ip, "ua": client()[1]}):
+            return
+        if decoy:
+            decoy_names.STORE.hit(decoy)
+        else:
+            tried_names.STORE.note(ip, listed, weak, seen=seen)
+
     def old_session(plain=None):
         """What a person whose sign-in is not fresh() is told: `plain`, or what works at a locked address (lockouts.py)."""
         import lockouts                                 # here: lockouts.py imports this module
@@ -1878,6 +2024,14 @@ def install(app, base_dir, logger):
         m = throttle.wait_minutes(ip, name)
         return f"Too many failed attempts. Try again in {m} minute{'s' if m != 1 else ''}."
 
+    def lock_reason(ip, name):
+        """Why a try was refused, for the audit log: which lock, after how many tries, and when it ends (an entry stays
+        as it was written: "60 minutes left" read later as if it still ran, the user, 2026-12-25)."""
+        end = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(-(-(throttle.wait_end(ip, name) or _now()) // 60) * 60))      # the full minute after; it may have ended just now
+        what = (f"the whole address is locked after {throttle.address_fails} failed tries" if throttle.address_locked(ip)
+                else f"this name is locked for this address after {throttle.account_fails} wrong tries")
+        return f"{what}, until {end}"
+
     def code_locked_msg(name):
         """The account-wide code lock (shown only after the right password): the time left, and what still works."""
         m = max(1, throttle.code_wait_minutes(name))
@@ -1902,6 +2056,11 @@ def install(app, base_dir, logger):
         kw.setdefault("form", {})
         kw.setdefault("countries", countries)
         kw.setdefault("default_country", default_country)
+        ip = client()[0]
+        shut = tpl in ("login.html", "forgot.html") and throttle.address_locked(ip)
+        kw["locked_minutes"] = throttle.wait_minutes(ip) if shut and not (request.path == "/login" and open_seats(known_accounts())) else 0
+        if kw["locked_minutes"]:                                # the whole address is locked: the card that says so, no form
+            tpl = "login.html"
         if tpl == "login.html" and swap_mode():
             # the same card the page carries (login.html includes _login_card.html), as JSON for the page's script;
             # the same status code, the same cookies (step_response sets lg_step on this answer as on the page)
@@ -1926,12 +2085,13 @@ def install(app, base_dir, logger):
         resp.headers["Vary"] = "X-Step"
         return resp
 
-    def start_session(name, nxt, persist=False, flow=""):
+    def start_session(name, nxt, persist=False, flow="", stamp=None):
         ip, ua = client()
+        at = counted_at(ip, name)
         old = request.cookies.get(cookie_name())
         if old:
             sessions.end(old)                                   # a new id at every login (no session fixation)
-        token = sessions.create(name, ip, ua, persist=persist)
+        token = sessions.create(name, ip, ua, persist=persist, stamp=stamp)
         if passkeys_public() and PASSKEYS["store"].count(name) < PASSKEYS["min_public"]:
             # public installation, fewer passkeys than required: the account opens only its passkey page until they
             # are registered (stepup.py's gate; no grace, the user 2026-11-24)
@@ -1951,7 +2111,16 @@ def install(app, base_dir, logger):
                                                                  "addresses": len(tally["addrs"]), "first": int(tally["first"]),
                                                                  "last": int(tally["last"])}
             users.save()
-        audit.add("login", user=name, detail="stay signed in (5 days)" if persist else "", flow=flow)
+        token2, new = None, False
+        if (users.get(name) or {}).get("totp"):                 # only after a second step: every way here with one has asked it
+            try:
+                token2, was = known.give(request.cookies.get(known_browsers.cookie(request.is_secure)), name,
+                                         stamp or session_stamp(users.get(name) or {}), _now())
+                new = not was
+            except OSError:                                     # a full disk: signed in all the same, the browser stays unknown
+                logging.getLogger("looking-glass").error("data/%s could not be written: this browser stays unknown", known_browsers.FILE)
+        facts = ["stay signed in (5 days)"] * bool(persist) + ["this browser is known to the account now"] * new
+        audit.add("login", user=name, detail=("; ".join(facts) + said_at(at, ip)).removeprefix(", "), flow=flow)
         target = "/welcome?next=" + quote(nxt, safe="/")
         if tally:
             n, m = tally["n"], max(1, len(tally["addrs"]))
@@ -1966,20 +2135,23 @@ def install(app, base_dir, logger):
         # stay signed in: a 5-day cookie; otherwise a browser-session cookie (gone when the browser closes)
         resp.set_cookie(cookie_name(), token, httponly=True, samesite="Strict", secure=request.is_secure, path="/",
                         max_age=sessions.PERSIST_MAX if persist else None)
+        if token2:
+            resp.set_cookie(known_browsers.cookie(request.is_secure), token2, httponly=True, samesite="Strict", secure=request.is_secure,
+                            path="/", max_age=known_browsers.KEEP_S)
         resp.delete_cookie("lg_step", path="/")
         return resp
 
-    def finish_login(name, nxt, persist=False, flow=""):
+    def finish_login(name, nxt, persist=False, flow="", stamp=None):
         """After the password and the authenticator: open the session, unless the password has expired
         (password_policy.py); then the sign-in asks for a new password first, and opens the session once it is set.
         Every role lands on its Overview (user, 2026-11-14: a researcher was taken straight to Definitions); a page
-        the link asked for (next=) still opens."""
+        the link asked for (next=) still opens. stamp: session_stamp() at the password check."""
         if nxt in ("", "/"):
             nxt = "/"                       # the Overview's own address for every role (overview.py, 2026-12-02)
         expired, why = pw_policy.expired(users.get(name) or {})
         if not expired:
-            return start_session(name, nxt, persist=persist, flow=flow)
-        tok = new_step({"kind": "expired", "user": name, "remember": persist, "flow": flow})
+            return start_session(name, nxt, persist=persist, flow=flow, stamp=stamp)
+        tok = new_step({"kind": "expired", "user": name, "remember": persist, "flow": flow, "stamp": stamp})
         audit.add("password_expired", user=name, detail=why, flow=flow)
         return step_response(page("login.html", next=nxt, view="expired", reason=why), tok)
 
@@ -1996,6 +2168,14 @@ def install(app, base_dir, logger):
         with plock:
             st = pending.get(_h(tok))
         if not st or st["kind"] != kind or st["ip"] != client()[0] or st["ua"] != _h(client()[1]) or _now() - st["t"] > signin_watch.STEP_SECONDS:
+            return None, tok
+        u = users.get(st["user"]) if st.get("stamp") else None
+        # every way to finish a sign-in comes through here: the account must still be the one whose password was checked
+        # (a revoked one is told so by its step, as before)
+        if u and session_stamp(u) != st["stamp"] and (u.get("status", "active") == "active" or kind == "enrol"):
+            drop_step(tok)
+            audit.add("login_refused", user=st["user"], detail="the account was changed after the password was entered",
+                      flow=st.get("flow") or "")
             return None, tok
         return st, tok
 
@@ -2041,8 +2221,9 @@ def install(app, base_dir, logger):
                 drop_step(tok)
                 audit.add("login_refused", user=name, detail="account no longer active at the authenticator step", flow=st.get("flow") or "")
                 return page("login.html", 403, next=nxt, view="signin", error="This account cannot sign in.")
-            if not u or throttle.locked(ip, name):
-                return page("login.html", 429, next=nxt, view="signin", error=locked_msg(ip, name))
+            at = counted_at(ip, name)
+            if not u or throttle.locked(at, name):
+                return page("login.html", 429, next=nxt, view="signin", error=locked_msg(at, name))
             if throttle.code_locked(name):
                 # too many wrong codes for this account from every address together: the authenticator step waits until
                 # the window has passed (a passkey sign-in does not use this count; an administrator can lift it)
@@ -2059,15 +2240,15 @@ def install(app, base_dir, logger):
                         used_recovery = i
                         break
             if stp is None and used_recovery is False:
-                throttle.failed(ip, name)
+                wrong_at(at, ip, name)
                 if throttle.code_failed(name, ip=ip, step=_h(tok)[:16]) == throttle.code_fails:
                     audit.add("login_code_locked", user=name, detail=f"{throttle.code_fails} wrong authenticator codes for this "
                               f"account from any address within {throttle.code_window // 60} minutes")
                 st["tries"] += 1
                 if st["tries"] >= 5:
                     drop_step(tok)
-                audit.add("login_failed", user=name, detail="wrong or reused authenticator code", flow=st.get("flow") or "")
-                return step_response(page("login.html", 401, next=nxt, view="mfa", error=attempts_msg("Wrong or already used code.", ip, name)), tok)
+                audit.add("login_failed", user=name, detail="wrong or reused authenticator code" + said_at(at, ip), flow=st.get("flow") or "")
+                return step_response(page("login.html", 401, next=nxt, view="mfa", error=attempts_msg("Wrong or already used code.", at, name)), tok)
             drop_step(tok)
             with users.lock:
                 users._load()
@@ -2089,11 +2270,11 @@ def install(app, base_dir, logger):
                     uu["recovery"].pop(idx)
                     audit.add("recovery_code_used", user=name, detail=f"{len(uu['recovery'])} left")
                 users.save()
-            throttle.ok(ip, name)               # (the account-wide code count is not cleared: it slides, see Throttle)
+            throttle.ok(at, name)               # (the account-wide code count is not cleared: it slides, see Throttle)
             # wrong codes typed in this same step from this same address, then the right one: typos, not reported
             # (the lock's count keeps them)
             throttle.forgive_step(name, _h(tok)[:16], ip)
-            return finish_login(name, nxt, persist=st.get("remember", False), flow=st.get("flow") or "")
+            return finish_login(name, nxt, persist=st.get("remember", False), flow=st.get("flow") or "", stamp=st["stamp"])
         if step == "passkey":                                   # public installations: the passkey step
             return passkey_submit(nxt)
         if step == "expired":                                   # the password expired: a new one before the session
@@ -2101,33 +2282,46 @@ def install(app, base_dir, logger):
         if step == "enrol":                                     # after an admin reset the authenticator
             return enrol_submit(nxt)
         # ---- name and password
-        name = (request.form.get("username") or "").strip()[:40]
+        typed = (request.form.get("username") or "").strip()
+        name = typed[:40]
         pw = request.form.get("password") or ""
+        decoy = typed if decoy_names.STORE.holds(typed) else ""
+        # these too are asked of every try alike, before anything is known of the name, so the answer's time tells nothing of it
+        listed, weak, seen = listable_name(typed), bool(password_problem("", pw)) if pw else None, request_shape()
         remember = request.form.get("remember") == "1"      # stay signed in for 5 days
-        if throttle.locked(ip, name):
+        at = counted_at(ip, name)
+        if throttle.locked(at, name):
             # a name that is no account is never written down: it is often a password typed in the wrong box (audit
             # 2026-11-27); the throttle still counts it
             known = bool(NAME_RE.match(name) and users.get(name))
-            audit.add("login_locked", user=name if known else "", detail="" if known else "unknown name")
+            audit.add("login_locked", user=name if known else "", detail=("" if known else "unknown name: ") + lock_reason(ip, name),
+                      decoy=bool(decoy) and not known)
+            if not known:
+                note_unknown(ip, listed, weak, seen, decoy)
+            throttle.refused(ip)
             return page("login.html", 429, next=nxt, view="signin", error=locked_msg(ip, name))
         u = users.get(name) if NAME_RE.match(name) else None
+        stamp = session_stamp(u) if u else {}                   # before the check: a change during it counts as later
         ok = check_password_hash(u["hash"], pw) if u and u.get("hash") else (check_password_hash(_DUMMY_HASH, pw) and False)
         if not ok:
-            throttle.failed(ip, name)
-            audit.add("login_failed", user=name if u else "", detail="wrong name or password" + ("" if u else " (unknown name)"))
+            wrong_at(at, ip, name)
+            audit.add("login_failed", user=name if u else "",
+                      detail="wrong name or password" + ("" if u else " (unknown name)") + said_at(at, ip), decoy=bool(decoy) and not u)
+            if not u:
+                note_unknown(ip, listed, weak, seen, decoy)
             # the name box comes back EMPTY, for every name: filled in only for accounts, it told anyone which names are
             # accounts, one try each (security review, 2026-11-28); a password typed into the name box is never sent
             # back into the page either (review 2026-11-28)
-            return page("login.html", 401, next=nxt, view="signin", error=attempts_msg(WRONG_SIGNIN, ip, name),
+            return page("login.html", 401, next=nxt, view="signin", error=attempts_msg(WRONG_SIGNIN, at, name),
                         username="")
         status = u.get("status", "active")
         if status == "pending" and u.get("totp"):
             # the same reply as a wrong password, counted the same (security review, 2026-11-28): sign-up gives a taken
             # name the same steps as a free one and makes no account, so "waiting for approval" after the password just
             # chosen would tell that the name was free, and a wrong password that it was taken
-            throttle.failed(ip, name)
+            wrong_at(at, ip, name)
             audit.add("login_refused", user=name, detail="awaiting approval")
-            return page("login.html", 401, next=nxt, view="signin", error=attempts_msg(WRONG_SIGNIN, ip, name),
+            return page("login.html", 401, next=nxt, view="signin", error=attempts_msg(WRONG_SIGNIN, at, name),
                         username="")
         if status == "disabled":
             audit.add("login_refused", user=name, detail="account disabled")
@@ -2148,22 +2342,22 @@ def install(app, base_dir, logger):
                 # is made or counted on this pass (no step, no secret, no session); the script sends the form again
                 return swap_full()
             if not mfa_required and status == "active":
-                throttle.ok(ip, name)
-                return finish_login(name, nxt, persist=remember, flow=flow)
+                throttle.ok(at, name)
+                return finish_login(name, nxt, persist=remember, flow=flow, stamp=stamp)
             secret = totp_new_secret()
             # bound to the account's authenticator version now: once any set-up page is confirmed the version moves on,
             # and every other set-up page opened before it is refused (enrol_submit)
-            tok = new_step({"kind": "enrol", "user": name, "secret": secret, "reset": True, "flow": flow,
+            tok = new_step({"kind": "enrol", "user": name, "secret": secret, "reset": True, "flow": flow, "stamp": stamp,
                             "totp_ver": int(u.get("totp_ver") or 0)})
             return step_response(enrol_page(name, secret, nxt), tok)
         if has_pk:
             # public installation: the passkey replaces the authenticator code (a look-alike site cannot relay it)
-            tok = new_step({"kind": "passkey", "user": name, "remember": remember, "flow": flow})
+            tok = new_step({"kind": "passkey", "user": name, "remember": remember, "flow": flow, "stamp": stamp})
             return step_response(page("login.html", next=nxt, view="passkey"), tok)
         if throttle.code_locked(name):                  # the authenticator step is locked for this account (see mfa)
             audit.add("login_locked", user=name, detail="too many wrong authenticator codes for this account (every address)", flow=flow)
             return page("login.html", 429, next=nxt, view="signin", error=code_locked_msg(name))
-        tok = new_step({"kind": "mfa", "user": name, "remember": remember, "flow": flow})
+        tok = new_step({"kind": "mfa", "user": name, "remember": remember, "flow": flow, "stamp": stamp})
         return step_response(page("login.html", next=nxt, view="mfa"), tok)
 
     @app.route("/login/passkey-options", methods=["POST"])
@@ -2191,28 +2385,29 @@ def install(app, base_dir, logger):
             audit.add("login_refused", user=name, detail="account no longer active at the passkey step", flow=st.get("flow") or "")
             return page("login.html", 403, next=nxt, view="signin", error="This account cannot sign in.")
         ip, _ = client()
-        if not u or throttle.locked(ip, name):
-            return page("login.html", 429, next=nxt, view="signin", error=locked_msg(ip, name))
+        at = counted_at(ip, name)
+        if not u or throttle.locked(at, name):
+            return page("login.html", 429, next=nxt, view="signin", error=locked_msg(at, name))
         rp, origin = _pk.rp_of(request.host, request.is_secure)
         try:
             cred = json.loads(request.form.get("credential") or "{}")
-        except ValueError:
+        except (ValueError, RecursionError):
             cred = {}
         try:
             if not rp:
                 raise ValueError(origin)
             _pk.authenticate(PASSKEYS["store"], PASSKEYS["challenges"], "login:" + _h(tok), name, cred, rp, origin)
         except ValueError as e:
-            throttle.failed(ip, name)
+            wrong_at(at, ip, name)
             st["tries"] += 1
             if st["tries"] >= 5:
                 drop_step(tok)
-            audit.add("login_failed", user=name, detail=f"passkey not accepted: {str(e)[:120]}", flow=st.get("flow") or "")
+            audit.add("login_failed", user=name, detail=f"passkey not accepted: {str(e)[:120]}" + said_at(at, ip), flow=st.get("flow") or "")
             return step_response(page("login.html", 401, next=nxt, view="passkey",
-                                      error=attempts_msg("The passkey was not accepted.", ip, name)), tok)
+                                      error=attempts_msg("The passkey was not accepted.", at, name)), tok)
         drop_step(tok)
-        throttle.ok(ip, name)
-        return finish_login(name, nxt, persist=st.get("remember", False), flow=st.get("flow") or "")
+        throttle.ok(at, name)
+        return finish_login(name, nxt, persist=st.get("remember", False), flow=st.get("flow") or "", stamp=st["stamp"])
 
     def expired_submit(nxt):
         """The new password for an expired one: the usual rules, not the expired one again. Then the session opens
@@ -2228,8 +2423,9 @@ def install(app, base_dir, logger):
             audit.add("login_refused", user=name, detail="account no longer active at the expired-password step",
                       flow=st.get("flow") or "")
             return page("login.html", 403, next=nxt, view="signin", error="This account cannot sign in.")
-        if not u or throttle.locked(ip, name):
-            return page("login.html", 429, next=nxt, view="signin", error=locked_msg(ip, name))
+        at = counted_at(ip, name)
+        if not u or throttle.locked(at, name):
+            return page("login.html", 429, next=nxt, view="signin", error=locked_msg(at, name))
         pw, pw2 = request.form.get("password") or "", request.form.get("password2") or ""
         prof = u.get("profile") or {}
         problem = password_problem(name, pw, pw2, avoid=(prof.get("full_name", ""), (prof.get("email") or "").split("@")[0],
@@ -2252,10 +2448,12 @@ def install(app, base_dir, logger):
             keep_old_hash(uu)
             uu["hash"] = generate_password_hash(pw)
             uu["pw_set_at"] = int(_now())
+            end_sessions(uu)                                    # and every other sign-in still between its steps
+            stamp = session_stamp(uu)
             users.save()
         sessions.end_user(name)                                 # every other session of this account ends
         audit.add("password_changed", user=name, detail="expired password replaced at sign-in")
-        return start_session(name, nxt, persist=st.get("remember", False), flow=st.get("flow") or "")
+        return start_session(name, nxt, persist=st.get("remember", False), flow=st.get("flow") or "", stamp=stamp)
 
     def enrol_submit(nxt):
         """Confirm the authenticator (registration, or after an admin reset): store it, show the recovery codes."""
@@ -2320,14 +2518,15 @@ def install(app, base_dir, logger):
                     if st.get("invite") and INVITE["use"]:
                         # a sign-up link is used up by a sign-up that ends without an account too: one try per link,
                         # so its holder cannot test name after name (security review, 2026-11-28)
-                        used = INVITE["use"](st["invite"], "(no account: the name or e-mail address was already in use)")
+                        why = "the name is a decoy" if conflict == "decoy" else "the name or e-mail address was already in use"
+                        used = INVITE["use"](st["invite"], f"(no account: {why})")
                         if used:
                             # recorded under the administrator who made the link: a name typed into the invite can
                             # never hide this entry (a target counts as the checks' own only with no person; review
                             # 2026-11-29)
                             audit.add("invite_used", user=used.get("by") or "", target=used.get("name") or used.get("role", ""),
                                       detail=f"sign-up link {used.get('id', '')} made by {used.get('by', '')}: "
-                                             "no account (the name or e-mail address was already in use)")
+                                             f"no account ({why})")
                     users.save()          # the same writes as a free name's (the last step's time tells nothing)
                     # one random key in both records, so the Audit portal joins what was typed to this audit entry
                     # exactly, never by time alone (the user, 2026-12-09, answer 9)
@@ -2337,8 +2536,12 @@ def install(app, base_dir, logger):
                         # entries past SIGNUP_CONFLICT_KEEP_DAYS or beyond the newest 200 go in the same write, with an
                         # audit entry of the counts
                         signup_conflicts.record(os.path.dirname(users.path), conflict, prof.get("full_name", ""),
-                                                prof.get("email", ""), username=name, state=cstate, audit=audit,
+                                                prof.get("email", ""), username="" if conflict == "decoy" else name, state=cstate, audit=audit,
                                                 ref=cref)
+                    if conflict == "decoy":     # a try at the decoy: a finding of its own (signin_watch.py), without the name
+                        audit.add("decoy_signup", detail="a sign-up used a decoy name: no account made", decoy=True)
+                        decoy_names.STORE.hit(name)
+                        return page("enrol_done.html", name=name, codes=codes, status="pending")
                     # the matched account's state as a field of its own (item 9); the words of the detail stay as they
                     # were, which signup_conflicts_audit.py reads the reason from
                     audit.add("register_conflict", user=name if conflict == "name" else "", state=cstate, ref=cref,
@@ -2359,12 +2562,14 @@ def install(app, base_dir, logger):
                                              "status": "active" if (first_admin or inv) else "pending", "created": int(_now()),
                                              "pw_set_at": int(_now()),
                                              "profile": st.get("profile", {}),
-                                             "changed": int(_now()), "totp": st["secret"], "totp_last": stp, "recovery": hashes,
+                                             "totp": st["secret"], "totp_last": stp, "recovery": hashes,
                                              "registered": {"at": int(_now()), "ip": ip, "location": location(ip),
                                                             "ua": request.headers.get("User-Agent", "")[:200]}}
+                end_sessions(users.data["users"][name])         # its first mark: every account of a sign-up has one
                 if inv:
                     users.data["users"][name].update(approved_by=inv.get("by", ""), approved_at=int(_now()))
                 if first_admin:
+                    users.data["users"][name]["made_by"] = "setup code"      # nobody approves it (audit_portal.made_how)
                     users.data[first_administrator.KEY] = name     # no other administrator can remove them
                 users.save()
                 # the failures counted for this name while it was no account go on under the account (see adopt)
@@ -2498,7 +2703,9 @@ def install(app, base_dir, logger):
         if remote_needs_tls():
             return page("forgot.html", 403, mode=mode, error="Use HTTPS from other computers (see docs/INSTALLATION.md).")
         ip, ua = client()
-        name = (request.form.get("username") or "").strip()[:40]
+        typed = (request.form.get("username") or "").strip()
+        name, listed, seen = typed[:40], listable_name(typed), request_shape()
+        decoy = typed if decoy_names.STORE.holds(typed) else ""
         if mode == "ask":
             if throttle.count(("forgot-ask", ip), 3600, add=True) > 5:
                 return page("forgot.html", 429, mode=mode, error="Too many requests from this address. Try again later.")
@@ -2516,11 +2723,14 @@ def install(app, base_dir, logger):
                     users._load()
                     users.save()
                 # never the value typed: an unknown name may be a password (audit 2026-11-27)
-                audit.add("reset_requested", user=name if u else "", detail="revoked account" if u else "unknown name")
+                audit.add("reset_requested", user=name if u else "", detail="revoked account" if u else "unknown name", decoy=bool(decoy) and not u)
+                if not u:
+                    note_unknown(ip, listed, seen=seen, decoy=decoy)
             return page("forgot.html", mode="done", notice="If the account exists, the administrators have been notified. "
                                                            "Once they allow it, come back here and use your authenticator.")
         # ---- reset with the authenticator
         if throttle.locked(ip, name):
+            throttle.refused(ip)
             return page("forgot.html", 429, mode=mode, error=locked_msg(ip, name))
         pw, pw2 = request.form.get("password") or "", request.form.get("password2") or ""
         u = users.get(name) if NAME_RE.match(name) else None
@@ -2566,7 +2776,9 @@ def install(app, base_dir, logger):
                                                  "why": RESET_CANCELLED}
                         users.save()
                         audit.add("reset_allowance_cancelled", user=name, detail=f"{n} wrong codes: {RESET_CANCELLED}")
-            audit.add("reset_failed", user=name if u else "", detail="" if u else "unknown name")
+            audit.add("reset_failed", user=name if u else "", detail="" if u else "unknown name", decoy=bool(decoy) and not u)
+            if not u:
+                note_unknown(ip, listed, seen=seen, decoy=decoy)
             # the person who comes back with a right authenticator code (and no recovery code) after their allowed reset
             # was cancelled is told why; anyone else gets the usual answer (which tells nothing about the name)
             cancelled = (u or {}).get("reset_cancelled") or {}
@@ -2595,7 +2807,7 @@ def install(app, base_dir, logger):
             keep_old_hash(uu)
             uu["hash"] = generate_password_hash(pw)
             uu["pw_set_at"] = int(_now())                       # a new password: its age starts now (password_policy.py)
-            uu["changed"] = int(_now())                         # ends every session of the account
+            end_sessions(uu)                                    # ends every session of the account
             uu["totp_last"] = step
             how = "administrator-approved" if uu.get("reset_allowed_until", 0) > _now() else "with a recovery code"
             if used_rec is not None:                            # found again under the lock, by the code (external review)
@@ -2734,14 +2946,14 @@ def install(app, base_dir, logger):
                     return jsonify(error="Unknown role"), 400
                 if losing_admin and "users" not in roles.perms(role):
                     return jsonify(error="This is the last admin: give another account the admin role first."), 400
-                old = u.get("role"); u["role"] = role; u["changed"] = int(_now())   # sessions restart with the new role
+                old = u.get("role"); u["role"] = role; end_sessions(u)   # sessions restart with the new role
                 detail = f"{old} -> {role}"
             elif action == "revoke":
                 if losing_admin:
                     return jsonify(error="This is the last admin."), 400
                 # shown as Disable (item 9); the action, the stored value and the audit event keep their names
                 u["status_before"] = u.get("status", "active")   # what Enable gives back
-                u["status"] = "disabled"; u["changed"] = int(_now()); detail = "account disabled"
+                u["status"] = "disabled"; end_sessions(u); detail = "account disabled"
             elif action == "restore":
                 # Enable: only a disabled account, and back to what it was: restore used to make any account with an
                 # authenticator active, a pending one too, without its approval (external review, 2026-11-12)
@@ -2752,7 +2964,7 @@ def install(app, base_dir, logger):
             elif action == "reset_mfa":
                 if losing_admin:
                     return jsonify(error="This is the last admin."), 400
-                u.update(totp=None, totp_last=None, recovery=[], changed=int(_now())); detail = "authenticator removed; set up again at next login"
+                u.update(totp=None, totp_last=None, recovery=[]); end_sessions(u); detail = "authenticator removed; set up again at next login"
             elif action == "allow_reset":
                 if not u.get("totp"):
                     return jsonify(error="This account has no authenticator: use 'Reset authenticator' instead."), 400
@@ -2761,6 +2973,7 @@ def install(app, base_dir, logger):
             elif action == "kick":
                 n = sessions.end_user(name)
                 audit.add("kicked", user=me_, target=name, detail=f"{n} session(s) ended")
+                known.end(name, _now())
                 return jsonify(ok=True, ended=n)
             elif action == "delete":
                 if losing_admin:
@@ -2824,6 +3037,7 @@ def install(app, base_dir, logger):
         if not s:
             return jsonify(error="No such session"), 404
         audit.add("kicked", user=g.user.get("user"), target=s["user"], detail=f"session from {s['ip']} ({s.get('location', '')})")
+        known.end(s["user"], _now())                    # which browser it was is not kept: none is known any more
         return jsonify(ok=True)
 
     @app.route("/api/admin/audit")
@@ -2836,7 +3050,7 @@ def install(app, base_dir, logger):
         from people import People               # "Full Name (username)" for every account in the log
         total, rows, hidden = audit.read(limit, (request.args.get("q") or "")[:100], offset,
                                          selftests=request.args.get("selftests") == "1", label=People(users).audit)
-        return jsonify(total=total, rows=rows, selftests_hidden=hidden)
+        return jsonify(total=total, rows=rows, selftests_hidden=hidden, unread=rows.unread)
 
     @app.route("/api/admin/roles", methods=["GET", "POST"])
     def admin_roles():
@@ -2876,12 +3090,16 @@ def install(app, base_dir, logger):
             time.sleep(300)
             sessions.prune()
             lock_lift_watch.prune(data_dir)
+            lock_lift_watch.prune(data_dir, file=much_viewed.FILE)
             try:
                 drop_orphans()
             except Exception:
                 pass
     threading.Thread(target=prune_loop, daemon=True, name="session-prune").start()
+    known_browsers.install(app, {"known": known, "users": users, "audit": audit, "csrf_ok": csrf_ok, "fresh": fresh, "old_session": old_session,
+                                 "stamp": session_stamp, "now": lambda: _now()})
 
-    return {"users": users, "sessions": sessions, "roles": roles, "audit": audit, "has_perm": has_perm, "csrf_ok": csrf_ok,
+    return {"forget_browsers": lambda name: known.end(name, _now()),
+            "users": users, "sessions": sessions, "roles": roles, "audit": audit, "has_perm": has_perm, "csrf_ok": csrf_ok,
             "is_admin": lambda: has_perm("settings"), "fresh": fresh, "old_session": old_session, "throttle": throttle, "password_policy": pw_policy,
             "setup": setup}      # the first-run code: checks that swap in their own accounts point it elsewhere too

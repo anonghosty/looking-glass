@@ -77,7 +77,7 @@ def run(body, env_text, **env):
         return r.stdout + r.stderr, r.returncode
 
 
-FN = (cut(r"(?m)^env_get\(\) \{.*\}$", "env_get") + "".join(fn(n) for n in ("_env_py", "env_set", "check_mail", "imap_ca", "imap_off_note", "mail_auth_word", "mail_auth_note", "env_lists")))
+FN = (cut(r"(?m)^env_get\(\) \{.*\}$", "env_get") + "".join(fn(n) for n in ("_env_py", "env_set", "check_mail", "imap_ca", "imap_off_note", "imap_expired_note", "mail_auth_word", "mail_auth_note", "env_lists")))
 START = "IMAP_SERVER=Mail.example.org; imap_ca\n"          # the capital: a name's letters may be typed either way
 ANSWERS = ("M_PROVIDER=imap; IMAP_SERVER=mail.example.org; IMAP_USER=reports; IMAP_PASSWORD=not-a-real-one; IMAP_FOLDER=inbox\n")
 
@@ -162,6 +162,23 @@ with tempfile.TemporaryDirectory(prefix="lg-test-cert-") as t:
            and "IMAP_TLS_CA_FILE is not valid" in out and "PASSED" not in out, (rc, out))
         out, rc = asked("", typed=f"{p}\n\n{pem}\n")
         ok(f"typed, {label}: the reason, and asked again", rc == 0 and why in out and used in out and written in out, (rc, out))
+    # an expired certificate that the present database/.env accepts. FAILS on the old code: nothing said that a new file does not
+    REFUSED = "check_mail() { echo \"the mail server's certificate has expired: ask whoever runs that server\"; return 1; }\n"
+    LINE, SAID = "IMAP_SERVER=Mail.Example.org\nIMAP_ACCEPT_EXPIRED_CERT={}\n".format, "IMAP_ACCEPT_EXPIRED_CERT is on in the present database/.env"
+    go_on = "ANS[SKIP_FAILED_CHECKS]=yes\n"
+    for value in ("yes", " On ", "TRUE", "1"):
+        out, rc = asked(REFUSED + go_on, LINE(value))
+        ok(f"expired, {value!r} in database/.env: said, with the two ways on", rc == 0 and SAID in out and 'No at "Existing settings"' in out
+           and "Settings → Workers" in out, (rc, out))
+    for label, env_text, more in (("the line off", LINE("no"), ""), ("an unclear value", LINE("maybe"), ""), ("no line", "IMAP_SERVER=mail.example.org\n", ""),
+                                  ("another mail server's line", LINE("yes").replace("Example", "example2"), ""), ("no database/.env", None, ""),
+                                  ("a certificate file of its own", LINE("yes"), named(pem)),
+                                  ("another failure", LINE("yes"), "check_mail() { echo 'login refused'; return 1; }\n")):
+        out, rc = asked(REFUSED + go_on + more, env_text)
+        ok(f"…{label}: nothing said", rc == 0 and "Check failed" in out and SAID not in out, (rc, out))
+    out, rc = run(START + ANSWERS + "check_mail\n", "MAIL_PROVIDER=imap\n" + LINE("yes"))
+    ok("…and the login check is never told to accept it", rc == 0 and "IMAP_SERVER=mail.example.org|" in out.replace("Mail.", "mail.")
+       and "ACCEPT_EXPIRED" not in out and "ACCEPT_EXPIRED" not in fn("check_mail"), (rc, out))
     for label, more in (("an empty line", named("")), ("no line", "")):
         out, rc = asked(more)
         ok(f"answers file, {label}: goes on without a file", rc == 0 and "PASSED" in out and "IMAP_TLS_CA_FILE=|" in out
@@ -206,7 +223,12 @@ for text, named in (("IMAP_VERIFY_TLS=false\n", True), ("IMAP_VERIFY_TLS=Off\n",
     out, rc = run("echo \"kept unchanged$(imap_off_note)\"\n", text)
     ok(f"database/.env kept with {text.strip()!r}: {'the summary says no e-mail is read' if named else 'nothing to say'}",
        rc == 0 and (("NO E-MAIL IS READ" in out and "docs/MAIL_SETUP.md" in out) if named else out == "kept unchanged\n"), (rc, out))
-ok("the summary says it", "database/.env:    kept unchanged$(imap_off_note)\"" in inst)
+SAID = cut(r'(?m)^\[\[ "\$KEEP_DB_ENV" = yes \]\] && S\+="\ndatabase/\.env:.*"$', "the summary's line on a kept database/.env")
+for label, key, names in (("e-mail", "SS_API_KEY=", "EMAIL_DAYS, MAIL_AUTH, REPORT_SOURCE"),
+                          ("the report API", "SS_API_KEY=k", "EMAIL_DAYS, MAIL_AUTH, REPORT_SOURCE, SHADOWSERVER_API_KEY, SHADOWSERVER_API_SECRET")):
+    out, rc = run(START + LISTS + f"KEEP_DB_ENV=yes; {key}; S=\nenv_lists\nimap_off_note() {{ echo ' NOTE'; }}\n{SAID}\necho \"$S\"\n", CA)
+    ok(f"the summary names what is set in a kept database/.env ({label}), and the mailbox note", rc == 0 and out == f"\ndatabase/.env:    kept; only these are set in it: {names} NOTE\n", (rc, out))
+ok("neither question says a kept file stays unchanged", "keep the existing file unchanged" not in inst and inst.count("(No = keep the existing file; ") == 2)
 DESC = cut(r"(?m)^  imap\) MAIL_DESC=.*$", "the summary's mailbox line")
 out, rc = run(START + ANSWERS + 'case imap in\n' + DESC + 'esac\necho "$MAIL_DESC"\n', CA)
 ok("the summary names the file", rc == 0 and "its certificate file: /etc/ssl/mail/our mail.pem" in out, (rc, out))

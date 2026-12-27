@@ -39,6 +39,9 @@
     // quiet: the cards that changed flash, so the person sees what moved
     const before = quiet ? new Map(data.findings.map((f) => [f.id, `${f.status}|${f.history.length}|${(f.advisories || []).map((a) => a.status).join(",")}`])) : null;
     data = d; draw(); window.LGLoader?.ready();
+    // a code's meaning is still being worked out behind the page: read again until it is in, never over what is being typed
+    const again = () => { if (seq === loadSeq) { if (busy()) setTimeout(again, 4000); else window.LGLoader.later(load(true)); } };
+    if (d.looking) setTimeout(again, 4000);
     if (quiet) {
       for (const f of data.findings) {
         if (before.get(f.id) === `${f.status}|${f.history.length}|${(f.advisories || []).map((a) => a.status).join(",")}`) continue;
@@ -137,7 +140,7 @@
     if (v != null) node.value = v;
     return !!(v && v.trim());
   };
-  const forget = (f) => { for (const k of [...drafts.keys()]) if (k.startsWith(`${f.id}|`)) drafts.delete(k); };
+  const forget = (f) => { for (const k of [...drafts.keys()]) if (k.startsWith(`${f.id}|`)) drafts.delete(k); folds.delete(`reply${f.id}`); };
   // this person's own action went through: what they wrote is sent, and the change is theirs, so the live watch takes
   // it as known (2026-11-27 audit: their own reply came back as "A finding here has changed")
   const done = (f) => { forget(f); window.LGFindingsLive?.mine(); };
@@ -194,10 +197,13 @@
   // number, organisation, state and who holds it), and the closed ones in a group of their own. What is folded or
   // unfolded stays so when the page redraws (after an action, a search).
   const folds = new Map();
-  function fold(key, cls, summary, open) {
-    const d = el("details", cls);
+  function stays(d, key, open) {
     d.open = folds.has(key) ? folds.get(key) : open;
     d.addEventListener("toggle", () => folds.set(key, d.open));
+    return d;
+  }
+  function fold(key, cls, summary, open) {
+    const d = stays(el("details", cls), key, open);
     const s = el("summary"); s.append(...summary); d.append(s);
     return d;
   }
@@ -402,7 +408,7 @@
     } else if (f.codes.length) c.append(el("h3", null, f.origin === "analyst" ? "The analyst's code" : "Combinations"), codesBox(f.codes, acodeOf(f), f));
     // the reply box: text and codes (researchers answer an analyst's code with combination codes, and the other way round)
     // "Reply to the analyst" only for the researchers an analyst's code is for; everyone else just replies
-    const rp = el("details", "fd-replybox"); rp.append(el("summary", null, f.origin === "analyst" && data.can_research ? "Reply to the analyst" : "Reply"));
+    const rp = stays(el("details", "fd-replybox"), `reply${f.id}`, false); rp.append(el("summary", null, f.origin === "analyst" && data.can_research ? "Reply to the analyst" : "Reply"));
     const rta = el("textarea", "fd-in"); rta.rows = 3; rta.maxLength = 1000; rta.placeholder = "Your reply";
     const rcodes = el("input", "fd-in"); rcodes.placeholder = "Codes to send with it (LG-C-…, LG-X-…, LG-A-…), separated by commas"; rcodes.spellcheck = false;
     const kept = [keep(f, "reply", rta), keep(f, "codes", rcodes)];
@@ -439,8 +445,7 @@
       if (x.codes?.length) li.append(codesBox(x.codes, acodeOf(f), f));
       tl.append(li);
     }
-    const det = el("details", "fd-more"); det.append(el("summary", null, `History (${f.history.length})${f.replies ? ` · ${pl(f.replies, "reply", "replies")}` : ""}`), tl);
-    if (f.replies) det.open = true;
+    const det = stays(el("details", "fd-more"), `history${f.id}`, f.replies > 0); det.append(el("summary", null, `History (${f.history.length})${f.replies ? ` · ${pl(f.replies, "reply", "replies")}` : ""}`), tl);
     c.append(det);
     if (!f.parent && f.open) c.append(rp);          // replies go on the case, not on each sub-finding; a closed one takes none
     if (f.kind === "case") c.append(c.querySelector(".fd-subs"));     // the case's trail first, its organisations below it
@@ -514,7 +519,7 @@
       go.disabled = true;
       try {
         const r = await fetch(`/api/findings/${encodeURIComponent(f.id)}/status`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
-          body: JSON.stringify({ status: sel.value, comment: com.value.trim(), to: to || "" }) });
+          body: JSON.stringify({ status: sel.value, comment: com.value.trim(), to: to || "", rev: f.rev }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Not saved (HTTP ${r.status})`; msg.className = "fd-msg bad"; return; }
         done(f); Object.assign(f, d.finding); const n = card(f); c.replaceWith(n); n.classList.add("flash");

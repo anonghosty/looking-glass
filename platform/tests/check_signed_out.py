@@ -250,13 +250,13 @@ blobs = [b for b in blobs if not _ours(b)]
 rest = body
 for b in ours:
     rest = rest.replace(b, "")
-_st = re.search(r"<style>(.*?)</style>", rest, re.S)
+_st = re.search(r'<style nonce="[^"]*">(.*?)</style>', rest, re.S)
 # the page's one <style> (check_signin_inline: exactly one) is the built CSS followed by the template's own fixed rules
 # (templates/auth_base.html, rows 27d/27e: the view transition, the card's and the QR's rules), read here from the
 # shipped template, its {{ sn("...") }} names as this installation's k-names. Both are the platform's code; anything
 # else in the style (a figure, a value) keeps it from being set aside, and the rows below then judge it (suitefix).
 _tpl = open(os.path.join(ROOT, "templates", "auth_base.html"), encoding="utf-8").read()
-_tail_m = re.search(r"<style>\{\{ signin_css\(\) \}\}(.*?)</style>", _tpl, re.S)
+_tail_m = re.search(r"<style[^>]*>\{\{ signin_css\(\) \}\}(.*?)</style>", _tpl, re.S)
 _tail = re.sub(r"\{\{ sn\(\"[^\"]+\"\) \}\}", "k" + "0" * 12, _tail_m.group(1)) if _tail_m else None
 
 
@@ -271,7 +271,7 @@ ok("…a style with anything added (a planted figure) is NOT taken for the platf
 if _st and _style_ours(_st.group(1)):
     rest = rest.replace(_st.group(1), "")
 ok("…its scripts are the platform's own as built from the shipped files, its style too, and the globe's outline is "
-   "the shipped file", len(ours) >= 4 and _st is not None and "<style></style>" in rest, (len(ours), _st is not None))
+   "the shipped file", len(ours) >= 4 and _st is not None and re.search(r"<style[^>]*></style>", rest) is not None, (len(ours), _st is not None))
 data_blobs = [b.strip()[:80] for b in blobs if re.search(r"[\[{]\s*\"[^\"]+\"\s*:|JSON\.parse|\b[A-Z_]{4,}\s*=", b)]
 ok("no data in it (no embedded data objects or figures in its scripts)", not data_blobs, data_blobs[:3])
 ok("…and no data scripts in its own files", not re.search(r'type=["\']application/(ld\+)?json["\'][^>]*>(?!</script>)', rest))

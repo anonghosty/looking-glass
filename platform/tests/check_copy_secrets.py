@@ -58,6 +58,7 @@ NOT_PLATFORM = {
     ("tests/check_cov_audit.py", "base"): "the check's own made-up audit log folder",
     ("tests/check_definition_names.py", "os.path.join(os.path.dirname(A.__file__), 'reference')"): "reference/ only",
     ("tests/check_no_default_db.py", "src"): "tests/ only (the rest of its copy are links, .env* left out)",
+    ("tests/check_pipeline_shared_reads.py", "p / 'shared'"): "shared/ of the check's own made-up pipeline",
     ("tests/check_qr_local.py", "os.path.join(PLATFORM, d)"): "templates/ and static/ only",
     ("tests/check_set_aside_readers.py", "os.path.join(PLATFORM, 'reference')"): "reference/ only",
     ("tests/check_stepup.py", "os.path.join(os.path.dirname(A.__file__), 'templates')"): "templates/ only",

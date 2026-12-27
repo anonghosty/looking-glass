@@ -5,7 +5,7 @@
 live in that process, so more workers would sign people out at random. gunicorn.conf.py refuses to start otherwise, and
 the service runs --workers 1. Touches no file or service.
 Run: .venv/bin/python tests/check_single_worker.py"""
-import os, runpy, sys
+import os, re, runpy, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 checks, fails = 0, []
@@ -55,7 +55,8 @@ if callable(hook):
     ok("--max-requests 1000: refuses to start, and says why", stopped and any("max-requests" in l for l in s.log.lines))
 for unit in ("deploy/looking-glass.service.template",):
     text = open(os.path.join(ROOT, unit), encoding="utf-8").read()
-    ok(f"{unit} runs --workers 1", "--workers 1 " in text)
+    named = re.findall(r"(?:--workers|(?<!\S)-w)[ =]*(\S+)|WEB_CONCURRENCY=(\S*)", text)
+    ok(f"{unit} runs --workers 1 and names no other number (the bell's sign-ins are kept in that process: signin_watch.BELL)", named == [("1", "")], named)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 70
+# files: 74
 .env.example
 .gitignore
 README.md
@@ -15,6 +15,7 @@ deploy.sh
 dns_https.py
 docs/shadowserver.1
 env_backups.py
+listed_files.py
 mail_auth.py
 mail_sources.py
 mongo_log_rotation.sh
@@ -32,6 +33,7 @@ shadowserver_pipeline.py
 shared_files.py
 store_mongo_admin.sh
 switches.py
+tests/fuzz_readers.py
 tests/test_count_gaps.py
 tests/test_dkim_strict.py
 tests/test_dns_https.py
@@ -40,6 +42,7 @@ tests/test_env_one_line.py
 tests/test_equivalence.py
 tests/test_fix_b12.py
 tests/test_fix_r2.py
+tests/test_fuzz_inputs.py
 tests/test_line_hash.py
 tests/test_link_downloads.py
 tests/test_load_stamps.py
@@ -67,6 +70,7 @@ tests/test_throwaway_target.py
 tests/test_web_settings.py
 tests/test_worker_settings_effective.py
 tests/test_zip_limits.py
+trusted_place.py
 web_settings.py
 worker_settings.py
 zip_limits.py

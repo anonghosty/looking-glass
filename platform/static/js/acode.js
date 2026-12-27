@@ -278,8 +278,8 @@
       ch.append(ol); hero.append(ch);
     }
     const k = el("div", "ax-kpis");
-    for (const [v, l] of [[d.records, "records"], [d.devices, d.section === "issues" ? "hosts" : "devices"], [d.reports, "reports"], [d.names.length, d.section === "issues" ? "issues" : "infections / categories"]]) {
-      const t = el("div", "ax-kpi"); t.append(el("b", null, fmt(v)), el("span", null, l)); k.append(t);
+    for (const [v, l] of [[d.records, ["record", "records"]], [d.devices, d.section === "issues" ? ["host", "hosts"] : ["device", "devices"]], [d.reports, ["report", "reports"]], [d.names.length, d.section === "issues" ? ["issue", "issues"] : ["infection / category", "infections / categories"]]]) {
+      const t = el("div", "ax-kpi"); t.append(el("b", null, fmt(v)), el("span", null, v === 1 ? l[0] : l[1])); k.append(t);
     }
     hero.append(k, el("p", "ax-hint", "Indicators only: the addresses of the hosts are never shown here. Click any value to see where else it turns up; tick the combinations that answer the analyst and send them with your reply."));
     if (d.finding) { const a = el("a", "lg-btn sm", `Finding ${d.finding.number} on the Findings page`); a.href = `/findings#f${d.finding.id}`; hero.append(a); }

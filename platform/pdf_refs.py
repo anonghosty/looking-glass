@@ -14,10 +14,12 @@ Criticality, each from where it is known; nothing is given a level it does not h
 import contextlib
 import json
 import os
+import re
 import tempfile
 import threading
 
 import filesig  # noqa: E402
+import name_sources  # noqa: E402
 import reference_data  # noqa: E402  (the shipped reference files: platform/reference/)
 
 try:
@@ -29,6 +31,43 @@ except ImportError:                                      # not on Linux: the thr
 LEVELS = ("critical", "high", "medium", "low", "info")
 WORD = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low", "info": "Info", "": "Not rated"}
 REFS_SHOWN = 6                # links listed per name at most (as on the cards); the rest are on its own page (Malpedia, NVD)
+
+
+def printed(text):
+    """A description as a PDF prints it: without a source's ** marks, "the detail view" named as the platform's."""
+    return re.sub(r"\b([Tt]he) detail view\b", r"\1 platform's detail view", re.sub(r"\*\*([^*\n]+)\*\*", r"\1", str(text or "")))
+
+
+def unknown_badge(x):
+    """The badge of a name nothing explains: an issue is defined, never looked up, so no source was asked for it."""
+    return "No definition yet" if x.get("kind") == "issue" else name_sources.NO_SOURCE
+
+
+def kev_product(kv):
+    """Vendor and product of a CISA entry, the vendor once ("Microsoft", never "Microsoft Microsoft")."""
+    vendor, product = str(kv.get("vendor") or ""), str(kv.get("product") or "")
+    return product if product.lower().startswith(vendor.lower()) else " ".join(v for v in (vendor, product) if v)
+
+
+def kev_action(kv):
+    """CISA's required action; where it sends the reader to its Notes, with where those are."""
+    act = kv.get("action") or ""
+    return act + (" (CISA's Notes are in its catalog entry, see References.)" if re.search(r"\bnotes\b", act, re.I) else "")
+
+
+def intro_text(gs, of="this report", reports="the Shadowserver reports in this selection", missing=()):
+    """The sentence under the References heading: only the parts that are there, what a level is, and the reports
+    (missing) no page is known for."""
+    names, reps = any(g["kind"] == "name" for g in gs), any(g["kind"] == "reports" for g in gs)
+    said = (["each explained name with its references"] if names else []) + ([reports] if reps else [])
+    levels = (["a name's level is the highest severity of the records that carry it, a CVE's that of its CVSS score"] if names else []) \
+        + (["a report's level is Shadowserver's own rating of that report"] if reps else [])
+    missing = list(dict.fromkeys(str(m) for m in missing if m))
+    text = f"The sources behind {of}: {', then '.join(said)}, the most critical first."
+    if levels:
+        levels = "; ".join(levels)
+        text += f" {levels[0].upper()}{levels[1:]}."
+    return text + (f" No page is known for: {', '.join(missing)}." if missing else "")
 
 
 def level(v):
@@ -63,7 +102,6 @@ def levels_from_records(records, levels=None, kinds=None):
     number), the CVEs in its tags and the issues its tags stand for (issue_tags.py, as the advisory reads them).
     kinds: a dict that also learns every name the records carry, rated or not, as "Infection" or "Issue" (the severity
     map lists the names no record rates too)."""
-    import re
     import issue_tags
     levels = {} if levels is None else levels
     seen = (lambda n, k: kinds.setdefault(n, k) if n else None) if kinds is not None else (lambda n, k: None)
@@ -201,9 +239,10 @@ def _snapshot(base_dir):
     return _SNAP[p][1]
 
 
-def report_entries(names, base_dir=None):
+def report_entries(names, base_dir=None, missing=None):
     """[{"title", "url", "severity", "where"}] for report keys or titles, each once, from the report map snapshot (the
-    source the advisory already reads: titles, shadowserver.org pages and Shadowserver's severity per report type)."""
+    source the advisory already reads: titles, shadowserver.org pages and Shadowserver's severity per report type).
+    missing: a list that learns the title of each report no page is known for."""
     reps, out, seen = _snapshot(base_dir or os.path.dirname(os.path.abspath(__file__))), [], set()
     try:
         from report_map import sibling
@@ -216,6 +255,8 @@ def report_entries(names, base_dir=None):
             key = next((k for k, e in reps.items() if e.get("title") == n), None)
         e = reps.get(key) or {}
         if not e.get("url") or key in seen:
+            if missing is not None and not e.get("url"):
+                missing.append(e.get("title") or n)
             continue
         seen.add(key)
         out.append({"title": e.get("title") or n, "url": e["url"], "severity": e.get("severity") or "",
@@ -246,12 +287,13 @@ def draw(doc, gs, intro, title="References"):
         doc.text(M, y - 9, ln, 9.2, DIM); y -= 13
     y -= 6
 
-    def heading(text, lv, flags, size=10.5):
+    def heading(text, lv, flags, size=10.5, under=0):
+        """under: the height of what must stand under it on the same page (its first address; 2026-12-24)."""
         nonlocal y
         # prod experimental (Ponytail review, 2026-11-30): a long heading (one page's several report names) wraps, its
         # flags after its last line (was: one line, which a long list of names would run off the page)
         lines = simpleSplit(doc.s(text), doc.F["b"], size, W - 2 * M - 160) or [text]
-        need(30 + 14 * (len(lines) - 1))
+        need(22 + 14 * (len(lines) - 1) + under)
         for ln in lines[:-1]:
             doc.text(M, y - 11, ln, size, TXT, True); y -= 14
         text = lines[-1]
@@ -272,10 +314,16 @@ def draw(doc, gs, intro, title="References"):
                 line += ch
         return out + ([line] if line.strip() else [])
 
+    def address(i, u, indent=14):
+        return wrap(f"{i}. {u}", W - 2 * M - indent, 8.2) or [u]
+
+    def first(refs):
+        return 11 * len(address(1, refs[0])) + 2 if refs else 0
+
     def urls(refs, indent):
         nonlocal y
         for i, u in enumerate(refs, 1):
-            lines = wrap(f"{i}. {u}", W - 2 * M - indent, 8.2) or [u]
+            lines = address(i, u, indent)
             need(11 * len(lines) + 2)
             linked = web_address(u)                       # any other address is printed as text
             for ln in lines:                              # every line of the address is the link
@@ -287,17 +335,18 @@ def draw(doc, gs, intro, title="References"):
 
     for g in gs:
         if g["kind"] == "name":
-            heading(g["title"], g["level"], g["flags"])
+            heading(g["title"], g["level"], g["flags"], under=first(g["refs"]))
             urls(g["refs"], 14)
             if g.get("more"):
                 need(12)
                 doc.text(M + 14, y - 9, f"and {g['more']} more on the {g.get('more_where') or 'source'} page", 8, MUTE); y -= 12
             y -= 8
         else:
-            need(40)
+            under = [12 * bool(r.get("where")) + first([r["url"]]) for r in g["items"]]
+            need(74 + under[0])                              # the group's title with its first entry (two lines of names, its address)
             doc.text(M, y - 12, g["title"], 12, TXT, True); y -= 24
-            for r in g["items"]:
-                heading(r["title"], r["level"], [], 10)
+            for r, more in zip(g["items"], under):
+                heading(r["title"], r["level"], [], 10, under=more)
                 if r.get("where"):
                     need(12)
                     doc.text(M + 14, y - 8, r["where"], 8, MUTE); y -= 12

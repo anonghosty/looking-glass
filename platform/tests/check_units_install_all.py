@@ -17,11 +17,14 @@ write what they were asked.
 Run: .venv/bin/python tests/check_units_install_all.py"""
 import json
 import os
+import pty
+import select
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(os.path.dirname(PLAT), "docs")
@@ -150,6 +153,43 @@ try:
         ok("...and is not drawn for an account without the Settings permission", "cardUnits" not in page2)
     except (ImportError, ValueError) as e:
         ok("the card's block can be drawn on its own", False, e)
+    # FAILS on the old code: "Every Looking Glass unit file is this release's", by a comparison made before the last update
+    def card(facts):
+        return " ".join(jinja2.Environment(autoescape=True).from_string(block).render(lg_perms=["settings"], lg_units=lambda: facts).split())
+    fine = {"at": round(st["at"]), "units": [{"unit": "looking-glass.service", "state": "same"}], "out_of_date": [], "missing": [], "command": v["command"]}
+    state_file, tpl = os.path.join(plat, "data", "units_state.json"), os.path.join(plat, "deploy", "looking-glass-unusual.timer.template")
+    was_state, was_tpl = read(state_file), read(tpl)
+
+    def card_of(**more):
+        with open(state_file, "w", encoding="utf-8") as fh_:
+            json.dump({**fine, **more}, fh_)
+        return card(unit_check.view(plat)), unit_check.bell(plat)
+    THIS, NOT = "Every Looking Glass unit file is this release's", "Not checked since this release's files changed (last checked "
+    page, rung = card_of(templates=st.get("templates"))
+    ok("compared with this release's templates: every file is this release's", THIS in page and NOT not in page and not rung, page[-500:])
+    with open(tpl, "a", encoding="utf-8") as fh:
+        fh.write("# the next release\n")
+    page, rung = card_of(templates=st.get("templates"))
+    ok("a template is another one since: not checked since, with the command, and nothing more in the bell",
+       THIS not in page and NOT in page and "deploy/service_unit.py check --all" in page and not rung, page[-500:])
+    rc, out = su_run("check", "--all")
+    ok("...checked again: the note is gone", not unit_check.view(plat).get("stale"), unit_check.view(plat))
+    with open(tpl, "w", encoding="utf-8") as fh:
+        fh.write(was_tpl)
+    page, rung = card_of()
+    ok("a check by a release that kept no such mark: not checked since", THIS not in page and NOT in page and not rung, page[-500:])
+    os.remove(state_file)
+    page = card(unit_check.view(plat))
+    ok("no check at all: not checked yet, as before", "Not checked yet on this server. On the server," in page and NOT not in page, page[-500:])
+    with open(state_file, "w", encoding="utf-8") as fh:
+        fh.write(was_state)
+    reads, real_open = [], os.open
+    os.open = lambda p_, *a, **kw: reads.append(str(p_)) or real_open(p_, *a, **kw)
+    try:
+        unit_check.bell(plat)
+    finally:
+        os.open = real_open
+    ok("the bell reads the two places of the state and nothing else", len(reads) == 2 and all(p_.endswith("units_state.json") for p_ in reads), reads)
     feat = read(os.path.join(PLAT, "features.py"))
     ok("features.py installs unit_check (the Settings card's facts)", "unit_check.install(app" in feat)
 
@@ -219,6 +259,20 @@ try:
     print("\nE. gates: the update, reload.sh, the installer, the docs")
     upd = read(os.path.join(PLAT, "deploy", "update_libraries.sh"))
     ok("every update runs service_unit.py check --all (names out-of-date units, writes the state)", "service_unit.py check --all" in upd)
+    # FAILS on the old code: a comparison that broke passed without a word (|| true)
+    lines = upd.splitlines()
+    i0 = next(i for i, ln in enumerate(lines) if "service_unit.py check --all" in ln and not ln.startswith("#"))
+    i1 = next(i for i, ln in enumerate(lines) if ln.startswith('if [[ "$flagged" = 1 ]]'))
+    for code, text, want in ((0, "Every Looking Glass unit is up to date.", ""), (4, "No Looking Glass unit is installed here", ""), (5, "Not confirmed", ""),
+                             (3, "  a.timer   OUT OF DATE", "  a.timer   OUT OF DATE\n"), (1, "", "WARNING"), (7, "", "WARNING"), (2, "", "WARNING")):
+        with open(os.path.join(fake, "python3"), "w", encoding="utf-8") as fh:
+            fh.write(f"#!/bin/sh\necho '{text}'\nexit {code}\n")
+        os.chmod(os.path.join(fake, "python3"), 0o755)
+        p = subprocess.run(["bash", "-c", "set -euo pipefail\n" + "\n".join(lines[i0:i1]) + "\necho went on\n"], env=env, capture_output=True, text=True, timeout=60)
+        said = p.stdout.replace("went on\n", "")
+        ok(f"update_libraries.sh, the comparison ends with {code}: " + (want.split()[0] if want else "nothing said") + ", and the update goes on",
+           p.returncode == 0 and "went on" in p.stdout and (f"(exit {code})" in said and "check --all" in said if want == "WARNING" else said == want), (p.returncode, p.stdout, p.stderr))
+    os.remove(os.path.join(fake, "python3"))
     rl = read(os.path.join(PLAT, "deploy", "reload.sh"))
     ok("reload.sh (the update's health check): ConditionResult=no is 'ERROR: ... skipped due to exec condition', exit 1",
        "ConditionResult" in rl and "ERROR: $svc was skipped due to exec condition" in rl)
@@ -277,6 +331,100 @@ try:
     ok("...and install --all adds nothing: no sudo, no hostpat file", rc == 0 and not os.path.exists(log)
        and not any("hostpat" in n for n in os.listdir(sysd)), (rc, out[-300:]))
     os.remove(os.path.join(plat, ".env"))
+
+    print("\nG. deploy/stale_files.py missing, from an older release, or changed while the question waits")
+    sf_path, state_file = os.path.join(plat, "deploy", "stale_files.py"), os.path.join(plat, "data", "units_state.json")
+    sf_now, SAID = read(sf_path), "deploy/stale_files.py is missing or from another release"
+    sf_old = sf_now.replace("def unit_templates_sha(", "def not_there_yet(")
+
+    def write_sf(text):
+        if text is None:
+            os.remove(sf_path)
+        else:
+            with open(sf_path, "w", encoding="utf-8") as fh_:
+                fh_.write(text)
+
+    def older_units():
+        for n_, text in olds.items():
+            with open(os.path.join(sysd, n_), "w", encoding="utf-8") as fh_:
+                fh_.write(text)
+        for p_ in (log, state_file):
+            if os.path.exists(p_):
+                os.remove(p_)
+
+    def untouched():
+        return not os.path.exists(log) and not os.path.exists(state_file) and all(read(os.path.join(sysd, n_)) == t for n_, t in olds.items())
+    # FAILS on the old code: the units were installed and restarted, then a traceback in place of the health check
+    for what, text in (("missing", None), ("of an older release", sf_old)):
+        for args in (("check", "--all"), ("install", "--all", "--yes")):
+            older_units()
+            write_sf(text)
+            rc, out = su_run(*args)
+            ok(f"stale_files.py {what}, {' '.join(args)}: said in plain words, exit 1, no unit written, no sudo asked",
+               rc == 1 and SAID in out and "Traceback" not in out and untouched(), (rc, out[-500:], read(log)))
+            write_sf(sf_now)
+
+    def until(fd, word, seconds=60):
+        """What the terminal shows up to word (or up to its end, word None)."""
+        said, end = "", time.time() + seconds
+        while time.time() < end and (word is None or word not in said):
+            if select.select([fd], [], [], 1)[0]:
+                try:
+                    said += os.read(fd, 65536).decode("utf-8", "replace")
+                except OSError:                  # the program ended
+                    break
+        return said
+    older_units()
+    term, side = pty.openpty()
+    p = subprocess.Popen([sys.executable, "-B", su, "install", "--all"], stdin=side, stdout=side, stderr=side, env=env)
+    os.close(side)
+    try:
+        asked = until(term, "Type yes: ")
+        ok("install --all waits at its question: no unit written, no sudo asked", "Type yes: " in asked and untouched(), asked[-400:])
+        write_sf(sf_old)                         # a roll back puts the older file here meanwhile
+        os.write(term, b"yes\n")
+        after = until(term, None)
+        rc = p.wait(timeout=60)
+    finally:
+        p.kill()
+        os.close(term)
+        write_sf(sf_now)
+    st = json.loads(read(state_file) or "{}")
+    # FAILS on the old code: a traceback after the units were installed, no state written
+    ok("...stale_files.py changed before the yes: the run ends with the one it started with, exit 0, the state written",
+       rc == 0 and "Traceback" not in after and "Every Looking Glass unit now has this release's file" in after and st.get("out_of_date") == [],
+       (rc, after[-600:], st))
+    # FAILS on the old code: the same warning, after a traceback in the update's log
+    older_units()
+    write_sf(sf_old)
+    p = subprocess.run(["bash", "-c", "set -euo pipefail\n" + "\n".join(lines[i0:i1]) + "\necho went on\n"], env=env, cwd=plat,
+                       capture_output=True, text=True, timeout=60)
+    write_sf(sf_now)
+    ok("the update's own check --all refused: its WARNING (exit 1), no traceback, and the update goes on to its end (exit 0)",
+       p.returncode == 0 and "(exit 1)" in p.stdout and "WARNING" in p.stdout and p.stdout.endswith("went on\n") and not p.stderr
+       and untouched(), (p.returncode, p.stdout, p.stderr[-500:]))
+
+    print("\nH. the Security page after a roll back put the older stale_files.py under the running service")
+    import code_integrity
+    import flask
+    card_of(templates="another")
+    code_integrity.daily = lambda *_a: None      # only the start is looked at here, never the daily check
+    code_integrity._SF.pop(sf_path, None)        # a service that has just started
+    code_integrity.install(flask.Flask("made-up"), {"base_dir": plat, "has_perm": lambda _p: True, "csrf_ok": lambda: True,
+                                                    "fresh": lambda *_a: True, "audit": lambda *_a, **_k: None, "serving": True})
+    write_sf(sf_old)
+    try:
+        page = card(unit_check.view(plat))
+    except AttributeError as e:
+        page = repr(e)
+    ok("the service keeps the stale_files.py its start loaded: the card is drawn", NOT in page, page[-300:])
+    code_integrity._SF.pop(sf_path, None)
+    try:
+        page = card(unit_check.view(plat))
+    except AttributeError as e:
+        page = repr(e)
+    ok("...and without that start it would not be (this row can fail)", "unit_templates_sha" in page, page[-300:])
+    write_sf(sf_now)
     ok("docs/INSTALLATION.md, Updating: one command (deploy/update.sh), the skip switches, no manual hostpat step",
        "deploy/update.sh" in upd_part and "LG_SKIP_UNITS" in upd_part and "never adds a new one" not in upd_part)
     ok("docs/TROUBLESHOOTING.md: 'No pattern day yet' gives deploy/update.sh --units-only",

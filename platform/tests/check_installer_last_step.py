@@ -17,6 +17,8 @@ every command it calls (each stand-in writes down that it ran; nothing real is i
 Also read: where install.sh takes ROOT, PF_DIR and DB_DIR from (its own location, never an answer or the environment),
 and every line of its code that names either suite. Offline; writes only a temporary folder.
 Run: python3 tests/check_installer_last_step.py [path/to/install.sh]"""
+import ast
+import json
 import os
 import re
 import shutil
@@ -24,6 +26,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
+import types
+from datetime import datetime, timedelta
+from unittest import mock
 
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(PLAT), "install.sh")
@@ -170,24 +176,199 @@ ok("…and the closing words say nothing proves yet that the code is the signed 
              r"so nothing says yet that this code is the signed release\.", src) is not None)
 ok("the closing words say the full suite runs on a test system, never on a live server",
    "runs on a test system with made-up data" in src and "never on a live server" in src)
-print("FAIL beside the security protections: the closing words say what it means")
-sec_note = block(r"^if printf .*FAIL\.\*security_retest'; then$", r"^fi$")
-ending = "\n".join(ln for ln in lines if ln.startswith("printf '%s\\n' \"${RESULTS[@]}\" | grep -q '^FAIL' && exit 2"))
-retest = open(os.path.join(PLAT, "security_testing", "security_retest.py"), encoding="utf-8").read()
-ok("the self-test's last line still reads as install.sh reads it", 'f"{fails} FAILED"' in retest and "NOT CHECKED (a skipped check fails the run): " in retest)
-ROW = "FAIL  platform security protections (security_testing/security_retest.py)"
-for label, last, row, says, never in (
-        ("only checks that need reports", "5 NOT CHECKED (a skipped check fails the run): a; b. Load reports", ROW, "none of them failed; 5 could not be checked", "did not pass"),
-        ("one failed, and some need reports", "1 FAILED, 5 NOT CHECKED (a skipped check fails the run): a", ROW, "at least one did not pass", "none of them failed"),
-        ("it stopped without its last line", "Traceback (most recent call last):", ROW, "at least one did not pass, or the check stopped", "none of them failed"),
-        ("all passed", "ALL PASSED", ROW.replace("FAIL", "PASS"), "", "security protections:")):
+print("The security protections' row: NOT COMPLETE only for want of reports, else FAIL; the closing words say what it means")
+sec_note = block(r"^if (sec=\"\$\()?printf .*FAIL.*security_retest'\)?\"?; then$", r"^fi$")
+row_of = block(r"^check_protections\(\) \{", r"^\}$") or 'check_protections() { check "platform security protections (security_testing/security_retest.py)" "$@"; }'
+row_of = block(r"^check\(\) \{", r"^\}$") + "\n" + row_of
+ending = "\n".join(ln for ln in lines if re.match(r"printf '%s\\n' \"\$\{RESULTS\[@\]\}\" \| grep -q\S* '\^[^']*' && exit 2$", ln))
+with open(os.path.join(PLAT, "security_testing", "security_retest.py"), encoding="utf-8") as fh:
+    src_retest = fh.read()
+retest = ast.parse(src_retest)
+last_try = max(i for i, s in enumerate(retest.body) if isinstance(s, ast.Try))
+its_end = compile(ast.Module(body=[s for s in retest.body if isinstance(s, ast.FunctionDef) and s.name in ("verdict", "only_waiting")]
+                             + retest.body[last_try + 1:], type_ignores=[]), "security_retest.py", "exec")
+
+
+def retest_end(failed, skipped, waiting, empty):
+    """The self-test's own last lines, run with these counts: (exit code, what it printed)."""
+    out = []
+    try:
+        exec(its_end, {"fails": failed, "SKIPS": skipped, "WAITING": waiting, "no_reports": lambda: empty, "sys": sys,  # nosec B102  # the project's own file
+                       "print": lambda *a: out.append(" ".join(map(str, a)))})
+    except SystemExit as end:
+        return end.code, "\n".join(out)
+    return None, "\n".join(out)
+
+
+def knows_none(rows, down=False):
+    """The self-test's no_reports() against a made-up database: {collection: its rows}."""
+    fn = [s for s in retest.body if isinstance(s, ast.FunctionDef) and s.name == "no_reports"]
+    if not fn:
+        return None
+
+    class Db(dict):
+        def list_collection_names(self):
+            if down:
+                raise OSError("made up: nobody answers")
+            return list(self)
+
+        def __missing__(self, name):
+            return self                                     # client[the database's name]
+
+    class Client(Db):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+    client = Client({n: types.SimpleNamespace(find_one=lambda *_a, r=r: r[0] if r else None) for n, r in rows.items()})
+    ns = {"os": os, "ROOT": PLAT, "print": lambda *_a: None}
+    exec(compile(ast.Module(body=fn, type_ignores=[]), "security_retest.py", "exec"), ns)  # nosec B102  # the project's own file
+    with mock.patch.dict(sys.modules, {"pymongo": types.SimpleNamespace(MongoClient=lambda **_k: client),
+                                       "dotenv": types.SimpleNamespace(dotenv_values=lambda _p: {"MONGO_DB": "made_up_reports"}),
+                                       "db_connect": types.SimpleNamespace(kwargs=lambda _get: {})}), \
+            mock.patch.dict(os.environ, {"MONGO_DB": "made_up_reports"}):
+        return ns["no_reports"]()
+
+
+ok("no reports: a database without one, Looking Glass's own collections apart",
+   knows_none({}) is True and knows_none({"scan_example": [], "lg_load_stamps": [{"_id": 1}], "files_scan_example": [{"_id": 1}]}) is True)
+ok("…one report of any day is enough to say there are some", knows_none({"scan_other": [], "scan_example": [{"_id": 1}]}) is False)
+ok("…a database that does not answer: not known", knows_none({}, down=True) is None)
+
+
+def not_ours(rows):
+    """The installer's own look at a database that exists already (check_mongo's Python), against a made-up one of these
+    collections {name: (has the row index, one row)}: the names it takes for another program's."""
+    part = block(r"^    names_ = \[n for n in c\[db\]\.list_collection_names\(\)", r"^                bad\.append\(n\)")
+    index = {"row": {"unique": True, "key": [("filename", 1), ("category", 1), ("line_hash", 1)]}}
+
+    class Db(dict):
+        def list_collection_names(self):
+            return list(self)
+    made = Db({n: types.SimpleNamespace(index_information=lambda has=has: index if has else {}, find_one=lambda *_a, row=row: row)
+               for n, (has, row) in rows.items()})
+    ns = {"c": {"reports": made}, "db": "reports"}
+    exec(compile(textwrap.dedent(part), "install.sh check_mongo", "exec"), ns)  # nosec B102  # the project's own file
+    return ns.get("bad", [])
+
+
+REPORT = (True, {"filename": "f.csv", "category": "scan_example", "line_hash": "0"})
+STAMP = (False, {"_id": "scan_example|2026-01-10", "coll": "scan_example", "rows": 1})
+ok("the installer again, with reports there: the database is Looking Glass's own, its load stamps too",
+   not_ours({"scan_example": REPORT, "lg_load_stamps": STAMP, "files_scan_example": STAMP}) == [])
+ok("…a collection of another program is still refused, by name",
+   not_ours({"scan_example": REPORT, "lg_load_stamps": STAMP, "customers": (False, {"_id": 1})}) == ["customers"])
+
+
+def lists_step(log_lines, code=0):
+    """install.sh's own lines after the malware name lists' download, run as the installer runs (set -Eeuo pipefail), with
+    these lines in its log and this exit code of the download: (exit code, what it says, the warning)."""
+    part = block(r"^    src_rc=0; bg_wait ", r"^    esac$")
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "log"), "w", encoding="utf-8") as f:
+            f.write("".join(ln + "\n" for ln in log_lines))
+        p = subprocess.run(["bash", "-c", f'''set -Eeuo pipefail
+LOG="$1/log"; PF_DIR="$1"; SOURCES_WARN=""
+bg_wait() {{ return {code}; }}
+log() {{ printf '%s\\n' "$*"; }}
+{part}
+printf 'WARN %s\\n' "$SOURCES_WARN"''', "_", d], capture_output=True, text=True, timeout=60)
+    said, _, warn = p.stdout.partition("WARN ")
+    return p.returncode, said.strip(), warn.strip()
+
+
+FRESH = ["MISP Galaxy: downloaded or checked 0.0 days ago; refreshed at most once every 7 days (--force to check now)"]
+got = lists_step(FRESH)
+ok("the installer again within a week: the malware name lists are not downloaded again, and it goes on",
+   got == (0, "name sources: looked at within the last week, not downloaded again", ""), got)
+got = lists_step(["DOWNLOADED: MISP Galaxy, MITRE ATT&CK"])
+ok("…downloaded: it names them", got == (0, "name sources: DOWNLOADED: MISP Galaxy, MITRE ATT&CK", ""), got)
+got = lists_step(["PARTLY DOWNLOADED: MISP Galaxy downloaded; failed: MITRE ATT&CK"], 3)
+ok("…partly: the warning names what is missing", got[0] == 0 and "failed: MITRE ATT&CK" in got[2], got)
+got = lists_step(["NOT DOWNLOADED: every download failed (MISP Galaxy)"], 1)
+ok("…none: the installation goes on with a warning", got[0] == 0 and got[2].startswith("Malware name lists NOT downloaded"), got)
+p = subprocess.run(["bash", "-c", "set -Eeuo pipefail\nR=; GRN=; GAUGE_OPEN=0\nlog() { :; }\ngauge_close() { :; }\nfail() { echo \"$1\"; exit 1; }\nbg_wait() { \"$@\"; }\n"
+                    + block(r"^run\(\) \{", r"^\}") + "\nrun good true\nrun bad sh -c 'exit 7'\n"], capture_output=True, text=True, timeout=60)
+ok("a step that fails is named with its own exit code", p.returncode == 1 and "bad failed (exit code 7)." in p.stdout and "good" in p.stdout, (p.returncode, p.stdout, p.stderr))
+# grep ends with 1 when it finds nothing: in a pipe inside $(...) that would end the whole installer (set -e, pipefail)
+bare = [n for n, ln in enumerate(lines, 1) if not ln.lstrip().startswith("#") and re.search(r"\$\((?:[^()]|\([^()]*\))*\bgrep\b(?:[^()]|\([^()]*\))*\|", ln)
+        and "|| true)" not in ln and not re.search(r"^\s*(?:el)?if\b", ln)]
+ok("no line passes a grep's result on through a pipe inside $(...) without saying what happens when nothing is found", bare == [], bare)
+
+
+def asked(path, answers):
+    """The self-test's own events() and shown_events() for one of its four questions, against made-up answers in turn (a
+    list = 200 with these records, a number = that status, an exception = raised): (records, at, questions, failed rows)."""
+    fn = [s for s in retest.body if isinstance(s, ast.FunctionDef) and s.name in ("events", "shown_events")]
+    urls, bad, left = [], [], list(answers)
+
+    def req(_op, url):
+        urls.append(url)
+        if url == "/api/svc/clock":
+            return 200, {}, json.dumps({"day_start": "2026-01-11T00:00:00Z"})
+        a = left.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return (200, {}, json.dumps({"events": a})) if isinstance(a, list) else (a, {}, "made up")
+    ns = {"json": json, "datetime": datetime, "timedelta": timedelta, "req": req, "time": types.SimpleNamespace(sleep=lambda _s: None),
+          "print": lambda *_a, **_k: None, "ok": lambda label, cond, _info="": cond or bad.append(label)}
+    exec(compile(ast.Module(body=fn, type_ignores=[]), "security_retest.py", "exec"), ns)  # nosec B102  # the project's own file
+    got = ns["shown_events"](None, path, 1) if "shown_events" in ns else (ns["events"](None, path, 1), "")
+    return (*got, [u for u in urls if u != "/api/svc/clock"], bad)
+
+
+asks = [n for n in ast.walk(retest) if isinstance(n, ast.Call) and getattr(n.func, "id", "") in ("events", "shown_events") and len(n.args) > 1
+        and isinstance(n.args[1], ast.Constant) and "service=" not in n.args[1].value]
+LATE, BEFORE, REC = "2026-01-11T23:59:59.999Z", "2026-01-10T23:59:59.999Z", [{"ip": "192.0.2.1"}]
+ok("the self-test asks for records in four places: administrator, viewer, analyst, external", len(asks) == 4, len(asks))
+for q in (n.args[1].value for n in asks):
+    ok(f"{q}: records up to now: these, and nothing further is asked", asked(q, [REC]) == (REC, "", [q], []), asked(q, [REC]))
+    ok("…only later in the shown day: found there", asked(q, [[], REC, 500])[:3] == (REC, f"&at={LATE}", [q, f"{q}&to={LATE}"]))
+    ok("…only in the day before: found there", asked(q, [[], [], REC])[:3] == (REC, f"&at={BEFORE}", [q, f"{q}&to={LATE}", f"{q}&to={BEFORE}"]))
+    ok("…in neither: none, no failure, and no other day is asked", asked(q, [[], [], []])[:2] == ([], "") and len(asked(q, [[], [], []])[2]) == 3
+       and not asked(q, [[], [], []])[3])
+    ok("…another status or no answer in time is a failed check, never a reason to ask on",
+       all(len(r[3]) == 1 and r[0] == [] and len(r[2]) == n for r, n in ((asked(q, [500, REC]), 1), (asked(q, [[], 403, REC]), 2), (asked(q, [[], TimeoutError(), REC]), 2))))
+ok("the self-test's own places ask this way, and look a record up on the day it is from",
+   all(n.func.id == "shown_events" for n in asks) and src_retest.count('{at}")') == 4)
+waits = {n.args[0].value if isinstance(n.args[0], ast.Constant) else "demo mode" for n in ast.walk(retest) if isinstance(n, ast.Call)
+         and getattr(n.func, "id", "") == "skip" and any(k.arg == "needs_reports" and k.value.value is True for k in n.keywords)}
+ok("the checks that need reports are the four known places; any other one left out stays a FAIL",
+   sorted(w.split(" ")[0] for w in waits) == ["analyst", "demo", "external:", "viewer"], waits)
+
+FAILED, OPEN = "FAIL  platform security protections", "NOT COMPLETE  platform security protections"
+SOLVE, LATER = "one did not pass or was not checked, or the check stopped", "They are not confirmed until you run the check again, once the next daily\n      report is loaded"
+NONE, OTHER = "2 not checked (no reports are loaded yet), not confirmed", "2 not checked (reports are loaded, but none about services for the two shown days), not confirmed"
+two = ["a", "b"]
+for label, end, row, says in (
+        ("only checks that need records, and no report is loaded", retest_end(0, two, two, True), OPEN, LATER),
+        ("only checks that need records, and the reports are of other days", retest_end(0, two, two, False), OPEN, LATER),
+        ("…with one failed", retest_end(1, two, two, False), FAILED, SOLVE),
+        ("…with one not checked for another cause", retest_end(0, ["a", "b", "c"], two, False), FAILED, SOLVE),
+        ("one failed", retest_end(1, [], [], True), FAILED, SOLVE),
+        ("one failed, and some need reports", retest_end(1, two, two, True), FAILED, SOLVE),
+        ("one not checked for another cause", retest_end(0, ["a", "b", "c"], two, True), FAILED, SOLVE),
+        ("nobody knows whether reports are loaded, and some were not checked", retest_end(0, two, two, None), FAILED, SOLVE),
+        ("it stopped without its last line", (1, "Traceback (most recent call last):"), FAILED, SOLVE),
+        ("the words with another exit code", (3, retest_end(0, two, two, True)[1]), FAILED, SOLVE),
+        ("the words not at the end", (1, retest_end(0, two, two, True)[1] + "\nKilled"), FAILED, SOLVE),
+        ("all passed", retest_end(0, [], [], True), "PASS  platform security protections", "")):
     with tempfile.TemporaryDirectory(prefix="lg-installer-note-") as t:
-        with open(os.path.join(t, "log"), "w", encoding="utf-8") as fh:
-            fh.write(f"$ check: platform security protections\n  ok   one\n\n{last}\n$ check: the next\nPASS\n")
-        p = subprocess.run(["bash", "-c", f'set -Eeuo pipefail\nLOG="{t}/log"; OUT=""; RESULTS=("PASS  another" "$1")\n{sec_note}\nprintf \'%s\\n\' "$OUT"\n{ending}\nexit 0', "_", row],
-                           capture_output=True, text=True, timeout=60)
-    ok(f"{label}: said, " + ("with the command to run again, and the installer still ends with 2" if says else "nothing, and it ends with 0"),
-       bool(ending) and p.returncode == (2 if says else 0) and says in p.stdout and never not in p.stdout
-       and ("LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py" in p.stdout) == bool(says), (p.returncode, p.stdout, p.stderr[-200:]))
+        with open(os.path.join(t, "said"), "w", encoding="utf-8") as fh:
+            fh.write(f"  ok   one\n{end[1]}\n")
+        p = subprocess.run(["bash", "-c", f"""set -Eeuo pipefail
+LOG="{t}/log"; OUT=""; RESULTS=("PASS  another")
+log() {{ printf '00:00:00 %s\\n' "$*" >>"$LOG"; }}; bg_wait() {{ "$@" >>"$LOG" 2>&1; }}
+{row_of}
+check_protections bash -c 'cat "$1"; exit "$2"' _ "{t}/said" {end[0]}
+{sec_note}
+printf '%s\\n' "${{RESULTS[@]}}" "$OUT"
+{ending}
+exit 0"""], capture_output=True, text=True, timeout=60)
+    ok(f"{label}: {row.split('  ')[0]}, " + ("the command to run again, and the installer ends with 2" if says else "no note, and it ends with 0"),
+       bool(ending) and end[0] in (0, 1, 3) and p.returncode == (2 if says else 0) and p.stdout.count(row) == 1 and says in p.stdout
+       and sum(x in p.stdout for x in (FAILED, OPEN)) == bool(says) and [x in p.stdout for x in (NONE, OTHER)] == [row == OPEN and x in end[1] for x in ("no reports", "reports are loaded, but")]
+       and ("LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py" in p.stdout) == bool(says), (end, p.returncode, p.stdout, p.stderr[-200:]))
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

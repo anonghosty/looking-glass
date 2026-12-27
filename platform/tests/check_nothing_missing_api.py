@@ -62,7 +62,19 @@ A.AUTH["has_perm"] = lambda p: True
 A.AUTH["audit"].add = lambda *a, **k: None
 A._enrich_names = lambda ordered: ({}, {}, "")             # no Malpedia
 SPECS, DRAWN = [], []
-reports_pdf.build = lambda spec: (SPECS.append(spec), REAL["build"](spec))[1]
+LISTED = {"most": None}      # how many rows of the complete list a PDF draws (None: all of them)
+
+
+def build(spec):
+    """The real PDF, with what it was given kept in SPECS (whole). The rows about its cards need not draw its 4,000 rows."""
+    SPECS.append(spec)
+    if LISTED["most"]:
+        rows = spec["rows"][:LISTED["most"]]
+        spec = {**spec, "rows": rows, "total": len(rows)}
+    return REAL["build"](spec)
+
+
+reports_pdf.build = build
 reports_pdf.P = lambda text, st, **kw: (DRAWN.append(str(text)), REAL["P"](text, st, **kw))[1]
 USER = {"user": f"{RUN}-analyst", "perms": {"view", "unmasked", "export", "malpedia"}}
 
@@ -274,8 +286,23 @@ try:
                              "attack": {"version": "18.1", "techniques": [dict(x) for x in TECH]}, "notes": [dict(NOTE)]}
              for i in range(3)}
     A._enrich_names = lambda ordered: (CARDS, {n: "made-up" for n in CARDS}, "Made-up explanations.")
+    LISTED["most"] = 300          # the complete list is drawn whole above (pdf) and read in 7.; here the cards are looked at
     SPECS.clear(); DRAWN.clear()
-    cpdf = view("api_insight_report_pdf", kind="severity", value="high", metric="hosts", all="1", format="pdf")
+    on_pages, draw = {}, reports_pdf.Paragraph.draw           # a text -> the pages it is drawn on
+
+    def draw_noted(self):
+        on_pages.setdefault(self.getPlainText(), []).append(self.canv.getPageNumber())
+        return draw(self)
+    reports_pdf.Paragraph.draw = draw_noted
+    try:
+        cpdf = view("api_insight_report_pdf", kind="severity", value="high", metric="hosts", all="1", format="pdf")
+    finally:
+        reports_pdf.Paragraph.draw = draw
+    listed = [on_pages.get(str(r["ip"]), [0])[-1] for r in (SPECS[-1]["rows"] if SPECS else [])[:LISTED["most"]]]      # each row's page
+    past = next((n for n, p in enumerate(listed) if p > listed[0]), 0)
+    cards_on = min((ps[0] for s, ps in on_pages.items() if s.startswith("Examplebot ")), default=0)
+    ok(f"the shortened list goes on past its first page break: row {past + 1} of {len(listed)} is the first on page {listed[past] if listed else 0} "
+       f"(the first card: page {cards_on})", past and min(listed) > 0 and 0 < cards_on <= listed[0], (listed[:40], cards_on))
     web = [d for d in DRAWN if "T1071.001 Web Protocols" in d]
     ok("each ATT&CK technique printed once, naming the three infections it is mapped for",
        len(web) == 1 and all(n in web[0] for n in CARDS), web)
@@ -298,6 +325,7 @@ try:
     ok("…one CISA action under two CVEs printed once; the second points to it with its own due date",
        len(acts) == 1 and "2026-01-02" in acts[0] and any("the same as for CVE-2026-00001" in d and "2026-03-04" in d for d in DRAWN),
        [d[:120] for d in DRAWN if "required action" in d])
+    LISTED["most"] = None
     A._enrich_names = lambda ordered: ({}, {}, "")
 
     print("6. Services")

@@ -38,13 +38,13 @@
     for (const m of d.matches) {
       const tr = el("tr", m.exact ? "adm-alert" : "");
       tr.append(el("td", "mono", fmtT(m.t)), el("td", null, m.who === m.user || !m.user ? m.who : `${m.who} (${m.user})`),
-        el("td", null, m.kind === "download" ? "Downloaded" : "Copied"), el("td", "adm-detail", m.what || "–"), el("td", null, m.page || "–"),
+        el("td", null, m.kind === "download" ? "Downloaded" : "Copied"), window.lgWhole(el("td", "adm-detail", m.what || "–")), window.lgWhole(el("td", null, m.page || "–")),
         el("td", null, how(m)), el("td", "mono", m.id || "–"));
       tb.append(tr);
     }
     t.append(tb); const w = el("div", "table-wrap"); w.append(t); out.append(w);
     out.append(el("p", "st-hint", rules(d)));
-    if (d.common_left_out) out.append(el("p", "st-hint", `${fmt(d.common_left_out)} line(s) found in many people's copies and downloads (a CSV's header, for example) were not counted as matches.`));
+    if (d.common_left_out) out.append(el("p", "st-hint", `${window.LGShare.count(d.common_left_out, "line")} found in many people's copies and downloads (a CSV's header, for example) ${d.common_left_out === 1 ? "was" : "were"} not counted as ${d.common_left_out === 1 ? "a match" : "matches"}.`));
   }
   $("trForm").addEventListener("submit", async (ev) => {
     ev.preventDefault();

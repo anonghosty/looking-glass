@@ -16,7 +16,8 @@ from flask import jsonify
 
 import signup_conflicts
 
-WHY = {"name": "The sign-in name already has an account", "email": "The e-mail address already has an account"}
+WHY = {"name": "The sign-in name already has an account", "email": "The e-mail address already has an account",
+       "decoy": "The sign-in name is a decoy name"}
 # the state of the account it matched (item 9), as the list shows it; entries before item 9 have none
 STATE = {"active": "Active", "pending": "Waiting for approval", "disabled": "Disabled", "deleted": "Deleted"}
 

@@ -44,6 +44,7 @@ from flask import Response, g, jsonify, render_template, request
 import counting_keys as _ck
 import csvsafe
 import field_labels
+import much_viewed
 import reqjson
 
 DAYS = 8                     # today and the 7 days it is compared with
@@ -533,6 +534,7 @@ def install(app, ctx):
                           + (f"; its records are dated {min(rec_days)}" + (f" to {max(rec_days)}" if max(rec_days) != min(rec_days) else "")
                              if rec_days else "")
                           + (f"; {undated:,} record{'s have' if undated != 1 else ' has'} no time" if undated else "") + ".")}
+        much_viewed.saw_ips((_s(x.get("ip")) for x in rows[:SHOW_CAP]), masked)
         code = None
         # only a report the services platform holds: an analyst code stands for that platform's records (acodes.py);
         # never in the masked view (a code is made of the devices' addresses)
@@ -621,6 +623,7 @@ def install(app, ctx):
         # log is read by the auditor and exported (audit 2026-11-27, 5-9)
         import host_label
         ctx["audit"].add("intelligence_host", user=me(), target=host_label.label(ip), detail=f"{len(seen)} Intelligence report(s)")
+        much_viewed.saw_ips([ip] if seen or any(cross.values()) else [], False)
         return jsonify(ip=ip, intelligence=seen, services=cross.get("services") or [], issues=cross.get("issues") or [],
                        infections=cross.get("infections") or [])
 

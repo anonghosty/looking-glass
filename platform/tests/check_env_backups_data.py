@@ -5,15 +5,17 @@
 same care as one beside .env, and nothing wider:
 1. deploy/env_backups.py (and the pipeline's identical database/env_backups.py) moves a made-up data/.env.before-x
    into <folder>/env_backups/ (600), says it, and leaves other names in data/ alone;
-2. database/store_mongo_admin.sh's blanking loop blanks the administrator password in data/.env.before-* too (here,
-   in ../platform/data), and only for that account;
+2. env_backups.py --blank, as database/store_mongo_admin.sh starts it, blanks the administrator password in
+   data/.env.before-* too (here, in ../platform/data), and only for that account;
 3. no code writes a copy of .env into data/ (keep_copy writes to <folder>/env_backups or secrets only);
 4. both copies of env_backups.py: (a) a copy that cannot be moved (its name taken in env_backups/) is made 600 all the
    same; (b) holds_admin() reads every .env form (spaces around "=", "export ", quotes); (c) a data/ that is a
    symbolic link is named, never passed over in silence; (d) a copy swapped for a link or another file while it is
    moved: the other file's mode untouched, nothing moved, said; modes only through the open file; and
-   store_mongo_admin.sh: (e) its blanking loop covers env_backups/ and data/ of every folder env_backups.py is run on
-   (../threatmap/data too), (f) blanks the "export" and spaced forms, never through a link.
+   store_mongo_admin.sh: (e) env_backups/ and data/ are blanked in every folder the move is run on
+   (which ones: database/tests/test_shared_files.py), (f) the "export" and spaced forms too, never through a link; (g) as the
+   account of the folder runs it: moved, then blanked, and no link (env_backups/, data/, a copy) is followed;
+5. a copy left in a platform folder that is not in use: the bell names that folder, and nothing of the copy.
 Made-up values only; temporary folders.
 Run: .venv/bin/python tests/check_env_backups_data.py"""
 import os
@@ -62,25 +64,33 @@ for label, tool in (("deploy/env_backups.py", os.path.join(PLAT, "deploy", "env_
 ok("the pipeline's env_backups.py is the platform's, byte for byte",
    open(os.path.join(PLAT, "deploy", "env_backups.py"), "rb").read() == open(os.path.join(DB, "env_backups.py"), "rb").read())
 
-print("\n2. store_mongo_admin.sh's blanking loop covers data/.env.before-*")
+
+def blank(root, *argv):
+    """env_backups.py --blank in the pipeline's folder of root; without argv as store_mongo_admin.sh starts it."""
+    r = subprocess.run([sys.executable, "-I", "-B", os.path.join(DB, "env_backups.py"), "--blank", "madeup_admin",
+                        *(argv or (".", "../platform", "../threatmap", "--moved"))],
+                       cwd=os.path.join(root, "database"), capture_output=True, text=True, timeout=60)
+    return r.stdout + r.stderr
+
+
+def blanked(path):
+    t = open(path).read()
+    return "Made-Up-Old-Password-1" not in t and "\nMONGO_PASSWORD=\n" in t and "API_TOKEN=made-up-token" in t
+
+
+print("\n2. The password is blanked in data/.env.before-* too")
 src = open(os.path.join(DB, "store_mongo_admin.sh"), encoding="utf-8").read()
-m = re.search(r"^for f in \./env_backups/\.env\.before-\*.*?^done$", src, re.M | re.S)
-ok("the loop is found in store_mongo_admin.sh", bool(m))
-if m:
-    root = os.path.join(W, "loop")
-    paths = {"db": os.path.join(root, "database", "data", ".env.before-y"),
-             "plat": os.path.join(root, "platform", "data", ".env.before-z"),
-             "other": os.path.join(root, "platform", "data", ".env.before-other")}
-    for k, p in paths.items():
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        open(p, "w").write(ENV if k != "other" else ENV.replace("madeup_admin", "someone_else"))
-    script = "set -u\nuser=madeup_admin\nDEST=/root/made-up-dest\n" + m.group(0) + "\n"
-    r = subprocess.run(["bash", "-c", script], cwd=os.path.join(root, "database"), capture_output=True, text=True, timeout=60)
-    for k in ("db", "plat"):
-        t = open(paths[k]).read()
-        ok(f"{k}: the administrator password blanked in {os.path.relpath(paths[k], root)}",
-           "Made-Up-Old-Password-1" not in t and "\nMONGO_PASSWORD=\n" in t and "API_TOKEN=made-up-token" in t, r.stdout + r.stderr)
-    ok("...another account's copy is left as it was", open(paths["other"]).read() == ENV.replace("madeup_admin", "someone_else"))
+root = os.path.join(W, "loop")
+paths = {"db": os.path.join(root, "database", "data", ".env.before-y"),
+         "plat": os.path.join(root, "platform", "data", ".env.before-z"),
+         "other": os.path.join(root, "platform", "data", ".env.before-other")}
+for k, p in paths.items():
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "w").write(ENV if k != "other" else ENV.replace("madeup_admin", "someone_else"))
+out = blank(root)
+for k in ("db", "plat"):
+    ok(f"{k}: the administrator password blanked in {os.path.relpath(paths[k], root)}", blanked(paths[k]), out)
+ok("...another account's copy is left as it was", open(paths["other"]).read() == ENV.replace("madeup_admin", "someone_else"))
 
 print("\n3. No code writes a copy of .env into data/")
 writer = re.compile(r"""(data/\.env|["']data["']\s*,\s*["']\.env|data["']?\s*\)\s*,\s*["']\.env)""")
@@ -189,34 +199,103 @@ for label, tool in (("deploy/env_backups.py", os.path.join(PLAT, "deploy", "env_
     ok(f"{label}: move_aside() changes modes only through the open file (no os.chmod on a path)",
        body is not None and "os.chmod(" not in body.group(0) and "os.fchmod(fd" in body.group(0))
 
-if m_ := re.search(r"^for f in \./env_backups/\.env\.before-\*.*?^done$", src, re.M | re.S):
-    loop = m_.group(0)
-    run = re.search(r"env_backups\.py((?: [^\s|]+)+) \|\|", src)
-    folders = run.group(1).split() if run else []
-    globs = " ".join(re.search(r"^for f in (.*?); do", loop, re.M | re.S).group(1).replace("\\\n", " ").split()).split()
-    want = [f"{'./' if d == '.' else d + '/'}{sub}/.env.before-*" for d in folders for sub in ("env_backups", "data")]
-    ok("(e) the blanking loop covers env_backups/ and data/ of every folder env_backups.py is run on",
-       folders and all(w in globs for w in want), (folders, globs))
-    root = os.path.join(W, "loop2")
-    files = {"threatmap/data/.env.before-t": ENV,
-             "database/data/.env.before-e": "MONGO_USER=madeup_admin\nexport MONGO_PASSWORD=Made-Up-Old-Password-1\nAPI_TOKEN=made-up-token\n",
-             "platform/env_backups/.env.before-s": "export MONGO_USER=madeup_admin\nMONGO_PASSWORD = Made-Up-Old-Password-1\nAPI_TOKEN=made-up-token\n"}
-    for k, v in files.items():
-        os.makedirs(os.path.dirname(os.path.join(root, k)), exist_ok=True)
-        open(os.path.join(root, k), "w").write(v)
-    os.makedirs(os.path.join(root, "database", "env_backups"), exist_ok=True)
-    victim = os.path.join(W, "loop-victim.env")
-    open(victim, "w").write(ENV)
-    os.symlink(victim, os.path.join(root, "database", "env_backups", ".env.before-link"))
-    r = subprocess.run(["bash", "-c", "set -u\nuser=madeup_admin\nDEST=/root/made-up-dest\n" + loop + "\n"],
-                       cwd=os.path.join(root, "database"), capture_output=True, text=True, timeout=60)
-    for k in files:
-        t = open(os.path.join(root, k)).read()
-        ok(f"(e/f) {k}: blanked ('export' and spaced forms too), the rest kept",
-           "Made-Up-Old-Password-1" not in t and "\nMONGO_PASSWORD=\n" in t and "API_TOKEN=made-up-token" in t, r.stdout + r.stderr)
-    ok("...a symbolic link in env_backups/ is never written through", open(victim).read() == ENV, r.stdout)
-else:
-    ok("the loop is found in store_mongo_admin.sh (section 4)", False)
+ok("(e) the password is blanked in every folder env_backups.py is run on",
+   './env_backups.py "${folders[@]}" ||' in src and './env_backups.py --blank "$user" "${folders[@]}" --moved ||' in src)
+root = os.path.join(W, "loop2")
+files = {"threatmap/data/.env.before-t": ENV,
+         "database/data/.env.before-e": "MONGO_USER=madeup_admin\nexport MONGO_PASSWORD=Made-Up-Old-Password-1\nAPI_TOKEN=made-up-token\n",
+         "platform/env_backups/.env.before-s": "export MONGO_USER=madeup_admin\nMONGO_PASSWORD = Made-Up-Old-Password-1\nAPI_TOKEN=made-up-token\n"}
+for k, v in files.items():
+    os.makedirs(os.path.dirname(os.path.join(root, k)), exist_ok=True)
+    open(os.path.join(root, k), "w").write(v)
+os.makedirs(os.path.join(root, "database", "env_backups"), exist_ok=True)
+victim = os.path.join(W, "loop-victim.env")
+open(victim, "w").write(ENV)
+os.symlink(victim, os.path.join(root, "database", "env_backups", ".env.before-link"))
+out = blank(root)
+for k in files:
+    ok(f"(e/f) {k}: blanked ('export' and spaced forms too), the rest kept", blanked(os.path.join(root, k)), out)
+ok("...a symbolic link in env_backups/ is never written through, and is said", open(victim).read() == ENV and ".env.before-link is not a plain file" in out, out)
+
+# (g) the command store_mongo_admin.sh prints for the account of another platform
+root = os.path.join(W, "own")
+own, away = os.path.join(root, "platform"), os.path.join(root, "away")
+for d in (os.path.join(root, "database"), os.path.join(own, "data"), away):
+    os.makedirs(d)
+for p in (os.path.join(own, ".env.before-a"), os.path.join(own, "data", ".env.before-b"), os.path.join(away, ".env.before-c")):
+    open(p, "w").write(ENV)
+os.chmod(away, 0o755)
+os.chmod(os.path.join(away, ".env.before-c"), 0o644)
+out = blank(root, own)
+ok("(g) run by the folder's own account: both copies moved into env_backups/ and blanked, that is said",
+   all(os.path.isfile(p) and blanked(p) for p in (os.path.join(own, "env_backups", f".env.before-{x}") for x in "ab"))
+   and out.count("Blanked the administrator password") == 2, out)
+for sub in ("env_backups", "data"):
+    shutil.rmtree(os.path.join(own, sub), ignore_errors=True)
+    os.symlink(away, os.path.join(own, sub))
+    out = blank(root, own)
+    ok(f"...{sub}/ is a link: nothing changed where it leads, and it is said", open(os.path.join(away, ".env.before-c")).read() == ENV
+       and os.listdir(away) == [".env.before-c"] and (mode(away), mode(os.path.join(away, ".env.before-c"))) == (0o755, 0o644)
+       and f"WARNING: {os.path.join(own, sub)} is a link" in out, out)
+    os.remove(os.path.join(own, sub))
+os.mkdir(os.path.join(own, "env_backups"))
+os.link(victim, os.path.join(own, "env_backups", ".env.before-two"))
+out = blank(root, own)
+ok("...a copy with a second name: left as it is, and said", open(victim).read() == ENV and ".env.before-two is not a plain file" in out, out)
+
+print("\n5. A copy left in a platform folder not in use: the bell names the folder, nothing of the copy")
+for label, tool in (("deploy/env_backups.py", os.path.join(PLAT, "deploy", "env_backups.py")),
+                    ("database/env_backups.py", os.path.join(DB, "env_backups.py"))):
+    left_in = getattr(load(tool, "lg_eb_left_" + label.split("/")[0]), "left_in", lambda _folder: None)
+    got = {}
+    for where, text in (("", ENV), ("data", ENV), ("env_backups", ENV), ("elsewhere", ENV),
+                        ("env_backups", ENV.replace("madeup_admin", "lookingglass_ro"))):
+        F = tempfile.mkdtemp(prefix="lg-env-l-", dir=W)
+        os.makedirs(os.path.join(F, where), exist_ok=True)
+        open(os.path.join(F, where, ".env.before-x"), "w").write(text)
+        got[where, text == ENV] = left_in(F)
+    ok(f"{label}: found beside .env, in data/ and in env_backups/, nowhere else, and only with the administrator account",
+       got == {("", True): True, ("data", True): True, ("env_backups", True): True, ("elsewhere", True): False, ("env_backups", False): False}, got)
+    F, away = (tempfile.mkdtemp(prefix="lg-env-l-", dir=W) for _ in range(2))
+    open(os.path.join(away, ".env.before-x"), "w").write(ENV)
+    os.symlink(os.path.join(away, ".env.before-x"), os.path.join(F, ".env.before-x"))
+    os.mkfifo(os.path.join(F, ".env.before-pipe"))
+    for sub in ("data", "env_backups"):
+        os.symlink(away, os.path.join(F, sub))
+    ok(f"{label}: no link is followed, and a pipe is not waited for", left_in(F) is False)
+root = os.path.join(W, "bell")
+pipe, used, old = (os.path.join(root, n) for n in ("database", "in-use", "platform"))
+for d in (pipe, os.path.join(used, "deploy"), os.path.join(used, "data"), old):
+    os.makedirs(d)
+for p in ("app.py", "deploy/stale_files.py"):
+    open(os.path.join(used, p), "w").close()
+open(os.path.join(old, ".env.before-x"), "w").write(ENV)
+open(os.path.join(pipe, "shadowserver_pipeline.py"), "w").write("# stand-in\n")
+RUN_END = """import sys
+from collections import Counter
+sys.path.insert(0, sys.argv[1])
+import shadowserver_pipeline as SP
+stats = Counter()
+stats["env_copies"] = SP.env_copies(sys.argv[2], {"PLATFORM_DIR": sys.argv[3]})
+SP.retention.status(sys.argv[2], True, stats, 0, problems=SP.run_problems(stats))
+"""
+p = subprocess.run([sys.executable, "-I", "-B", "-c", RUN_END, DB, pipe, used], capture_output=True, text=True, timeout=60)
+status = os.path.join(pipe, "pipeline_status.json")
+said = open(status).read() if os.path.isfile(status) else ""
+sys.path.insert(0, PLAT)
+import system_alerts  # noqa: E402
+before = os.environ.get("PIPELINE_DIR")
+os.environ["PIPELINE_DIR"] = pipe
+try:
+    bell = [a for a in system_alerts.Alerts(used, env={}).current() if a["key"].startswith("pipeline-warnings:")]
+finally:
+    os.environ.pop("PIPELINE_DIR")
+    if before is not None:
+        os.environ["PIPELINE_DIR"] = before
+ok("the run's status and the bell name the folder", "password: platform (" in said and len(bell) == 1 and "password: platform (" in bell[0]["text"],
+   (p.stderr[-300:], said, bell))
+ok("...and nothing of the copy: no password, account or file name", said and not any(
+   x in said + str(bell) + p.stdout + p.stderr for x in ("Made-Up-Old-Password-1", "madeup_admin", "made-up-token", ".env.before-x")), (said, bell))
 
 shutil.rmtree(W, ignore_errors=True)
 print(f"\n{checks - len(fails)} of {checks} data/.env copy checks passed" + (f"; FAILED: {fails}" if fails else ""))

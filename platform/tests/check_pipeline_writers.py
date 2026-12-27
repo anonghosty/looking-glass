@@ -18,6 +18,10 @@ shutil's copy and move, os.replace / rename / link / symlink / mkdir / makedirs,
 a redirection into a file (> or >>, not /dev/null), and cp, mv, install, tee, touch, mkdir, ln, rsync, dd, truncate,
 sed -i, tar x. Each is keyed by its file, the function it is in and its own text (spaces run together).
 
+A change of a mode in the pipeline's folder is listed too (MODES): in shared/ only shared_files.py makes one.
+So is every place where the pipeline names a folder outside its own (ELSEWHERE) or loads a file by its path (LOADS): the code of a
+platform only through shared_files.platform_code; and the platform the pipeline's only through service_unit.pipeline_code.
+
   .venv/bin/python tests/check_pipeline_writers.py           the check
   .venv/bin/python tests/check_pipeline_writers.py --list    every writer found, as a WRITERS line (to review)
 """
@@ -194,6 +198,121 @@ def sh_writers(rel, text):
     return out
 
 
+PY_MODES = {"chmod", "fchmod", "lchmod", "fchmodat", "setxattr", "removexattr", "copymode", "copystat"}
+SH_MODE_RX = re.compile(r"\b(?:chmod|setfacl)\s+(?!\+x)([^;&|)>]+?)(?=\s*(?:\d?>|[;&|)]|$))")
+
+
+def mode_changes(rel, kind, text):
+    """{(file, function or the shell's own words)} of every change of a mode or an ACL (chmod +x is the code's own)."""
+    out = set()
+    if kind == "sh":
+        for line in text.splitlines():
+            out.update((rel, w) for w in SH_MODE_RX.findall(re.sub(r"(^|\s)#.*$", "", line.strip())))
+        return out
+
+    def visit(node, where):
+        for ch in ast.iter_child_nodes(node):
+            if isinstance(ch, ast.Call) and _name(ch.func).rsplit(".", 1)[-1] in PY_MODES:
+                out.add((rel, where))
+            visit(ch, ch.name if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)) else where)
+    visit(ast.parse(text), "<module>")
+    return out
+
+
+# where the pipeline's programs speak of a place outside their own folder, or start or load a file by its path. The code of a
+# platform is started or loaded only from what shared_files.platform_code answered
+ELSEWHERE_RX = re.compile(r"PLATFORM_DIR|\.\./|(?:^|[\s/=(])platform/|(?:^|/)platform$|threat" "map")
+SOURCES_RX = re.compile(r"(?:^|[;&|{(]|\bthen|\bdo|\belse)\s*(?:\.|source)\s+[^\s;&|]+")
+ASKS = "asks platform_code, the one question"
+ELSEWHERE = {("database/shared_files.py", "_platforms"): "finds them", ("database/shared_files.py", "_platform_owner"): "the rule",
+             ("database/shared_files.py", "_code_home"): "the rule",
+             ("database/shared_files.py", "platform_code"): "the one question", ("database/shared_files.py", "<module>"): "its texts",
+             ("database/shared_files.py", "settle"): "a text", ("database/shared_files.py", "export"): "a text",
+             ("database/shadowserver_pipeline.py", "mongo_tls_rules"): ASKS + "; a text",
+             ("database/shadowserver_pipeline.py", "run_problems"): "a text",
+             ("database/safe_libraries.py", "main"): "the name of a part", ("database/worker_settings.py", "cli"): "a text",
+             ("database/store_mongo_admin.sh", "for d in ../platform"): "says which one it leaves as it is"}
+LOADS = {("database/shared_files.py", "_load"): "what it is given", ("database/shared_files.py", "<module>"): "its own trusted_place.py",
+         ("database/shared_files.py", "code_check"): ASKS,
+         ("database/shared_files.py", "storage"): ASKS, ("database/shared_files.py", "main"): "its own web_settings.py",
+         ("database/shadowserver_pipeline.py", "mongo_tls_rules"): ASKS, ("database/web_settings.py", "_shared_files"): "its own shared_files.py",
+         ("database/worker_settings.py", "_web_copy"): "its own web_settings.py", ("database/worker_settings.py", "<module>"): "its own switches.py",
+         ("database/mail_auth.py", "<module>"): "its own switches.py", ("database/mail_sources.py", "<module>"): "its own worker_settings.py",
+         ("database/deploy.sh", ". ./apt_wait.sh"): "its own", ("database/deploy.sh", ". /etc/os-release"): "the system's"}
+
+
+def elsewhere(rel, kind, text):
+    """({(file, function or the shell line)} that names a place outside the pipeline's folder, {the same} that loads a file by
+    its path or sources one). Comments and docstrings are left out."""
+    names, loads = set(), set()
+    if kind == "sh":
+        for raw in text.replace("\\\n", " ").splitlines():
+            line = re.sub(r"(^|\s)#.*$", "", raw.strip())
+            if ELSEWHERE_RX.search(line):
+                names.add((rel, next((k[1] for k in ELSEWHERE if k[0] == rel and k[1] in line), line)))
+            loads.update((rel, m.group(0).lstrip(";&|{( \t")) for m in SOURCES_RX.finditer(line))
+        return names, loads
+
+    def visit(node, where):
+        doc = node.body[0] if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(node) is not None else None
+        for ch in ast.iter_child_nodes(node):
+            if ch is doc:
+                continue
+            if isinstance(ch, ast.Constant) and isinstance(ch.value, str) and ELSEWHERE_RX.search(ch.value):
+                names.add((rel, where))
+            if isinstance(ch, ast.Call) and _name(ch.func).rsplit(".", 1)[-1] in ("spec_from_file_location", "_load", "run_path", "SourceFileLoader"):
+                loads.add((rel, where))
+            visit(ch, ch.name if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)) else where)
+    visit(ast.parse(text), "<module>")
+    return names, loads
+
+
+# the other way: the pipeline's programs that the platform starts or loads by their name, only after pipeline_code answered. (Its
+# modules in shared/lib/ are loaded by pipeline_link.module alone, which asks code_why.)
+PIPELINE_PROGRAM_RX = re.compile(r"(?:^|/)(?:shared_files|store_mongo_admin|web_settings|secrets_gate|mail_auth|worker_settings)\.(?:py|sh)$")
+
+
+def unasked(text):
+    """[the function] of a platform program that names a program of the pipeline and does not ask pipeline_code."""
+    tree, out = ast.parse(text), []
+    functions = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    top = [n for n in tree.body if not isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+    for name, nodes in [("<module>", top)] + [(f.name, [f]) for f in functions]:
+        found_ = any(isinstance(n, ast.Constant) and isinstance(n.value, str) and PIPELINE_PROGRAM_RX.search(n.value) for x in nodes for n in ast.walk(x))
+        if found_ and not any("pipeline_code(" in ast.unparse(x) for x in nodes):
+            out.append(name)
+    return out
+
+
+# what the pipeline starts of a platform
+STARTED = ("deploy/verify_install.py", "deploy/stale_files.py", "deploy/mongo_tls_check.py", "at_rest.py")
+
+
+def imports_of(plat, first):
+    """({every file of the platform that these import, at any depth}, [an import from another folder of the platform])."""
+    todo, seen, bad = list(first), set(), []
+    while todo:
+        rel = todo.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        with open(os.path.join(plat, rel), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        for node in ast.walk(tree):
+            wanted = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            wanted += [os.path.splitext(a.value)[0] for a in ast.walk(node) if isinstance(node, ast.Call) and _name(node.func).endswith("spec_from_file_location")
+                       and isinstance(a, ast.Constant) and str(a.value).endswith(".py")]
+            for name in wanted:
+                top = name.split(".")[0]
+                if not top or top in sys.stdlib_module_names:
+                    continue
+                here = [r for r in (f"deploy/{top}.py", f"{top}.py") if os.path.isfile(os.path.join(plat, r))]
+                todo += here
+                if not here and any(os.path.isdir(os.path.join(plat, d, top)) for d in ("", "deploy")):
+                    bad.append(f"{rel}: {name}")
+    return seen, bad
+
+
 def found():
     """{(file, function, text): count} of every writer now."""
     out = {}
@@ -233,6 +352,20 @@ TEXT = "not a writer (a > in a message, or a read)"
 MADE = "env_backups/ made empty (700)"
 BLANK = "a password blanked in a copy in env_backups/"
 LABELS = set(NON_SECRET) | {ENV, COPY, OUTSIDE, TEXT, MADE, BLANK}
+# what may change the mode or the ACL of a file in the pipeline's folder. shared/ is changed by shared_files.py alone (and its
+# lock, when root made it, by run.sh): on a file with an ACL a chmod 600 from elsewhere would shut the platform out
+MODES = {("database/create_pipeline_db_user.py", "write_env_file"): ".env", ("database/env_backups.py", "folder_of"): "env_backups/",
+         ("database/env_backups.py", "keep_copy"): "env_backups/", ("database/env_backups.py", "move_aside"): "env_backups/",
+         ("database/mail_sources.py", "_write_learned"): "secrets/", ("database/quarterly_purge.py", "write_server_confirmation"): "confirmed_purges/",
+         ("database/safe_libraries.py", "_writable"): ".venv/", ("database/shared_files.py", "_set"): "shared/",
+         ("database/shared_files.py", "_let_in"): "shared/", ("database/worker_settings.py", "write_env"): ".env",
+         ("database/worker_settings.py", "make_request"): "data/ (platform)", ("database/worker_settings.py", "cli"): "confirmed_requests/",
+         ("database/deploy.sh", "600 .env"): ".env", ("database/deploy.sh", '600 "$f"'): "a temporary file",
+         ("database/deploy.sh", '600 "$DUMP"'): "backups/", ("database/deploy.sh", '-R go-rwx "$d"'): "the report folders and logs/",
+         ("database/deploy.sh", "go-rwx .mail_state.sqlite .pipeline_state.sqlite"): "the pipeline's own state",
+         ("database/deploy.sh", "0755 /usr/local/bin/shadowserver"): OUTSIDE,
+         ("database/deploy.sh", "0644 docs/shadowserver.1 bin/shadowserver-completion.bash"): "the code",
+         ("database/mongo_log_rotation.sh", '644 "$RULE.new"'): OUTSIDE, ("database/run.sh", "644 /dev/fd/9"): "shared/"}
 # the one function that writes a copy of a secret
 COPY_WRITERS = {("platform/deploy/env_backups.py", "keep_copy"), ("platform/deploy/env_backups.py", "folder_of"),
                 ("platform/deploy/env_backups.py", "move_aside"),
@@ -293,6 +426,9 @@ def main(argv):
     pd, dd = os.path.join(PLAT, "deploy", "env_backups.py"), os.path.join(ROOT, "database", "env_backups.py")
     same = os.path.isfile(pd) and os.path.isfile(dd) and open(pd, "rb").read() == open(dd, "rb").read()
     ok("database/env_backups.py is the same file as platform/deploy/env_backups.py (one function)", same)
+    rule = [os.path.join(d, "trusted_place.py") for d in (os.path.join(PLAT, "deploy"), os.path.join(ROOT, "database"))]
+    same = all(map(os.path.isfile, rule)) and open(rule[0], "rb").read() == open(rule[1], "rb").read()
+    ok("database/trusted_place.py is the same file as platform/deploy/trusted_place.py (one rule)", same)
     shells = [k for k in now if k[0].endswith((".sh", "shadowserver")) and re.search(r"env_backups/|/secrets/|\.env\.before", k[2])
               and listed.get(k) not in (OUTSIDE,)]
     ok("no shell line copies into env_backups/ or secrets/ itself (they call env_backups.py --keep)", not [
@@ -318,6 +454,66 @@ def main(argv):
     extra = [(rel, w, s) for w, s in sh_writers(rel, text + '\ncp .env "notes/env-$(date +%F)"\n')]
     ok("a new cp in the pipeline's run.sh is a writer not on the list", any(k not in listed and "cp .env" in k[2] for k in extra),
        [k for k in extra if k not in listed])
+    print("5. Every change of a mode in the pipeline's folder is on a named list (MODES), so none is made in shared/ from elsewhere")
+    changes, source = set(), {}
+    for rel, kind in files:
+        if rel.startswith("database/"):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                source[rel] = fh.read()
+            changes |= mode_changes(rel, kind, source[rel])
+    ok("no change of a mode or an ACL that is not on the list, and none listed that is gone", changes == set(MODES),
+       (sorted(changes - set(MODES)), sorted(set(MODES) - changes)))
+    ok("in shared/ only shared_files.py, and run.sh on a lock root made", {k[0] for k, v in MODES.items() if v == "shared/"} == {
+       "database/shared_files.py", "database/run.sh"})
+    ok("the folders deploy.sh closes as a whole do not hold shared/",
+       "for d in attachments_backup unzipped_backup sorting_backup quarantine logs; do" in source.get("database/deploy.sh", ""))
+    rel = "database/retention.py"
+    ok("a new os.chmod in a pipeline script is caught, and a chmod in run.sh", any(k[1] == "shut" for k in mode_changes(
+       rel, "py", source[rel] + "\n\ndef shut(p):\n    os.chmod(p, 0o600)\n")) and ("database/run.sh", "600 shared/held.json") in mode_changes(
+       "database/run.sh", "sh", "chmod 600 shared/held.json || true\n"))
+    print("6. The pipeline starts and loads no code outside its own folder but through shared_files.platform_code")
+    names, loads = set(), set()
+    for rel, kind in files:
+        if rel.startswith("database/"):
+            n, ld = elsewhere(rel, kind, source[rel])
+            names |= n
+            loads |= ld
+    ok("every place that names a folder outside the pipeline's is on the list (ELSEWHERE), and none listed is gone", names == set(ELSEWHERE),
+       (sorted(names - set(ELSEWHERE)), sorted(set(ELSEWHERE) - names)))
+    ok("every file loaded by its path, or sourced, is on the list (LOADS), and none listed is gone", loads == set(LOADS),
+       (sorted(loads - set(LOADS)), sorted(set(LOADS) - loads)))
+    asking = {k for k, v in {**ELSEWHERE, **LOADS}.items() if v.startswith(ASKS)}
+    bodies = {(rel, n.name): ast.unparse(n) for rel in {k[0] for k in asking} for n in ast.walk(ast.parse(source[rel])) if isinstance(n, ast.FunctionDef)}
+    ok("each that loads a platform's file asks platform_code first", asking and all("platform_code(" in bodies[k] for k in asking), sorted(asking))
+    ok("run.sh starts verify_install.py only as --platform named it", source["database/run.sh"].count("verify_install.py") - len(re.findall(
+       r"(?m)^#.*verify_install\.py", source["database/run.sh"])) == 1 and "shared_files.py --platform deploy/verify_install.py" in source["database/run.sh"])
+    for rel, line in (("database/run.sh", '. "$c/deploy/pycache.sh"'), ("database/check.sh", 'for p in x; do [[ -f "$p/a.sh" ]] && { . "$p/a.sh"; break; }; done'),
+                      ("database/deploy.sh", "python3 ../platform/deploy/safe_libraries.py"), ("database/check.sh", 'python3 "$PLATFORM_DIR/at_rest.py"'),
+                      ("database/check.sh", "for f in a \\\n         ../platform/x.sh; do bash $f; done")):
+        n, ld = elsewhere(rel, "sh", line + "\n")
+        ok(f"a new line is caught: {line}", n - set(ELSEWHERE) or ld - set(LOADS), (n, ld))
+    for code in ("def new(d):\n    return _load(d, 'x')\n", "def new():\n    return ['python3', '../platform/at_rest.py']\n"):
+        n, ld = elsewhere("database/retention.py", "py", code)
+        ok(f"…in Python too: {code.splitlines()[1].strip()}", n - set(ELSEWHERE) or ld - set(LOADS), (n, ld))
+    seen, bad = imports_of(PLAT, STARTED)
+    ok(f"what is started of the platform imports from its folder and its deploy/ alone, the two that platform_code looks at ({len(seen)} files)",
+       len(seen) >= len(STARTED) and not bad, bad)
+    print("7. The platform starts and loads nothing of the pipeline but through service_unit.pipeline_code and pipeline_link.module")
+    bad = []
+    for d in ("", "deploy", "manage"):
+        for n in sorted(os.listdir(os.path.join(PLAT, d))):
+            if n.endswith(".py"):
+                with open(os.path.join(PLAT, d, n), encoding="utf-8") as fh:
+                    bad += [f"{os.path.join(d, n)}: {where}" for where in unasked(fh.read())]
+    ok("every function that names a program of the pipeline asks pipeline_code", not bad, bad)
+    ok("…a new one is caught", unasked("def new(d):\n    return load(os.path.join(d, 'shared_files.py'))\n") == ["new"]
+       and unasked("store = '../database/store_mongo_admin.sh'\n") == ["<module>"])
+    with open(os.path.join(PLAT, "pipeline_link.py"), encoding="utf-8") as fh:
+        module = next(ast.unparse(n) for n in ast.parse(fh.read()).body if isinstance(n, ast.FunctionDef) and n.name == "module")
+    ok("pipeline_link.module asks code_why before it loads", "code_why(" in module and module.index("code_why(") < module.index("exec_module("))
+    with open(os.path.join(PLAT, "deploy", "update_libraries.sh"), encoding="utf-8") as fh:
+        said, _is, after = fh.read().partition('if is_pipe "$db" && [[ -f "$db/requirements.lock" ]]; then\n  stale ')
+    ok("the update starts the pipeline's shared_files.py only where pipeline-code said yes", " shared_files.py" not in said and " shared_files.py" in after)
     print(f"\n{checks - len(fails)} of {checks} writer checks passed" + (f"; FAILED: {fails}" if fails else ""))
     return 1 if fails else 0
 

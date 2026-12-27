@@ -70,8 +70,14 @@ class Malpedia:
                 data = None
             else:
                 raise RuntimeError(f"Malpedia answered {e.code}") from None
-        except (urllib.error.URLError, TimeoutError) as e:
-            raise RuntimeError(f"Malpedia could not be reached ({getattr(e, 'reason', e)})") from None
+        except OSError as e:                   # the program's own words stay in the log
+            if self.log:
+                self.log.warning("Malpedia could not be reached: %s", e)
+            raise RuntimeError("Malpedia could not be reached") from None
+        except ValueError as e:
+            if self.log:
+                self.log.warning("Malpedia's answer could not be read: %s", e)
+            raise RuntimeError("Malpedia's answer could not be read") from None
         with self.lock:
             self.cache[path] = {"t": now, "data": data}
             if len(self.cache) > MAX_CACHE:            # bounded: drop the oldest answers

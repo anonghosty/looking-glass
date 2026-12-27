@@ -56,6 +56,8 @@ ALLOWED = {
     ("check_audit_checkpoint.py", "'later'"): "the same throwaway chain: one more entry after a checkpoint",
     ("check_fix_b02.py", "'a'"): "audit_checkpoint._CliAudit of a folder under the check's own temporary folder",
     ("check_fix_b02.py", "f'u{i}'"): "the same temporary _CliAudit: a busy log after the first checkpoint",
+    ("check_tried_names.py", "'example-person'"): "an ordinary sign-in the names of an attack must respect (an lg-test- name "
+                                                  "is passed over as a self-test), in the check's own log in its temporary folder",
     ("check_system_alerts.py", "'someone'"): "an ordinary account the reserved-names alert must NOT list (an lg-test- "
                                              "name would be listed), in the check's temporary users.json only",
     ("check_cov_auth_routes.py", "'cov-new'"): "a sign-up name (sign-up refuses lg-test-*), written only into the "
@@ -66,6 +68,11 @@ ALLOWED = {
     ("check_auditor_portal.py", "'made-up-admin'"): "an entry that must count as the platform's own (the portal hides lg-test-*)",
     ("check_auditor_portal.py", "'made-up-analyst'"): "an entry that must count as the platform's own (the portal hides lg-test-*)",
     ("check_auditor_portal.py", "'x'"): "the same rows' second person (the portal hides lg-test-*), temporary audit log",
+    ("check_cov_audit_portal.py", "'made-up-reader'"): "entries that must count as people's own in the overview's figures (it leaves lg-test-* out), temporary audit log",
+    ("check_stored_text.py", "'made-up-one'"): "entries that must count as people's own, temporary audit log (the page and the bell leave lg-test-* out)",
+    ("check_stored_text.py", "'made-up-two'"): "entries that must count as people's own, temporary audit log (the page and the bell leave lg-test-* out)",
+    ("check_stored_text.py", "'made-up-three'"): "entries that must count as people's own, temporary audit log (the page and the bell leave lg-test-* out)",
+    ("check_stored_text.py", "'made-up-@@'"): "the same log's damaged entries: the name whose bytes are spoiled",
     ("check_fix_b02.py", "'b02-grace'"): "the portal must list these 60 entries by name (lg-test-* would be hidden as the "
                                          "checks' own); a temporary audit log and a stand-in Users",
     ("check_fix_b02.py", "'b02-rachel'"): "the same 60 entries' second person, temporary audit log and stand-in Users",
@@ -100,6 +107,7 @@ SELFTEST_FILES = {
                                "users.json of a tempfile.mkdtemp() folder",
     "check_retest_cleanup.py": "tests that security_retest.py removes its own lg-selftest-* accounts at its start and "
                                "when stopped, in the users.json of a stand-in platform in a temporary folder",
+    "check_much_viewed.py": "tests that the self-test's accounts are not counted (much_viewed.saw), in memory, on no platform",
     "check_audit_tab_values.py": "tests that a self-test account's view of the sign-up conflicts writes no audit entry "
                                  "(auth.Audit.is_selftest, A3), on the temporary audit log of its platform copy",
 }

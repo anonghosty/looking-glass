@@ -60,7 +60,7 @@
         <input type="search" class="dz-search" id="sevSearch" placeholder="Search a name, a level or a researcher" autocomplete="off" aria-label="Search the severity map">
         <span class="dz-status" id="sevStatus" role="status"></span>
       </div>
-      <div class="table-wrap dz-table"><table id="sevTable"><thead><tr><th>Name</th><th>Kind</th><th>Criticality</th><th>Source</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table"><table id="sevTable" class="keep-last"><thead><tr><th>Name</th><th>Kind</th><th>Criticality</th><th>Source</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
       <div id="sevMore"></div>
     </section>
 
@@ -104,6 +104,7 @@
     </form>
   </section>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/row-cards.js') }}"></script>
   <script src="{{ url_for('static', filename='js/across-tally.js') }}"></script>
   <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>

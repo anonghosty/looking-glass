@@ -13,7 +13,9 @@ A scope:
 
 select(days, scope, replay_now) -> the day copies to count (each with .start).
 """
-from datetime import timezone
+from datetime import date, timezone
+
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
 
 def report_date(replay_now):
@@ -27,6 +29,23 @@ def report_date(replay_now):
     if t.tzinfo and t.utcoffset():
         t = t.astimezone(timezone.utc)
     return t.date().isoformat()
+
+
+def newest_instead(iso, replay_now):
+    """The day counted for the report day when the report day itself is not in memory; "" when it is the report day."""
+    asked = report_date(replay_now)
+    return iso if iso and asked and iso != asked else ""
+
+
+def day_name(newest):
+    """How the day of a search is named. newest: newest_instead's answer."""
+    return "the newest day" if newest else "the report day"
+
+
+def day_words(iso):
+    """2026-12-21 -> 21 December 2026"""
+    d = date.fromisoformat(iso)
+    return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
 
 
 def select(days, scope=None, replay_now=None):

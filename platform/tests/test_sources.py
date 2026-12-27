@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""Smoke test: build the source registry, load the replay day from all collections, hit the APIs."""
-import json
+"""Smoke test: build the source registry, load the replay day from all collections, hit the APIs.
+A printing tool, not a check: it judges nothing and no suite runs it. It prints no record of the day, only its field names."""
 import os
 import sys
 import time
@@ -45,8 +45,8 @@ for kind, value in (("source", "event4_honeypot_brute_force"), ("attack_class", 
     print("  breakdown keys:", list(r["breakdowns"]))
 bf = next((e for e in day.events if e["source"] == "event4_honeypot_brute_force"), None)
 if bf:
-    print("\nbrute force sample:", json.dumps({k: bf[k] for k in ("src_ip", "src_city", "dst_geo", "dst_port", "infection", "severity", "attack_class", "dst_coords")}))
-    print("  extras:", json.dumps(bf["extras"])[:500])
+    print("\nbrute force fields:", ", ".join(sorted(bf)))
+    print("  extras:", ", ".join(sorted(bf["extras"])))
 dns = next((e for e in day.events if e["source"] == "event4_sinkhole_dns"), None)
 if dns:
-    print("dns sample extras:", json.dumps(dns["extras"])[:300], "dst_coords", dns["dst_coords"])
+    print("dns extras:", ", ".join(sorted(dns["extras"])))

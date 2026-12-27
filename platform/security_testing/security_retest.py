@@ -29,6 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from auth import Users, new_recovery_codes, totp_at, totp_new_secret  # noqa: E402
@@ -216,6 +217,36 @@ THIEF_UA = "LookingGlass-retest/1.0 (another browser)"
 
 
 SKIPS = []
+WAITING = []     # of them, those that only need reports to be loaded (skip(..., needs_reports=True))
+
+
+def no_reports():
+    """True when the database answers and not one report is in it, False when there is one of any day, None when the
+    database could not be asked."""
+    try:
+        import db_connect
+        from dotenv import dotenv_values
+        from pymongo import MongoClient
+        env = {**dotenv_values(os.path.join(ROOT, ".env")), **os.environ}
+        with MongoClient(**db_connect.kwargs(env.get), username=env.get("MONGO_USER") or None, password=env.get("MONGO_PASSWORD") or None,
+                         authSource=env.get("MONGO_AUTH_SOURCE") or "admin", serverSelectionTimeoutMS=8000) as client:
+            db = client[env.get("MONGO_DB") or "shadowserver"]
+            return not any(db[n].find_one({}, {"_id": 1}) for n in db.list_collection_names()
+                           if not n.startswith(("lg_", "system.", "files_", "discovered_fields_")))
+    except Exception as why:  # noqa: BLE001  whatever it is, "no reports" is then not known
+        print(f"Note: could not ask the database whether reports are loaded ({type(why).__name__})")
+        return None
+
+
+def only_waiting(fails, skips, waiting, empty):
+    """The line install.sh reads as its last one, "" when it must not stand there: nothing failed, and every check that was
+    not done waits for records (shown_events found none). It says whether any report is loaded (empty() is asked last; not
+    known = no line). The run is a failed one all the same (verdict)."""
+    none = None if fails or not skips or skips != waiting else empty()
+    if none is None:
+        return ""
+    return f"NOT COMPLETE: {len(waiting)} not checked, " + (
+        "no reports are loaded yet" if none else "reports are loaded, but none about services for the two shown days")
 
 
 def verdict(fails, skips):
@@ -230,21 +261,47 @@ def verdict(fails, skips):
     return 1, ", ".join(bits)
 
 
-def skip(label, why):
+def skip(label, why, needs_reports=False):
     SKIPS.append(label)
+    if needs_reports:
+        WAITING.append(label)
     print(f"  skip {label}  [{why}]", flush=True)
+
+
+CLOCKS = {}      # a temporary account -> [when it was made, when it last signed in], each by both clocks (both_clocks)
+SIGNED_OUT = []  # the account whose session the last answer called signed out (401), until the next answer
+SAID = set()     # the accounts whose clocks a failed row has already printed
+
+
+def both_clocks():
+    """(the computer's clock, which can be set; the one that only runs on)"""
+    return time.time(), time.monotonic()
+
+
+def clock_words(made, signed_in):
+    """The two clocks from making an account to signing in with it, as measured, never as the reason for the 401. An account
+    made here has a mark (auth.py set_password), and its session ends when the account's stamp is not the one the sign-in
+    took (session_holds): the same or not, no clock is asked. Only a session kept from an older version goes by the time."""
+    wall, steady = signed_in[0] - made[0], signed_in[1] - made[1]
+    back = f" (the computer's clock was set back by {steady - wall:.2f} s in between)" if wall - steady < -0.1 else ""
+    return (f"measured from making the account to its sign-in: {wall:.2f} s by the computer's clock, {steady:.2f} s by the clock "
+            f"that only runs on{back}. A measurement only: since 2026-12-25 the server does not go by the clock here, but by the account's mark")
 
 
 def ok(label, cond, info=""):
     global fails
     fails += not cond
     print(("  ok  " if cond else "  FAIL") + " " + label + (f"  [{info}]" if info else ""), flush=True)
+    for name in SIGNED_OUT if not cond else ():
+        if name not in SAID and len(CLOCKS.get(name) or ()) == 2:
+            SAID.add(name)
+            print(f"       {name} was signed out (401); {clock_words(*CLOCKS[name])}", flush=True)
 
 
 def events(op, path, tries=5):
     """The "events" list of /api/svc/events. A run once crashed here with KeyError 'events' (2026-11-13): an answer
     that was not the list, most likely the data still loading after a reload. Wait and ask again; if it never comes,
-    record a failure with the status instead of stopping the whole run."""
+    record a failure with the status instead of stopping the whole run (None: not an empty list)."""
     s, body = 0, ""
     for i in range(tries):
         s, _, body = req(op, path)
@@ -256,7 +313,33 @@ def events(op, path, tries=5):
             return d["events"]
         time.sleep(2 * (i + 1))
     ok(f"events list answered ({path.split('?')[0]})", False, f"status {s}: {body[:120]!r}")
-    return []
+    return None
+
+
+NO_RECORDS = "no records in the shown day or the day before: run it again once the next daily report is loaded"
+
+
+def shown_events(op, path, tries=5):
+    """(records, "&at=" with the time they were asked for, "" for now). As events(), up to the replay's clock. Only when
+    that is an empty list (yesterday's report not in yet, or still settling, with older ones loaded; 2026-12-25) it asks
+    for the rest of the shown day, then for the day before: the two days every role may ask for (app.py, parse_iso)."""
+    got = events(op, path, tries)
+    if got or got is None:
+        return got or [], ""
+    try:
+        s, _, body = req(op, "/api/svc/clock")
+        shown = datetime.fromisoformat(json.loads(body)["day_start"].replace("Z", "+00:00"))
+        for day, which in ((shown, "the shown day, later than its clock"), (shown - timedelta(days=1), "the day before the shown one")):
+            at = day.strftime("%Y-%m-%dT23:59:59.999Z")
+            got = events(op, f"{path}&to={at}", tries)
+            if got is None:
+                break
+            if got:
+                print(f"       the next checks use records of {at[:10]}: {which}", flush=True)
+                return got, f"&at={at}"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as why:     # no answer in time, or not the clock's
+        ok("the shown day and the day before are answered", False, type(why).__name__)
+    return [], ""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -285,6 +368,7 @@ def req(op, path, data=None, headers=None, method=None, base=B, stepup=True, hol
     if hold is not None:
         hold.on()
     out = _req(op, path, data, headers, method, base)
+    SIGNED_OUT[:] = [OPS[id(op)][0]] if out[0] == 401 and id(op) in OPS else []
     if stepup and out[0] == 403 and id(op) in OPS and '"stepup"' in out[2]:
         if hold is not None:
             hold.off()
@@ -361,7 +445,14 @@ def make_user(name, role):
         users._load()
         users.data["users"][name].update(totp=secret, totp_last=None, recovery=hashes)
         users.save()
+    CLOCKS[name] = [both_clocks()]
     return pw, secret, codes
+
+
+def signed_in(op, name, secret):
+    """This client is signed in with a temporary account: its authenticator for the fresh checks, and when (both clocks)."""
+    OPS[id(op)] = (name, secret)
+    CLOCKS[name] = [*CLOCKS.get(name, [])[:1], both_clocks()]
 
 
 LAST = {}   # name -> last 30-second step used (the server accepts each code once)
@@ -417,7 +508,7 @@ def login(name, pw, secret, op=None, code=None, nxt="/", remember=False):
         s2, h2, b2 = req(op, "/login", {"step": "passkey", "credential": json.dumps(cred or {}), "next": nxt})
         s2, h2 = _past_notice(s2, h2, b2)
         if s2 == 302:
-            OPS[id(op)] = (name, secret)
+            signed_in(op, name, secret)
         return op, (s2, h2.get("Location", "")), h2
     if s1 != 200 or 'name="step" value="mfa"' not in b1:
         return op, (s1, "no MFA step"), h1
@@ -433,7 +524,7 @@ def login(name, pw, secret, op=None, code=None, nxt="/", remember=False):
     if fresh and s2 == 302:
         LAST[name] = step
     if s2 == 302:
-        OPS[id(op)] = (name, secret)
+        signed_in(op, name, secret)
         if PUBLIC and len(PK.get(name, [])) < 2 and not _enrol_passkeys(op, name):
             return op, (403, "the two passkeys could not be registered"), h2
     return op, (s2, h2.get("Location", "")), h2
@@ -935,18 +1026,19 @@ try:
     s, _, _ = req(aop, "/api/malpedia?field=family&value=win.emotet/../../x"); ok("Malpedia: bad family id refused", s in (400, 503), str(s))
 
     print("\nDemo mode (report #6)")
-    ev = events(aop, "/api/svc/events?latest=1&limit=1&service=Accessible+HTTP") \
-        or events(aop, "/api/svc/events?latest=1&limit=1")
+    ev, at = events(aop, "/api/svc/events?latest=1&limit=1&service=Accessible+HTTP"), ""
+    if not ev:
+        ev, at = shown_events(aop, "/api/svc/events?latest=1&limit=1")
     HAVE_DATA = bool(ev)
     if not HAVE_DATA:
         for lbl in ("demo mode: a raw IP no longer confirms membership", "demo mode: the opaque reference still works"):
-            skip(lbl, "no records loaded yet: run it again once reports are in")
+            skip(lbl, NO_RECORDS, needs_reports=True)
     else:
         real_ip = ev[0]["ip"]
-        a = json.loads(req(aop, f"/api/svc/insight?ip={real_ip}&demo=1")[2]); b2 = json.loads(req(aop, f"/api/svc/insight?ip={real_ip}")[2])
+        a = json.loads(req(aop, f"/api/svc/insight?ip={real_ip}&demo=1{at}")[2]); b2 = json.loads(req(aop, f"/api/svc/insight?ip={real_ip}{at}")[2])
         ok("demo mode: a raw IP no longer confirms membership", a.get("total") == 0 and b2.get("total", 0) > 0, f"demo {a.get('total')}, normal {b2.get('total')}")
         ref = ev[0]["ip_ref"]
-        a = json.loads(req(aop, f"/api/svc/insight?ip={ref}&demo=1")[2]); ok("demo mode: the opaque reference still works", a.get("total", 0) > 0, str(a.get("total")))
+        a = json.loads(req(aop, f"/api/svc/insight?ip={ref}&demo=1{at}")[2]); ok("demo mode: the opaque reference still works", a.get("total", 0) > 0, str(a.get("total")))
 
     print("\nRegistration, approval, roles and permissions, admin, audit")
     import re as _re
@@ -1013,11 +1105,11 @@ try:
     ok("admin approves the account as external", s == 200, str(s))
     time.sleep(0.5)
     nop, (s, _), _ = login("lg-selftest-new", npw, nsec); ok("approved account logs in", s == 302, str(s))
-    ev2 = events(nop, "/api/svc/events?latest=1&limit=50&demo=0")
+    ev2, _ = shown_events(nop, "/api/svc/events?latest=1&limit=50&demo=0")
     if ev2 or HAVE_DATA:
         ok("viewer gets masked data even with demo=0 (no 'unmasked' permission)", ev2 and all(masked(e["ip"]) for e in ev2), ev2[0]["ip"] if ev2 else "")
     else:
-        skip("viewer gets masked data even with demo=0 (no 'unmasked' permission)", "no records loaded yet")
+        skip("viewer gets masked data even with demo=0 (no 'unmasked' permission)", NO_RECORDS, needs_reports=True)
     s, _, _ = req(nop, "/api/svc/hosts.csv"); ok("external: CSV export refused (no 'export')", s == 403, str(s))
     s, _, _ = req(nop, "/api/svc/drill?metric=hosts&all=1"); ok("external: complete lists refused", s == 403, str(s))
     s, _, _ = req(nop, "/api/malpedia?field=infection&value=mirai"); ok("external: Malpedia refused", s == 403, str(s))
@@ -1029,17 +1121,20 @@ try:
     ok("admin changes the role to analyst", s == 200, str(s))
     s, _, _ = req(nop, "/api/clock"); ok("role change ends the account's sessions", s == 401, str(s))
     nop, (s, _), _ = login("lg-selftest-new", npw, nsec)
-    ev3 = events(nop, "/api/svc/events?latest=1&limit=50")
+    ev3, _ = shown_events(nop, "/api/svc/events?latest=1&limit=50")
     _, _, home2 = req(nop, "/network-communications")
     ok("analyst: no masking flag, Demo switch available", 'data-masked' not in home2 and 'id="btnDemo"' in home2 and json.loads(req(nop, "/api/clock")[2]).get("demo_forced") is False)
     s, _, b_ = req(nop, "/api/svc/hosts.csv", stepup=False)
     ok("a high-value action (a complete export) is refused until the person confirms it is them (stepup.py)",
        s == 403 and '"stepup"' in b_, f"{s} {b_[:120]}")
+    s, _, b_ = req(nop, "/api/svc/hosts.csv", headers={"X-LG-Scripted": "1"}, stepup=False)
+    ok("a high-value action the page says a script's click started is refused, and no confirmation is asked (stepup.py)",
+       s == 403 and '"scripted"' in b_ and '"stepup"' not in b_, f"{s} {b_[:120]}")
     if ev3 or HAVE_DATA:
         ok("analyst sees unmasked data and may export", ev3 and not any(masked(e["ip"]) for e in ev3) and req(nop, "/api/svc/hosts.csv")[0] == 200)
     else:
         ok("analyst may export", req(nop, "/api/svc/hosts.csv")[0] == 200)
-        skip("analyst sees real (unmasked) data", "no records loaded yet")
+        skip("analyst sees real (unmasked) data", NO_RECORDS, needs_reports=True)
     s, _, _ = req(nop, "/api/settings"); ok("analyst cannot open Settings", s == 403, str(s))
     sl = json.loads(req(aop2, "/api/admin/sessions")[2])["sessions"]
     mine = [x for x in sl if x["user"] == "lg-selftest-new"]
@@ -1208,7 +1303,7 @@ try:
     for p in ("/api/intelligence/export.csv", "/api/svc/report.pdf", "/api/insight/report.pdf", "/api/networks", "/api/combo-codes/LG-C-00000000"):
         s, _, _ = req(eop, p); ok(f"external: {p.split('?')[0]} refused", s == 403, str(s))
     evx = json.loads(req(eop, "/api/events?mask=0&raw=1&unmask=1&reveal=1&unmasked=1&unmasked=1&demo=0")[2] or "{}").get("events") or []
-    svx = events(eop, "/api/svc/events?latest=1&limit=20&demo=0&unmask=1&mask=0", tries=2)
+    svx, at = shown_events(eop, "/api/svc/events?latest=1&limit=20&demo=0&unmask=1&mask=0", tries=2)
     if evx or svx:
         ok("external: unmasking through the address changes nothing (map and services)",
            all(masked(e.get("src_ip")) or not e.get("src_ip") for e in evx) and all(masked(e.get("ip")) for e in svx))
@@ -1217,10 +1312,10 @@ try:
         ok("external: a report file name is its date and type only",
            all(re.fullmatch(r"(\d{4}-\d{2}-\d{2}-[^-]+)?", str(e.get("filename") or "")) for e in evx), str([e.get("filename") for e in evx[:2]]))
         if svx:
-            s, _, _ = req(eop, f"/api/svc/detail?id={urllib.parse.quote(svx[0]['id'])}")
+            s, _, _ = req(eop, f"/api/svc/detail?id={urllib.parse.quote(svx[0]['id'])}{at}")
             ok("external: a record's details open with its masked id", s == 200, str(s))
     else:
-        skip("external: unmasking through the address changes nothing", "no records in the replay window yet")
+        skip("external: unmasking through the address changes nothing", NO_RECORDS, needs_reports=True)
     aop3, (s, _), _ = login(ADMIN, apw, asec)
     must("admin logged in (logo checks)", s)
     t3 = csrf(aop3)
@@ -1293,4 +1388,7 @@ finally:
         print("NOT CLEANED UP, may still be there: " + "; ".join(LEFT) + ". The rest of the clean-up was done.")
 _code, _line = verdict(fails, SKIPS)
 print("\n" + _line)
+_waits = only_waiting(fails, SKIPS, WAITING, no_reports)
+if _waits:
+    print(_waits)
 sys.exit(_code)

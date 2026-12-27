@@ -7,6 +7,7 @@
   reqjson.parsed() / body() / obj() do the same inside a route, and obj() is {} unless the body is a JSON object
 - a change to /api/ with a body that is not JSON answers 415 (when it carries the page's form token or the automation
   key); the few routes that take a file on purpose (security.FORM_ROUTES) are the routes that read request.files
+- a body over 64 KB answers 413, but for a copy being recorded and a text to trace, from someone signed in
 - the Origin of a change must match this site's scheme as well as its host (https://localhost is another site than
   http://localhost)
 - over HTTPS only the __Host-lg_session cookie is a session; the plain lg_session cookie only on plain HTTP
@@ -141,6 +142,20 @@ ok("every route that reads request.files is in security.FORM_ROUTES",
    form_files and all(security.form_route(p) for _, p in form_files) if hasattr(security, "form_route") else False, form_files)
 ok("…and FORM_ROUTES holds nothing else (each entry is such a route, or the DBSC calls)",
    all(e in {p for _, p in form_files} or e == "/api/dbsc/" for e in getattr(security, "FORM_ROUTES", ("?",))))
+
+print("== longer than 64 KB")
+an, an_csrf = CL["analyst"]
+LONG = {"text": "192.0.2.1\n" * 15000, "kind": "addresses", "what": "made up"}
+view = A.app.view_functions["api_copy_record"]
+dict(zip(view.__code__.co_freevars, view.__closure__))["sealer"].cell_contents.path = os.path.join(tmp, "copy_seals.jsonl")
+r = an.post("/api/copy/record", json=LONG, headers=dict(H, **{"X-CSRF-Token": an_csrf}))
+ok("a long copy, signed in: taken", r.status_code == 200 and r.get_json().get("ok") is True, (r.status_code, r.get_data()[:200]))
+r = ad.post("/api/audit/trace", json=LONG, headers=HC)
+ok("a long text to Trace a leak, with the permission: taken", r.status_code == 200, (r.status_code, r.get_data()[:200]))
+r = out.post("/api/copy/record", json=LONG, headers=H)
+ok("signed out: refused", r.status_code == 401, r.status_code)
+r = an.post("/api/tour", json=LONG, headers=dict(H, **{"X-CSRF-Token": an_csrf}))
+ok("any other address: 413", r.status_code == 413, r.status_code)
 
 print("== the Origin: scheme and host")
 for origin, refused in (("https://localhost", True), ("http://localhost", False), ("http://localhost:8080", True)):

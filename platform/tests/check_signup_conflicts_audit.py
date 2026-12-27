@@ -91,6 +91,11 @@ try:
     ok("the auditor: 200", s_au == 200, (s_au, d_au))
     ok("an administrator (every permission): 200, the same answer", s_ad == 200 and d_ad == d_au, s_ad)
 
+    part = type("Part", (list,), {"unread": "made-up words"})(RECS)
+    AU["audit"].records = lambda *a, **k: part
+    ok("a log not read in full: said", get("auditor")[1].get("log_unread") == "made-up words")
+    AU["audit"].records = lambda *a, **k: list(RECS)
+    ok("...a whole one: nothing said", d_au.get("log_unread") == "")
     print("2. The rows, from the audit log, the last 90 days")
     rows = d_au.get("rows") or []
     ok("three conflicts in the period (the 91-day-old, the self-test, the bad times and other events left out)",
@@ -157,6 +162,7 @@ try:
        'data-tab="signups"' in html and 'id="pane-signups"' in html and 'id="scaBody"' in html
        and "js/signup-conflicts-audit.js" in html)
     js = open(os.path.join(ROOT, "static", "js", "signup-conflicts-audit.js"), encoding="utf-8").read()
+    ok("the page shows when the log was not read in full", "j.log_unread" in js)
     ok("its script sets text only (no innerHTML, no insertAdjacentHTML)", "innerHTML" not in js and "insertAdjacentHTML" not in js)
     aj = open(os.path.join(ROOT, "static", "js", "audit.js"), encoding="utf-8").read()
     ok("audit.js loads it when the tab opens", 'tab === "signups"' in aj and "LGSignupConflicts.load" in aj)

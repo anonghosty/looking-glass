@@ -542,16 +542,16 @@ try:
     # ------------------------------------------------------------------------------------------------ r3-7
     print("r3-7  make_tls_cert.sh behind an internal Caddy: not given to Caddy = not a success")
 
-    def tls_box(sudo_ok=True, sync_rc=0):
+    def tls_box(sudo_ok=True, sync_rc=0, reload_rc=0, caddy=True):
         t = tmpdir()
         p = os.path.join(t, "platform")
         write(os.path.join(p, "deploy", "make_tls_cert.sh"),
               read(os.path.join(ROOT, "deploy", "make_tls_cert.sh")).replace("/etc/caddy/", t + "/etc/caddy/"), 0o755)
-        write(os.path.join(p, "deploy", "reload.sh"), f'echo reload >> "{t}/calls.log"\n')
+        write(os.path.join(p, "deploy", "reload.sh"), f'echo reload >> "{t}/calls.log"; exit {reload_rc}\n')
         write(os.path.join(p, "deploy", "caddy_front.sh"), f'echo "caddy_front $*" >> "{t}/calls.log"; exit {sync_rc}\n')
         write(os.path.join(p, ".env"), "ACCESS_MODE=private\nLG_SERVICE=lgx\n")
         write(os.path.join(t, "etc", "caddy", "Caddyfile"),
-              "# Managed by Looking Glass (deploy/caddy_front.sh): x\n# internal: lg.internal\nhttps://:8443 {\n}\n")
+              "# Managed by Looking Glass (deploy/caddy_front.sh): x\n# internal: lg.internal\nhttps://:8443 {\n}\n" if caddy else "# another\n")
         b = os.path.join(t, "bin")
         stub(b, "id", 'case "$1" in -u) echo 1000 ;; -un) echo lguser ;; *) command -p id "$@" ;; esac')
         stub(b, "hostname", 'case "$1" in -f) echo lg-host.lan ;; -I) echo 10.0.0.5 ;; *) echo lg-host ;; esac')
@@ -570,6 +570,12 @@ try:
        (rc, out[-400:]))
     rc, out, calls = tls_box(sync_rc=1)
     ok("…the sync fails: exit 3, said", rc == 3 and "NOT FINISHED" in out and "the sync failed" in out, (rc, out[-400:]))
+    left = ["sudo systemctl restart lgx", "sudo deploy/caddy_front.sh sync"]
+    for caddy in (True, False):
+        rc, out, calls = tls_box(reload_rc=1, caddy=caddy)
+        ok(f"…the service does not restart, {'Caddy' if caddy else 'nothing'} in front: exit 4 and the commands left, each on a line of its own, in order",
+           rc == 4 and "NOT FINISHED" in out and [x.strip() for x in out.splitlines() if x.startswith("    sudo ")] == left[:2 if caddy else 1]
+           and "caddy_front sync" not in calls, (rc, out[-500:], calls))
     ok("…install.sh accepts that 3 only when it sets Caddy up right after (it then gives Caddy the certificate)",
        "deploy/make_tls_cert.sh || [ $? = 3 ]" in INST and re.search(r'if \[\[ -n "\$PUBLIC_PORT" \]\]; then\n(?:\s*#[^\n]*\n)*\s*run "HTTPS certificate"', INST) is not None)
 

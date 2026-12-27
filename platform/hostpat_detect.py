@@ -122,6 +122,9 @@ class Day:
                 a["name_n"][inf] = a["name_n"].get(inf, 0) + 1
         else:
             a["items"].add("rep:" + str(report))
+            dt_issue = issue_tags.device_type_issue(rec.get("device_type"))      # beside the items too, as services.py has it
+            if dt_issue:
+                a["issues"].add(dt_issue)
         tag = str(rec.get("tag") or "")
         for cve in CVE_RX.findall(tag):
             a["items"].add("cve:" + cve.upper())

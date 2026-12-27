@@ -124,7 +124,7 @@ def official_name(name):
     info = report_info(name)
     if not info or not info.get("title"):
         return None
-    t = re.sub(r"\s+(Special\s+)?Report$", "", info["title"].strip())
+    t = re.sub(r"(?<!\s)\s+(Special\s+)?Report$", "", info["title"].strip())      # a run of blanks is read once, from its start
     if name.startswith("population") and info.get("population_variant"):
         t += " (population)"
     return t + (" (IPv6)" if info.get("ipv6") else "")

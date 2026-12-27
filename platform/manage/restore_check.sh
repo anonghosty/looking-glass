@@ -109,8 +109,9 @@ sys.path.insert(0, os.getcwd())
 import audit_verifier
 r = audit_verifier.check(d)
 cp = r["checkpoints"]
-row("OK" if r["ok"] else "FAIL", "audit log", (f"chain whole: {r['entries']:,} entries, head entry {r['head_entry']}" if r["ok"]
-                                               else f"BROKEN at entry {r['break']['entry']}: {r['break']['what']}"))
+state = audit_verifier.word(r)
+row("OK" if state == "whole" else "WARN" if r["ok"] else "FAIL", "audit log", (f"chain whole: {r['entries']:,} entries, head entry {r['head_entry']}" if state == "whole"
+                                               else audit_verifier.told(r)))
 if cp["count"]:
     sigs = ", ".join(f"{v} {k}" for k, v in sorted(cp["signatures"].items()))
     row("OK" if not cp["problems"] else "FAIL", "audit checkpoints", f"{cp['count']} ({cp['matched']} found at their entry; signatures: {sigs})")

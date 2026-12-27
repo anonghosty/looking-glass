@@ -33,11 +33,12 @@
     const tb = el("tbody"); rows.forEach((r) => tb.append(r)); t.append(tb);
     const w = el("div", "table-wrap"); w.append(t); return w;
   };
+  const day = (x) => el("td", "one-line", x);
   const link = (href, text) => { const a = el("a", null, text); a.href = href; return a; };
 
   async function load(quiet) {
     let r;
-    try { r = await fetch("/api/advisory/dashboard", { cache: "no-store" }); }
+    try { r = await window.LGLoader.untilIn(() => fetch("/api/advisory/dashboard", { cache: "no-store", headers: { "X-LG-Poll": "1" } })); }
     catch (e) {                                // the connection dropped: say so, never a page that loads for ever (review 2026-11-13)
       if (quiet) return;                       // a background read that failed keeps what is on the page
       document.getElementById("apLoading")?.remove(); window.LGLoader?.ready();
@@ -45,12 +46,13 @@
     }
     const d = await r.json().catch(() => ({}));
     if (quiet) {                               // someone changed a finding or an advisory (findings-live.js): drawn anew in place
-      if (!r.ok) return;
+      if (!r.ok || d.working) return;
       main.replaceChildren();
     }
     document.getElementById("apLoading")?.remove();
     window.LGLoader?.ready();
-    if (!r.ok) { main.append(el("p", "fd-empty", d.error || `Could not open the portal (HTTP ${r.status})`)); return; }
+    if (d.working) d.error = `${d.what}. Open the page again in a moment.`;
+    if (!r.ok || d.working) { main.append(el("p", "fd-empty", d.error || `Could not open the portal (HTTP ${r.status})`)); return; }
     const k = d.kpis;
     const hero = el("section", "av-hero ap-hero");
     const ht = el("div", "av-head");
@@ -77,9 +79,9 @@
     if (d.waiting.length) {
       w.append(table(["Finding", "Title", "Since", "Advisories"], d.waiting.map((x) => {
         const tr = el("tr"), td = el("td"); td.append(link(`/advisory/${x.fid}`, x.number));
-        const t2 = el("td"); t2.append(link(`/advisory/${x.fid}`, x.title));
+        const t2 = el("td"); t2.append(window.lgWhole(link(`/advisory/${x.fid}`, x.title)));
         if (x.case) t2.append(el("small", "muted", ` · case #${x.case}`));
-        tr.append(td, t2, el("td", null, x.since),
+        tr.append(td, t2, day(x.since),
                   el("td", null, [x.networks ? `${x.sent_networks} of ${x.networks} sent` : "", x.drafted ? `${x.drafted} drafted` : "", x.drafts ? `${x.drafts} draft${x.drafts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") || "Not started"));
         return tr;
       })));
@@ -109,12 +111,12 @@
     const ac = card("Advisories", "Every advisory, the latest change first");
     if (d.advisories.length) {
       ac.append(table(["Reference", "TLP", "Organisation", "Subject", "Finding", "Status", "Reports", "Recipients", "Last sent", "Updated", "By"], d.advisories.map((a) => {
-        const tr = el("tr"), r0 = el("td"); r0.append(link(`/advisory/${a.fid}#${encodeURIComponent(a.network === "All networks" ? "" : a.network)}`, a.ref)); r0.className = "mono";
+        const tr = el("tr"), r0 = el("td"); r0.append(link(`/advisory/${a.fid}#${encodeURIComponent(a.network === "All networks" ? "" : a.network)}`, a.ref)); r0.className = "mono one-line";
         const st = el("td"); st.append(el("span", `ap-st ${a.status}`, a.status_label));
         const tl = el("td"); const tk = a.tlp || "TLP:AMBER";
         tl.append(el("span", `tlp-badge ${tk === "TLP:RED" ? "tlp-red" : tk.startsWith("TLP:AMBER") ? "tlp-amber" : tk === "TLP:GREEN" ? "tlp-green" : "tlp-clear"}`, tk));
-        tr.append(r0, tl, el("td", null, a.network), el("td", null, a.subject), el("td", null, a.finding), st, el("td", null, fmt(a.reports)),
-                  el("td", null, a.recipients.join(", ") || "–"), el("td", null, a.sent || "–"), el("td", null, a.updated), el("td", null, a.by));
+        tr.append(r0, tl, el("td", null, a.network), window.lgWhole(el("td", null, a.subject)), el("td", null, a.finding), st, el("td", null, fmt(a.reports)),
+                  el("td", null, a.recipients.join(", ") || "–"), day(a.sent || "–"), day(a.updated), el("td", null, a.by));
         return tr;
       })));
     } else ac.append(el("p", "fd-empty", "No advisory written yet."));
@@ -124,7 +126,7 @@
     if (d.open_findings.length) {
       oc.append(table(["Finding", "Title", "Status", "With", "Since"], d.open_findings.map((x) => {
         const tr = el("tr"), td = el("td"); td.append(link(`/findings#f${encodeURIComponent(x.fid)}`, x.number));   // the finding itself (r90)
-        tr.append(td, el("td", null, x.title), el("td", null, x.status_label), el("td", null, x.assignee || "–"), el("td", null, x.since));
+        tr.append(td, window.lgWhole(el("td", null, x.title)), el("td", null, x.status_label), el("td", null, x.assignee || "–"), day(x.since));
         return tr;
       })));
       // the newest 30 (advisory.py): say so when there are more, and where the rest are

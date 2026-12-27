@@ -17,9 +17,14 @@ as it hides the pipeline's .env.
   deploy/env_backups.py --keep SRC NAME [--folder DIR] [--into env_backups|secrets]
         one copy of a .env or a key file into DIR/env_backups/ or DIR/secrets/ (700, the file 600): keep_copy, the one
         writer of a copy of a secret (the installer uses it).
+  deploy/env_backups.py --blank ACCOUNT FOLDER [FOLDER ...] [--moved]
+        the same move, then the password of the MongoDB administrator account ACCOUNT blanked in the copies in env_backups/ and
+        data/ of each FOLDER (blank_admin): for the owner of the folder, after the pipeline's store_mongo_admin.sh stored the
+        account. --moved: that script's own call, which has moved them; a data/ that is a link is followed then.
 Self-contained (standard library only). The pipeline ships the same file (database/env_backups.py, kept identical:
 tests/check_pipeline_writers.py)."""
 import os
+import re
 import stat
 import sys
 
@@ -69,12 +74,14 @@ def keep_copy(env_path, name, folder=None, into=NAME):
 
 
 OWN_ACCOUNTS = ("lookingglass_pipeline", "lookingglass_ro")
+# store_mongo_admin.sh keeps the account there; the line in a copy then says so
+BLANKED = b"# the administrator password was moved to /etc/looking-glass/mongo-admin.env (sudo cat it)\nMONGO_PASSWORD="
+ADMIN_LINE = re.compile(rb"^[^\S\n]*(?:export[^\S\n]+)?MONGO_PASSWORD[^\S\n]*=.*$", re.M)
 
 
-def admin_in(text):
-    """True when this .env text names a MongoDB account other than the pipeline's or the platform's own (the
-    administrator account, as an earlier set-up kept it), with a password. Only the two lines are looked at, in every
-    form a .env reader takes: KEY=value, spaces around "=", an "export " in front, the value in quotes."""
+def account_in(text):
+    """(account, password) of this .env text, "" for one that is not there. Only the two lines are looked at, the last one of each
+    counts, in every form a .env reader takes: KEY=value, spaces around "=", an "export " in front, the value in quotes."""
     user = pw = ""
     for line in str(text).split("\n"):
         s = line.strip()
@@ -88,6 +95,13 @@ def admin_in(text):
             user = v
         elif k == "MONGO_PASSWORD":
             pw = v
+    return user, pw
+
+
+def admin_in(text):
+    """True when this .env text names a MongoDB account other than the pipeline's or the platform's own (the
+    administrator account, as an earlier set-up kept it), with a password."""
+    user, pw = account_in(text)
     return bool(user and pw and user not in OWN_ACCOUNTS)
 
 
@@ -153,6 +167,14 @@ def candidates(folder, say=None):
     return out
 
 
+def left_in(folder):
+    """True when a .env.before-* of folder, its data/ or its env_backups/ still holds the MongoDB administrator account. Reads
+    only, no link followed; what cannot be read counts as none."""
+    kept = os.path.join(folder, NAME)
+    places = [folder] if os.path.islink(kept) else [folder, kept]
+    return any(holds_admin(src) for d in places for src, _shown in candidates(d))
+
+
 def _same(a, b):
     return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
@@ -216,10 +238,67 @@ def move_aside(folder, say=print):
     return moved
 
 
+def _blank_one(dfd, name, user):
+    """Blank the password in the file name of the open folder dfd when it holds the account user. Read and written through the
+    open file, so a name swapped meanwhile leads nowhere else. True when blanked, None when it is not a plain file of at most
+    1 MB with one name."""
+    try:
+        fd = os.open(name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 1 << 20:
+            return None
+        with os.fdopen(fd, "r+b", closefd=False) as f:
+            old = f.read()
+            there = any(ln.partition(b"=")[2].strip() for ln in ADMIN_LINE.findall(old))
+            got, _password = account_in(old.decode("utf-8", "replace"))
+            if not there or re.sub(r"[\s\"']", "", got) != user:
+                return False
+            f.seek(0)
+            f.write(ADMIN_LINE.sub(lambda _m: BLANKED, old))
+            f.truncate()
+            return True
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def blank_admin(folder, user, say=print, linked_data=False):
+    """Blank the password of the MongoDB administrator account user in every .env.before-* of folder/env_backups/ and
+    folder/data/, once store_mongo_admin.sh has stored it; the rest of each copy stays. No link is followed, and one is said;
+    linked_data: a data/ that is a link is followed. The platform's has been looked at (shared_files.own_copies), the pipeline's own
+    not: each file there still has to be a plain one with one name that holds this account."""
+    for sub in (NAME,) + ALSO_IN:
+        d = os.path.join(folder, sub)
+        link = 0 if linked_data and sub in ALSO_IN else os.O_NOFOLLOW
+        try:
+            dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | link)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            say(f"WARNING: {d} is a link, or cannot be opened: no copy of .env there was looked at; one may hold the "
+                "administrator password.")
+            continue
+        try:
+            for n in sorted(x for x in os.listdir(dfd) if x.startswith(PATTERN)):
+                done = _blank_one(dfd, n, user)
+                if done:
+                    say(f"Blanked the administrator password in the backup {os.path.join(d, n)}")
+                elif done is None:
+                    say(f"WARNING: {os.path.join(d, n)} is not a plain file with one name: left as it is; look at it yourself.")
+        finally:
+            os.close(dfd)
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0 if argv else 2
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")     # a name that is not UTF-8: in plain characters
     if argv[0] == "--keep":
         # --keep SRC NAME [--folder DIR] [--into env_backups|secrets]: one copy, through keep_copy
         if len(argv) < 3:
@@ -231,6 +310,17 @@ def main(argv):
         except (OSError, ValueError) as e:
             print(f"not copied: {e}")
             return 1
+        return 0
+    if argv[0] == "--blank":
+        moved = "--moved" in argv
+        if len(argv) < 3 + moved:
+            print("usage: env_backups.py --blank ACCOUNT FOLDER [FOLDER ...]")
+            return 2
+        for folder in argv[2:]:
+            if os.path.isdir(folder):
+                if not moved:
+                    move_aside(folder)
+                blank_admin(folder, argv[1], linked_data=moved)
         return 0
     rec = None
     if argv[0] == "--record" and len(argv) > 1:

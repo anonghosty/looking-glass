@@ -149,9 +149,9 @@ print("6. Step-up (a fresh code or passkey) on the high-value changes the audit 
 import stepup  # noqa: E402
 from flask import Flask as _F  # noqa: E402
 _app = _F("review-fixes-stepup")
-want = [("POST", "/api/pipeline/apikey", ("settings", False)), ("POST", "/api/pipeline/settings", ("settings", False)),
+want = [("POST", "/api/pipeline/apikey", ("apikey", True)), ("POST", "/api/pipeline/settings", ("settings", False)),
         ("POST", "/api/pipeline/release", ("settings", False)), ("POST", "/api/organisation", ("settings", False)),
-        ("POST", "/api/password-policy", ("accounts", False)), ("POST", "/api/password-policy/force", ("accounts", True)),
+        ("POST", "/api/password-policy", ("policy", True)), ("POST", "/api/password-policy/force", ("accounts", True)),
         ("GET", "/review/12/report", ("export", False))]
 for m, path, expect in want:
     with _app.test_request_context(path, method=m):

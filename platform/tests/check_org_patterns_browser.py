@@ -30,6 +30,8 @@ import re
 import subprocess
 import sys
 
+from sees_letters import LETTERS, letters
+
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVE = len(sys.argv) > 1 and sys.argv[1] == "--serve"
 # the reports the shipped report map gives a readable title (reference/report_map_snapshot.json)
@@ -212,8 +214,8 @@ def serve():
 
         @app.after_request
         def _csp(r):
-            # the platform's script rule (security.CSP) without the nonce: no inline script at all
-            r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            # the platform's script and style rules (security.CSP) without the nonce: no inline script or style at all
+            r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; style-src 'self'; "
                                                     "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'")
             r.headers["Cache-Control"] = "no-store"
             return r
@@ -288,7 +290,7 @@ def serve():
         # own shipped report map (reference/report_map_snapshot.json, what services_kb.title_of falls back to), never a
         # hand-written subset; a made-up report with no entry keeps its key, as title_of does
         _snap_reports = (json.load(open(os.path.join(PLAT, "reference", "report_map_snapshot.json"), encoding="utf-8")).get("reports") or {})
-        MAP_TITLES = {k: re.sub(r"^IPv6 ", "", v["title"]) for k, v in _snap_reports.items() if isinstance(v, dict) and v.get("title")}
+        MAP_TITLES = {k: v["title"] for k, v in _snap_reports.items() if isinstance(v, dict) and v.get("title")}
 
         class ServicesStub:
             ctx = {}
@@ -442,7 +444,7 @@ def serve():
                 '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>check</title>'
                 '<link rel="stylesheet" href="/static/css/app.css"><link rel="stylesheet" href="/static/css/settings.css">'
                 '<link rel="stylesheet" href="/static/css/org-patterns.css"></head>'
-                '<body class="settings-page"><main class="st-main"><div id="above" style="height:1300px"></div>'
+                '<body class="settings-page"><main class="st-main"><div id="above"><svg width="1" height="1300"></svg></div>'
                 '{% with pat_hosts=True %}{% include "_patterns_card.html" %}{% endwith %}</main>'
                 '<script src="/static/js/loader.js"></script><script src="/static/js/org-patterns.js"></script></body></html>')
             r = make_response(html)
@@ -496,15 +498,8 @@ try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
-    _tools = os.path.expanduser("~/lg-shots")
-    _shots = os.path.join(_tools, "venv", "bin", "python")
-    if os.path.exists(_shots) and not os.environ.get("LG_BROWSER_REEXEC"):
-        import glob
-        _env = dict(os.environ, LG_BROWSER_REEXEC="1", LG_PLATFORM_PY=sys.executable)
-        _libs = glob.glob(os.path.join(_tools, "libs", "usr", "lib", "*-linux-gnu"))
-        if _libs:
-            _env["LD_LIBRARY_PATH"] = os.pathsep.join(_libs + [p for p in [os.environ.get("LD_LIBRARY_PATH", "")] if p])
-        os.execve(_shots, [_shots, "-B", os.path.abspath(__file__)] + sys.argv[1:], _env)
+    from sees_letters import browser_tools
+    browser_tools(__file__, LG_PLATFORM_PY=sys.executable)
 if not sync_playwright:
     print("SKIPPED: install Playwright with Chromium (or ~/lg-shots/venv) to run the patterns card's browser check")
     sys.exit(77)
@@ -1274,6 +1269,8 @@ def issues_kev(b, origin):
 
 def run(p, origin, planted):
     b = p.chromium.launch()
+    blind = letters(b.new_page())
+    ok(LETTERS, not blind, blind)
 
     print("\n== researcher")
     ctx, pg, errs, asked = open_role(b, origin, "researcher")

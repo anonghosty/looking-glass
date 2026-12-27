@@ -197,6 +197,25 @@ ok("...each with a way to every one: the button opens the Sign-ins log tab", out
 ok("the privileged changes say 'The newest 15 of 40'", "The newest 15 of 40 privileged changes" in t, t[-600:])
 ok("1 failed sign-in of 43,281 attempts reads '<0.1% of attempts', never '0.0 %'", "<0.1% of attempts" in t and "0.0 %" not in t
    and "0 % of attempts" not in t, re.findall(r".{12}of attempts", t))
+past = {"entry": 7, "t": 1, "what": "audit.head was missing or could not be read"}
+for now, card, colour in (({"ok": True, "past": []}, "Unbroken", "good"), ({"ok": True, "past": [past]}, "Whole now", "warn"),
+                          ({"ok": False, "break": None, "damaged": [past], "past": []}, "Damaged", "bad"),
+                          ({"ok": False, "break": past, "past": [past]}, "Broken", "bad")):
+    out = run(page("audit.js"), dict(sc, routes=[["/api/audit/overview", dict(ov, integrity=dict(now, entries=900))], ["/api/audit/events", events]]), """
+  await flush(); out.cards = find($("ovBody"), (c) => /au-kpi( |$)/.test(c.className)).map((c) => [c.className, txt(c)]);
+""")
+    seen = [x for x in out.get("cards") or [] if "Audit log" in x[1]]
+    ok(f"the audit log's card: {card} ({colour})" + (", and says that there is a past event" if now["past"] else ""), len(seen) == 1
+       and colour in seen[0][0].split() and card in seen[0][1] and ("with a past event" in seen[0][1]) == bool(now["past"]), seen or out.get("error"))
+odd, gap = 'Made <b>Up</b> & "Co" (lg-test-a)', "1 audit entry could not be written. Not written: login by "
+row = {"t": 1, "event": "x", "label": "A gap", "user": "lg-test-a", "user_label": odd, "target": "", "detail": gap + odd}
+out = run(page("audit.js"), dict(sc, routes=[["/api/audit/overview", ov], ["/api/audit/events", {"rows": [row], "total": 1, "counts": {}}]]), """
+  await flush(); $("logTable").append(new E("tbody")); find($("ovBody"), (c) => c.tag === "button" && /Sign-ins tab/.test(c.textContent))[0].click(); await flush();
+  out.cells = find($("logTable"), (c) => c.tag === "td").map(txt); out.bold = find($("logTable"), (c) => c.tag === "b").length;
+""")
+cells = out.get("cells") or [""] * 8
+ok("a name with < and & is shown as typed, never as page code: in the account column and in a gap's sentence",
+   cells[2] == odd and cells[-1] == gap + odd and out.get("bold") == 0, out.get("error") or (cells, out.get("bold")))
 ov2 = dict(ov, totals={"fail_sources": 3, "exports_by": 8}, fail_sources=ov["fail_sources"][:3], exports_by=ov["exports_by"][:8])
 ov2["kpis"] = dict(ov["kpis"], privileged=15)
 out = run(page("audit.js"), dict(sc, routes=[["/api/audit/overview", ov2], ["/api/audit/events", events]]), "await flush(); out.ov = txt($('ovBody'));")
@@ -345,7 +364,8 @@ ok("...'Show all 30' lists every one", out.get("all") and out.get("n2") == 30 an
 print("7b. Workers, the mail server's certificate (pipeline-settings.js)")
 FP = "ab12" * 16
 CERT = {"ready": True, "state": "expired", "sha256": FP, "expires": "2026-12-01", "on_since": "", "off_on": "", "known_since": "2026-10-04",
-        "seen_good": True, "armed": False, "serial": "", "last": {"word": "", "at": ""}, "waiting": None}
+        "seen_good": True, "armed": False, "serial": "", "seen": "", "last": {"word": "", "at": ""}, "waiting": None}
+SEEN = "2026-12-23T10:00:00Z"
 POSTED = """const posted = []; { const plain = globalThis.fetch; globalThis.fetch = (u, o) => {
   if (o && o.method === "POST") posted.push([String(u), JSON.parse(o.body)]); return plain(u, o); }; }"""
 LOOK = """await flush(); const card = $("wkMailCert"), box = () => card.querySelector("input");
@@ -379,8 +399,16 @@ for name, more, want, ticked, shut in (
         ("switching that off, waiting", {"state": "old", "sha256": "", "armed": True, "waiting": {"on": False, "serial": False}}, "Sent: off from the next run.", False, True),
         ("on, never seen good", {"state": "on", "seen_good": False, "known_since": "", "serial": "not compared"},
          "The serial number was not compared: confirmed by nobody outside. Looking Glass never saw this certificate while it was good.", True, False),
-        ("good", {"state": "good", "sha256": ""}, "The certificate is good. There is nothing to accept.", False, True),
-        ("good again", {"state": "good", "sha256": "", "off_on": "2026-12-24"}, "The certificate is good again. This turned itself off on 2026-12-24.", False, True),
+        ("good", {"state": "good", "sha256": "", "seen": SEEN, "expires": "2027-02-01"},
+         "Good when last checked, 2026-12-23 10:00 UTC. Its last day is 2027-02-01. There is nothing to accept.", False, True),
+        ("good again", {"state": "good", "sha256": "", "seen": SEEN, "off_on": "2026-12-24"},
+         "Good again when last checked, 2026-12-23 10:00 UTC. This turned itself off on 2026-12-24.", False, True),
+        ("not checked lately", {"state": "unchecked", "sha256": "", "seen": SEEN, "expires": "2027-02-01"},
+         "Not checked since 2026-12-23 10:00 UTC. Its last day was then given as 2027-02-01. Whether it is good now is not known.", False, True),
+        ("good, by a pipeline that gave no time", {"state": "unchecked", "sha256": "", "expires": ""}, "Not known yet: the pipeline says more after its next run.", False, True),
+        ("expired, seen", {"seen": SEEN}, "Ask whoever runs the mail server to renew it. Last seen 2026-12-23 10:00 UTC.", False, False),
+        ("not over IMAP any more", {"state": "unused", "sha256": "", "seen": SEEN, "expires": "2027-02-01"},
+         "Not used: the reports are not fetched over IMAP. Last seen 2026-12-23 10:00 UTC; its last day is 2027-02-01.", False, True),
         ("not over IMAP", {"state": "unused", "sha256": ""}, "Not used: the reports are not fetched over IMAP.", False, True),
         ("too old", {"state": "old", "sha256": ""}, "It expired more than 90 days ago. It must be renewed.", False, True),
         ("another one", {"state": "other", "sha256": ""}, "another expired certificate than the one the pipeline knew while it was good", False, True),

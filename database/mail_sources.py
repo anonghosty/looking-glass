@@ -48,6 +48,14 @@ PROVIDERS = ("imap", "gmail_api", "microsoft_graph")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
+# how the files of a held e-mail that was kept without them are had again, by kind of mailbox: the next run must meet it as
+# new. A moved e-mail gets another number (IMAP) or id (Microsoft Graph); Gmail's stays the same whatever its label
+BACK_BY_MOVE = ("To get them, make room (QUARANTINE_MAX_MB, free disk), then move the e-mail to another folder of the mailbox and "
+                "back: the next run holds it again, with its files (received over EMAIL_DAYS ago: shadowserver run --days N)")
+BACK_BY_ALL = ("To get them, make room (QUARANTINE_MAX_MB, free disk), then run once: shadowserver run --all --days N. It reads "
+               "every e-mail of the last N days again and holds this one again, with its files")
+
+
 class MailSourceError(OSError):
     """A clear, user-facing reason why the mailbox cannot be read (wrong password, missing permission...).
     reason: the same in a few words, with no account name or password in it, for the administrators' bell
@@ -84,6 +92,10 @@ CERT_PROBLEMS = {
          "on this computer, or name its file in IMAP_TLS_CA_FILE"),
     62: ("the mail server's certificate is for another name",
          "is for another name ({msg}): type the mail server's name as its certificate gives it (IMAP_SERVER)"),
+    92: ("the mail server's authority is refused by this computer's newer Python: name the server's own certificate in IMAP_TLS_CA_FILE",
+         "comes from an authority this computer's Python does not accept any more ({msg}): name the server's own certificate, "
+         "not the authority's, in IMAP_TLS_CA_FILE (docs/MAIL_SETUP.md, D), and again when the server gets a new one; whoever "
+         "runs that mail server has the file"),
 }
 
 
@@ -91,6 +103,7 @@ EXPIRED = 10                                  # OpenSSL's verify code; issuer an
 NO_CHECK_TIME = 0x200000                      # OpenSSL's X509_V_FLAG_NO_CHECK_TIME: the ssl module has no name for it
 ACCEPT_EXPIRED = "IMAP_ACCEPT_EXPIRED_CERT"
 ACCEPT_DAYS = 90                              # no expired certificate is accepted longer than this after its own last day
+WARN_DAYS = 14                                # the bell warns this long before the last day, or a third of its life when that is shorter
 LEARNED_NAME = "mail_certificate.json"
 LEARNED = Path(__file__).resolve().parent / "secrets" / LEARNED_NAME      # secrets/: hidden from the web service
 STATE_NAME = "mail_cert_state.json"           # shared/: what Settings and the bell show of it
@@ -98,7 +111,8 @@ FILE_MAX = 65536
 # what the pipeline remembers. servers: {"name:port": {sha256, on}}, seen while good; spent: IMAP_ACCEPT_EXPIRED_CERT is used up;
 # armed: the expired one an administrator verified in Settings {server, sha256, since, serial}; off: the day it turned itself off
 NOTHING = {"servers": {}, "spent": False, "armed": {}, "off": ""}
-STATE = {"state": "", "sha256": "", "expires": "", "on_since": "", "off_on": "", "seen_good": False,
+# seen: when a run or a request last saw a certificate, whatever became of it; warn_from: the day the bell warns of a good one's end
+STATE = {"state": "", "sha256": "", "expires": "", "on_since": "", "off_on": "", "seen_good": False, "seen": "", "warn_from": "",
          "known_since": "", "armed": False, "serial": "", "last": {"word": "", "at": ""}}
 CONFIRMED, NOT_COMPARED = "confirmed", "not compared"
 _SHA256, _DAY, _TIME = r"[0-9a-f]{64}", r"\d{4}-\d\d-\d\d", r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
@@ -232,9 +246,12 @@ def _write_state(state) -> bool:
 
 def publish_state(src=None) -> bool:
     """After a connection of src: what Settings and the bell show of the certificate. None: the reports do not come over IMAP.
-    The last answer to a request stays. False when it could not be written."""
-    state = {"state": "unused"} if src is None else src.certificate_state()
-    return not state or _write_state({**STATE, **state, "last": _read_state()["last"]})
+    The last answer to a request stays; so do the last day of the certificate seen last and when that was, while no other one
+    is seen. False when it could not be written."""
+    state, before = {"state": "unused"} if src is None else src.certificate_state(), _read_state()
+    if state and not state.get("seen"):
+        state = {**state, "expires": before["expires"], "seen": before["seen"], "warn_from": before["warn_from"] if src else ""}
+    return not state or _write_state({**STATE, **state, "last": before["last"]})
 
 
 def note_request(word, at) -> bool:
@@ -278,6 +295,21 @@ def _same_serial(typed, shown) -> bool:
     """The serial number as someone typed it, compared as hex: colons, spaces, case and leading zeros do not count."""
     a, b = (re.sub(r"[:\s]", "", x).lower().lstrip("0") for x in (typed, shown))
     return bool(a) and a == b
+
+
+def _last_days(imap) -> tuple:
+    """(last day, day from which the bell warns) of the good certificate of this connection, YYYY-MM-DD; both empty
+    when its dates cannot be read: a warning never stops the mail."""
+    sock = getattr(imap, "sock", None)
+    if not isinstance(sock, ssl.SSLSocket):
+        return "", ""
+    cert = sock.getpeercert()
+    try:
+        begin, until = ssl.cert_time_to_seconds(cert["notBefore"]), ssl.cert_time_to_seconds(cert["notAfter"])
+        early = min(WARN_DAYS * 86400, (until - begin) // 3)
+        return tuple(time.strftime("%Y-%m-%d", time.gmtime(t)) for t in (until, until - early))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return "", ""
 
 
 def _without_dates(ctx, judge):
@@ -334,6 +366,7 @@ def imap_quote(name: str) -> str:
 
 
 class ImapSource:
+    back = BACK_BY_MOVE
     kind = "imap"
 
     def __init__(self, env):
@@ -350,6 +383,8 @@ class ImapSource:
         self.cert = ""              # what became of the server's certificate: good, expired (refused) or accepted
         self.refused = ""           # why an expired one was refused (REFUSED), or "more": not its date alone
         self.shown = None           # the expired certificate the server shows (Shown)
+        self.seen = ""              # when the server's certificate was judged, "" before that
+        self.days = "", ""          # a good one's last day, and from when the bell warns (_last_days)
         self.unsaved = False        # what the pipeline knows of it could not be kept
         self.changed = ()           # a good one was remembered: (first letters of the one before or "", of this one)
         self.learned, self.usable = NOTHING, True
@@ -402,13 +437,13 @@ class ImapSource:
             self._keep({**self.learned, "spent": False})
         try:
             imap = self._dial(ctx)
-            self.cert = "good"
+            self.cert, self.seen, self.days = "good", _utc("%Y-%m-%dT%H:%M:%SZ"), _last_days(imap)
             self._learn_good(imap)
             return imap
         except ssl.SSLCertVerificationError as exc:
             if getattr(exc, "verify_code", None) != EXPIRED:
                 raise
-            self.cert, first = "expired", exc
+            self.cert, self.seen, self.days, first = "expired", _utc("%Y-%m-%dT%H:%M:%SZ"), ("", ""), exc
             if self.ca_file:
                 raise
         try:
@@ -460,7 +495,7 @@ class ImapSource:
             self.changed = before[:8], fingerprint[:8]
 
     def _verdict(self, shown) -> str:
-        """The one place that decides about an expired certificate whose issuer and name have passed: "" (accepted) or why not
+        """Whether a connection takes an expired certificate whose issuer and name have passed: "" (accepted) or why not
         (REFUSED). Accepted is the one verified in Settings, or with IMAP_ACCEPT_EXPIRED_CERT the one seen while good."""
         good, armed = self._seen_good(), self._armed()
         if not self.usable:
@@ -538,7 +573,8 @@ class ImapSource:
         armed, shown = self._armed(), self.shown or Shown("", 0, "", "")
         known = self.learned["servers"].get(self._server_port(), {})
         same = shown.sha256 == known.get("sha256") or (state == "good" and not self.ca_file)
-        return {"state": state, "sha256": shown.sha256, "expires": shown.expires, "on_since": armed.get("since", ""),
+        return {"state": state, "sha256": shown.sha256, "expires": shown.expires or self.days[0], "seen": self.seen,
+                "warn_from": self.days[1], "on_since": armed.get("since", ""),
                 "off_on": self.learned["off"], "seen_good": bool(known), "serial": armed.get("serial", ""),
                 "known_since": known.get("on", "") if same else ""}
 
@@ -557,7 +593,7 @@ class ImapSource:
 
     def certificate_lines(self) -> list:
         """For the mailbox check, never for the log: the expired certificate the server shows, and the one the pipeline
-        knows. Fixed forms, read by scripts."""
+        knows, for the person who runs it."""
         out, armed, known = [], self._armed(), self.learned["servers"].get(self._server_port())
         if self.shown:
             out.append(f"CERTIFICATE SHOWN sha256={self.shown.sha256} expired_days={self.shown.days}")
@@ -674,11 +710,13 @@ class ImapSource:
                     self.uids[key] = uid
                     out.append((key, seq))
                     continue
-                hdr = email.message_from_bytes(head)
                 # str(): an 8-bit Message-ID comes back as an email.header.Header, and .strip() on it stopped the whole
                 # listing, so no report was fetched while that one mail stayed in the window (review N1, 30 Nov). Such an
                 # id was never stored (it crashed), so its old-form key is the hash, as for a mail with no Message-ID
-                mid = str(hdr.get("Message-ID") or "").strip()
+                try:
+                    mid = str(email.message_from_bytes(head).get("Message-ID") or "").strip()
+                except Exception:  # noqa: BLE001  (headers the parser fails on: as without a Message-ID, never the end of the listing)
+                    mid = ""
                 if not mid.isascii():
                     mid = ""
                 old = "imap:" + (mid or hashlib.sha1(head, usedforsecurity=False).hexdigest())
@@ -747,6 +785,18 @@ class ImapSource:
         self._connect_again()
         items = list(items)
         yield from _each(self, items, _ImapBatches(self, items))
+
+    def lasting(self, key, _seq) -> str:
+        """The UID this message can be asked for by on a later run, "" when list() found none."""
+        return self.uids.get(key, b"").decode()
+
+    def again(self, key, ref):
+        """(key, UID) for fetch() of a message a run before noted (lasting); None when the folder is numbered anew since, or it
+        is not one of this mailbox. After list(), which finds the numbering."""
+        if not (ref.isascii() and ref.isdigit() and key == f"imap:{self.uidvalidity}:{ref}"):
+            return None
+        self.uids[key] = ref.encode()
+        return key, self.uids[key]
 
     def ask(self, chunk) -> dict:
         """{key: raw bytes} of the messages of one batch [(key, seq id)] the server hands over (_answer)."""
@@ -920,8 +970,9 @@ def _each(src, items, get):
     and the others go on (2026-12-21: it ended the reading): src.gone (404, 410: deleted since the listing) or src.failed
     (tried again next run). After IN_A_ROW failures in a row, or a connection that cannot be made again, the rest is left
     for the next run, counted; when nothing at all came by then, it is the source that fails, as before. src.refused:
-    the keys not handed over, asked for last by the next run, so old ones never use up the IN_A_ROW before newer ones."""
-    src.refused = set()
+    the keys not handed over, asked for last by the next run, so old ones never use up the IN_A_ROW before newer ones.
+    src.missing: the keys of those deleted."""
+    src.refused, src.missing = set(), set()
     items, got, row = list(items), False, 0
     for at, (key, mid) in enumerate(items, 1):
         try:
@@ -931,6 +982,7 @@ def _each(src, items, get):
         except (MailSourceError, ValueError, KeyError, TypeError) as exc:      # refused, or an answer that is no message
             if getattr(exc, "status", 0) in (404, 410):
                 src.gone += 1
+                src.missing.add(key)
                 continue
             src.failed += 1
             row += 1
@@ -945,9 +997,24 @@ def _each(src, items, get):
         yield key, raw
 
 
+class _ById:
+    """A mailbox that names each message by one id that stays the same: KEY and that id are its key."""
+    KEY = ""
+
+    def lasting(self, _key, mid) -> str:
+        """The id this message can be asked for by on a later run."""
+        return mid
+
+    def again(self, key, ref):
+        """(key, id) for fetch() of a message a run before noted (lasting); None when it is not one of this mailbox."""
+        return (key, ref) if key == self.KEY + ref else None
+
+
 # --------------------------------------------------------------------------------------------------------- Gmail API
-class GmailSource:
+class GmailSource(_ById):
+    KEY = "gmail:"
     kind = "gmail_api"
+    back = BACK_BY_ALL
     failed = gone = 0               # as ImapSource
     SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
     API = "https://gmail.googleapis.com/gmail/v1/users/"
@@ -1033,7 +1100,7 @@ class GmailSource:
             if token:
                 params["pageToken"] = token
             j = self._get("/messages", "Gmail message list", **params).json()
-            out += [("gmail:" + m["id"], m["id"]) for m in j.get("messages", [])]
+            out += [(self.KEY + m["id"], m["id"]) for m in j.get("messages", [])]
             token = j.get("nextPageToken")
             if not token:
                 break
@@ -1050,7 +1117,9 @@ class GmailSource:
 
 
 # --------------------------------------------------------------------------------------------------------- Microsoft Graph
-class GraphSource:
+class GraphSource(_ById):
+    KEY = "graph:id:"
+    back = BACK_BY_MOVE
     kind = "microsoft_graph"
     failed = gone = 0               # as ImapSource
     API = "https://graph.microsoft.com/v1.0/users/"
@@ -1140,7 +1209,7 @@ class GraphSource:
             j = self._get(url, "Message list", params=params)
             for m in j.get("value", []):
                 # the mailbox's own id, never the sender-written internetMessageId (external review, 2026-11-12)
-                key = "graph:id:" + m["id"]
+                key = self.KEY + m["id"]
                 self.legacy[key] = "graph:" + (m.get("internetMessageId") or m["id"])
                 out.append((key, m["id"]))
             url, params = j.get("@odata.nextLink"), None
@@ -1207,6 +1276,8 @@ class MailState:
         # links of released messages (2026-12-21): the message itself is not read again, so they are kept until downloaded
         self.db.execute("CREATE TABLE IF NOT EXISTS wanted (url TEXT PRIMARY KEY, since TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS refused (key TEXT PRIMARY KEY, done_at TEXT)")
+        # e-mails whose files found no room on the disk: only the mailbox's id for each and since when
+        self.db.execute("CREATE TABLE IF NOT EXISTS waiting (key TEXT PRIMARY KEY, ref TEXT, since TEXT)")
         self.db.commit()
 
     REFETCH_MAX = 3            # fresh downloads of one broken file; after that it is left alone (the log says so)
@@ -1295,6 +1366,34 @@ class MailState:
         n = self.db.execute("DELETE FROM wanted WHERE since < ?", (cut,)).rowcount
         self.db.commit()
         return n
+
+    WAITING_DAYS = 60          # how long an e-mail waits for room on the disk
+    WAITING_MAX = 1000         # e-mails that wait at once: the first ones stay, they leave the days a run lists first
+
+    def wait_for_room(self, items, gone=()) -> int:
+        """Notes the e-mails [(key, the mailbox's id)] whose files found no room, each since its first time, and forgets those
+        gone from the mailbox. How many were over WAITING_MAX and not noted."""
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        self.db.executemany("DELETE FROM waiting WHERE key = ?", [(k,) for k in gone])
+        self.db.executemany("INSERT OR IGNORE INTO waiting VALUES (?, ?, ?)", [(k, ref, now) for k, ref in items])
+        over = self.db.execute("DELETE FROM waiting WHERE key NOT IN (SELECT key FROM waiting ORDER BY since, rowid LIMIT ?)",
+                               (self.WAITING_MAX,)).rowcount
+        self.db.commit()
+        return over
+
+    def waiting(self) -> list:
+        """[(key, the mailbox's id)] of the e-mails that still wait for room, the first one first."""
+        self.db.execute("DELETE FROM waiting WHERE key IN (SELECT key FROM messages)")
+        self.db.commit()
+        return [(str(k), str(ref)) for k, ref in self.db.execute("SELECT key, ref FROM waiting ORDER BY since, rowid")]
+
+    def give_up_waiting(self) -> set:
+        """Drops the e-mails that have waited for longer than WAITING_DAYS and were not read since; their keys."""
+        cut = (dt.datetime.now() - dt.timedelta(days=self.WAITING_DAYS)).isoformat(timespec="seconds")
+        old = {str(r[0]) for r in self.db.execute("SELECT key FROM waiting WHERE since < ? AND key NOT IN (SELECT key FROM messages)", (cut,))}
+        self.db.execute("DELETE FROM waiting WHERE since < ?", (cut,))
+        self.db.commit()
+        return old
 
     def refused_before(self) -> set:
         return {r[0] for r in self.db.execute("SELECT key FROM refused")}

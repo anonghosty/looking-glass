@@ -30,6 +30,7 @@ import app as A  # noqa: E402
 import audit_chain  # noqa: E402
 import audit_portal as AP  # noqa: E402
 import auth  # noqa: E402
+import system_alerts as SA  # noqa: E402
 
 checks, fails = 0, []
 
@@ -76,8 +77,8 @@ def restore():
 
 # the made-up accounts: lg-test-<random number>-<role> (auth.CHECK_PREFIX, reserved; sign-up refuses it)
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
-AUD, NOPE, DORMANT_ANALYST, ADMIN, PENDING = (RUN + "-auditor", RUN + "-viewer", RUN + "-analyst", RUN + "-admin",
-                                              RUN + "-researcher")
+AUD, NOPE, DORMANT_ANALYST, ADMIN, PENDING, APPROVED = (RUN + "-auditor", RUN + "-viewer", RUN + "-analyst", RUN + "-admin",
+                                                        RUN + "-researcher", RUN + "-approved")
 SELFTEST = auth.TEST_PREFIX + "x"           # the security retest's own kind of account: the access review leaves it out
 UA = "lg-check-cov-audit"
 FAKE = {AUD: "lg-cov-audit", NOPE: "lg-cov-view"}
@@ -101,6 +102,13 @@ try:
     ok("anything else: arrows in words", AP.pretty("login", "a -> b") == "a to b" and AP.fmt(1234) == "1,234" and AP.fmt("x") == "x")
     os.environ["AUDIT_DORMANT_DAYS"] = "not a number"
     ok("a setting that is not a number: its default", AP._num("AUDIT_DORMANT_DAYS", 45) == 45)
+    for word in ("inf", "nan", "1e999"):
+        os.environ["AUDIT_DORMANT_DAYS"] = word
+        try:
+            got = AP._num("AUDIT_DORMANT_DAYS", 45)
+        except OverflowError as exc:
+            got = exc
+        ok(f"...{word} too", got == 45, got)
     os.environ.pop("AUDIT_DORMANT_DAYS")
 
     real_get, real_perms, real_all = users.get, roles.perms, users.all
@@ -111,6 +119,7 @@ try:
         DORMANT_ANALYST: {"status": "active", "role": "analyst", "created": now - 400 * 86400, "last_login": {"at": now - 100.5 * 86400}},
         ADMIN: {"status": "active", "role": "admin", "totp": "made-up", "created": now - 10 * 86400, "last_login": {"at": now - 3600},
                 "profile": {"full_name": "Made-up Administrator", "organisation": "Example CSIRT"}, "recovery": ["x", "y"]},
+        APPROVED: {"status": "active", "role": "analyst", "totp": "made-up", "created": now - 86400, "approved_by": ADMIN, "approved_at": now - 86400},
         PENDING: {"status": "pending", "registered": {"at": now - 30.5 * 86400}, "role": "researcher"},
         SELFTEST: {"status": "active", "role": "admin"},
     }
@@ -154,10 +163,13 @@ try:
                                                   c.get("/api/audit/events?q=roles&selftests=1", headers=H).json["rows"]))
         r = c.get("/api/audit/access", headers=H).json
         acc = {a["name"]: a for a in r["accounts"]}
-        ok("the access review leaves the self-test account out", SELFTEST not in acc and set(acc) == {DORMANT_ANALYST, ADMIN, PENDING},
+        ok("the access review leaves the self-test account out", SELFTEST not in acc and set(acc) == {DORMANT_ANALYST, ADMIN, PENDING, APPROVED},
            str(sorted(acc)))
         ok("…no authenticator and no sign-in for 100 days", "no authenticator" in acc[DORMANT_ANALYST]["flags"]
            and any(f.startswith("no sign-in for 100 days") for f in acc[DORMANT_ANALYST]["flags"]), str(acc[DORMANT_ANALYST]["flags"]))
+        ok("…an active account without an approval is flagged; one that was approved, and one that still waits, is not",
+           "no approval recorded" in acc[DORMANT_ANALYST]["flags"] and acc[APPROVED]["flags"] == []
+           and not any("approval" in f for f in acc[PENDING]["flags"]), {n: a["flags"] for n, a in acc.items()})
         ok("…pending for 30 days", any(f.startswith("pending for 30 days") for f in acc[PENDING]["flags"]))
         ok("…an administrator has every permission; name, organisation, recovery codes left",
            acc[ADMIN]["flags"] == ["every permission"] and acc[ADMIN]["full_name"] == "Made-up Administrator"
@@ -172,6 +184,41 @@ try:
         ok("…a known tab: its file", r.status_code == 200 and 'filename="audit_auth_' in r.headers.get("Content-Disposition", ""))
         r = c.get("/api/audit/overview", headers=H)
         ok("the overview answers", r.status_code == 200)
+        k0 = r.json["kpis"]
+        for event in ("audit_export", "combo_export", *AP.DATA_VIEWS):
+            audit.add(event, user="made-up-reader", detail="made up", ip="192.0.2.12", ua="x")
+        o = c.get("/api/audit/overview", headers=H).json
+        ok("exports and views are counted apart, and the exports are the same number in total, per day and per person",
+           o["kpis"]["exports"] == k0["exports"] + 2 == sum(x["exports"] for x in o["per_day"]) == sum(x["n"] for x in o["exports_by"])
+           and o["kpis"]["views"] == k0["views"] + len(AP.DATA_VIEWS) == k0["views"] + 6, (k0, o["kpis"], o["exports_by"]))
+        # the log once did not end where audit.head says: whole now, and every place says the past event, never plain "whole"
+        os.remove(os.path.join(TMP, "audit.head"))
+        audit.add("logout", user="lg-test-past")
+        v, o = c.get("/api/audit/verify", headers=H).json, c.get("/api/audit/overview", headers=H).json    # Verify first: fresh for both
+        lg10 = next(x["evidence"] for x in o["checks"] if x["id"] == "LG-10")
+        ok("a past event: LG-10 and Verify name it, the chain is whole now", v["ok"] and len(v.get("past") or []) == 1 and v["told"] in lg10
+           and "whole now. Past event at entry" in lg10 and "chain whole" not in lg10, (lg10, v.get("told")))
+        ok("…so does Verify's own entry in the log", "chain whole now, with a past event" in audit.chain.lines()[-1], audit.chain.lines()[-1])
+        ok("…and the evidence report is made", c.get("/api/audit/report.pdf", headers=H).data[:4] == b"%PDF")
+        TITLE, gets, opens, answers = "The audit log did not end as it should", [], [], {}
+        OTHER, others, system_items = "The audit log cannot be written", [], {}
+        SA._AUDIT.update(failing={"since": now, "last": now, "count": 1, "error": "made up"})      # another item beside it
+        for role in auth.DEFAULT_ROLES:
+            FAKE[f"{RUN}-bell-{role}"] = role
+            rc = client(f"{RUN}-bell-{role}")
+            bell = rc.get("/api/notifications", headers=H)
+            answers[role] = bell.status_code
+            gets += [role] if TITLE in bell.get_data(as_text=True) else []
+            others += [role] if OTHER in bell.get_data(as_text=True) else []
+            system_items[role] = [i["title"] for i in bell.json["items"] if i["id"].startswith("sys:")]
+            opens += [role] if rc.get("/api/audit/verify", headers=H).status_code == 200 else []
+        out_ = A.app.test_client().get("/api/notifications", headers=H)
+        SA._AUDIT.update(failing=None)
+        ok("the bell's item about it: exactly those who may open the Audit portal have it", sorted(gets) == sorted(opens) == ["admin", "auditor"]
+           and set(answers.values()) == {200}, (gets, opens, answers))
+        ok("…the auditor has this one system item only; the others stay with the settings right", system_items["auditor"] == [TITLE]
+           and others == ["admin"], (system_items["auditor"], others))
+        ok("…signed out: nothing", out_.status_code == 401 and TITLE not in out_.get_data(as_text=True), out_.status_code)
     finally:
         users.get, roles.perms, users.all = real_get, real_perms, real_all
 finally:

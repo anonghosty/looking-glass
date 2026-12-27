@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 from collections import Counter
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,7 +42,13 @@ class Grab(logging.Handler):
 g = Grab()
 sp.log.addHandler(g)
 plain = {"MONGO_HOST": "10.0.0.5", "MONGO_PORT": "27017", "MONGO_TLS": "0", "MONGO_ALLOW_PLAINTEXT": ""}
-ok("the platform's check is found beside the pipeline", sp.mongo_tls_tool() is not None, str(sp.mongo_tls_tool()))
+# the platform's check of this copy (PLATFORM_DIR, else beside the pipeline). Whether its code may be started depends on who can write
+# above this copy, and has its own rows (test_shared_files.py, part 8)
+TOOL = next((t for d in (os.environ.get("PLATFORM_DIR"), os.path.join(os.path.dirname(HERE), "platform")) if d
+             for t in [Path(d) / "deploy" / "mongo_tls_check.py"] if t.is_file()), None)
+ok("the platform's check is found beside the pipeline", TOOL is not None)
+real_question = sp.shared_files.platform_code
+sp.shared_files.platform_code = lambda *_a: (TOOL, "")
 with mock.patch.dict(os.environ, plain):
     st = Counter()
     go_on = sp.mongo_tls_rules(st)
@@ -67,6 +74,7 @@ with mock.patch.dict(os.environ, dict(plain, MONGO_HOST="127.0.0.1")):
     st = Counter()
     sp.mongo_tls_rules(st)
 ok("a MongoDB on this computer: nothing checked, nothing said", not st, str(dict(st)))
+sp.shared_files.platform_code = real_question
 with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, dict(plain, PLATFORM_DIR="")):
     st = Counter()
     sp.mongo_tls_rules(st, project_dir=os.path.join(t, "database"))
@@ -75,8 +83,8 @@ ok("without the check beside the pipeline: a warning that the rules were not che
    any(w["key"] == "mongo_tls_unchecked" for w in warnings) and not errors, str(warnings))
 src = open(os.path.join(HERE, "shadowserver_pipeline.py"), encoding="utf-8").read()
 ok("the run checks them before it loads, and does not load on a HARD finding",
-   'if args.stage in ("all", "load") and not mongo_tls_rules(stats):' in src
-   and src.find("and not mongo_tls_rules(stats):") < src.find("load_into_mongo(s, stats)", src.find("and not mongo_tls_rules(stats):")))
+   'if args.stage in ("all", "load") and not tls_rules_met():' in src
+   and src.find("and not tls_rules_met():") < src.find("load_into_mongo(s, stats)", src.find("and not tls_rules_met():")))
 
 print(f"\n{checks - len(fails)}/{checks} passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

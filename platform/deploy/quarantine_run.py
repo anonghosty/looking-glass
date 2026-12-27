@@ -67,11 +67,15 @@ def republish(pdir):
     True when written; a failure is said, never covered by a result written here."""
     try:
         import importlib.util
-        spec = importlib.util.spec_from_file_location("lg_pipeline_shared_files", os.path.join(pdir, "shared_files.py"))
+        import service_unit
+        path, why = service_unit.pipeline_code(PLATFORM, "shared_files.py", pdir)
+        if not path:
+            raise OSError(why or "it is not there")
+        spec = importlib.util.spec_from_file_location("lg_pipeline_shared_files", path)
         sf = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sf)
         from pathlib import Path
-        sf.write_json(Path(pdir), "code_check.json", sf.code_check(Path(pdir)))
+        sf.write_json(Path(pdir), "code_check.json", sf.code_check(Path(pdir), {"PLATFORM_DIR": os.path.realpath(PLATFORM)}))
         print("The pipeline's code check was published again (shared/code_check.json).")
         return True
     except Exception as e:                                # noqa: BLE001  (said, and the exit code is 2)
@@ -82,6 +86,8 @@ def republish(pdir):
 
 def main(argv):
     dry = "--dry-run" in argv
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")     # a name that is not UTF-8: in plain characters
     if os.geteuid() == 0:
         print("Run it as the installation's user, not as root: the files are that account's.")
         return 2

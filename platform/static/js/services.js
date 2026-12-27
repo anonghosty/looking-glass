@@ -344,7 +344,7 @@
     txt.append(b, srcl); inf.append(sw, txt);
     // an IPv6 address with a port is written [address]:port; the whole of it in the tooltip when the column cuts it
     const ipTxt = `${ev.port && String(ev.ip || "").includes(":") ? `[${ev.ip}]` : ev.ip}${ev.port ? ":" + ev.port : ""}`;
-    const ipEl = el("span", "ip", ipTxt); ipEl.title = ipTxt;
+    const ipEl = window.lgPort(el("span", "ip", ipTxt)); ipEl.title = ipTxt;
     const host = el("span", "r-ep r-src"); const top = el("span", "top"); top.append(flagImg(ev.geo), ipEl);
     const place = [titleCase(ev.city), regionLabel(ev.region)].filter(Boolean).join(", ");
     const pl = el("span", "place", place); pl.title = place; host.append(top, pl); if (ev.network) host.append(el("span", "sub", ev.network));
@@ -373,25 +373,27 @@
     while (rowsEl.children.length > MAX_ROWS) { const last = rowsEl.lastChild; state.events.delete(last.dataset.id); last.remove(); }
   }
   streamBody.addEventListener("keydown", (e) => { if (e.target === streamBody && (e.key === "ArrowDown" || e.key === "Enter")) { const f = rowsEl.firstElementChild; if (f) { e.preventDefault(); f.focus(); } } });
-  // the list hidden: the stage ends above the title bar and the line of what is still lost, when that stands under it.
+  // the list hidden: the stage ends above the title bar and the lines that stand under it (what is still lost, the regions notice).
   // True when that place changed
   function roomCollapsed() {
     const s = $("stream"), t = $("toast"), root = document.documentElement.style; if (!s.classList.contains("collapsed")) return false;
-    const line = t.parentElement === s && !t.hidden ? t.offsetHeight + 12 : 0, was = root.getPropertyValue("--stream-h");
+    const line = [t, $("regionNotice"), $("mapLost")].reduce((h, e) => h + (e && e.parentElement === s && !e.hidden ? e.offsetHeight + 12 : 0), 0), was = root.getPropertyValue("--stream-h");
     root.setProperty("--stream-h", `${Math.ceil(s.querySelector(".stream-head").getBoundingClientRect().height + 14 + line)}px`);
     return root.getPropertyValue("--stream-h") !== was;
   }
-  addEventListener("resize", roomCollapsed);      // before the stage's own, which reads that place
   // the regions notice and the lost map's: with no room on the stage they stand at the top of the list, as the word of new
-  // reports. The list hidden, the stage has the room, but for the lowest screens
+  // reports. The list hidden, the stage has the room, but for the lowest screens: there they stand under the title bar, as the line of what is still lost
   function placeNotices() {
-    const low = noRoom.matches && (!$("stream").classList.contains("collapsed") || mq("(max-height: 380px)")), note = $("regionNotice"), map = $("mapLost");
+    const stream = $("stream"), away = stream.classList.contains("collapsed"), note = $("regionNotice"), map = $("mapLost");
+    const low = noRoom.matches && (!away || mq("(max-height: 480px)")), home = !low ? $("stageBar") : away ? stream : streamBody;
     for (const n of [note, map]) if (n) n.className = low ? "stream-notice" : "region-notice";
-    if (low === (note.parentElement === streamBody)) return;
-    if (low) rowsEl.before(note); else $("stageHint").after(note);
-    if (map) note.after(map);
+    if (note.parentElement !== home) {
+      if (!low) $("stageHint").after(note); else if (away) stream.querySelector(".stream-head").after(note); else rowsEl.before(note);
+      if (map) note.after(map);
+    }
+    if (roomCollapsed()) setTimeout(() => stage.resize(), 0);
   }
-  addEventListener("resize", placeNotices); placeNotices();
+  addEventListener("resize", placeNotices); placeNotices();      // before the stage's own, which reads the room
   function setStreamCollapsed(on, remember = true) {
     const s = $("stream"); s.classList.toggle("collapsed", on);
     $("btnStreamMin").textContent = on ? "Show list" : "Hide list"; $("btnStreamMin").setAttribute("aria-expanded", String(!on));
@@ -685,7 +687,7 @@
         const rows = Object.entries(d.byFam).map(([k, v]) => [k, v[i]]).filter(([, v]) => v), tot = rows.reduce((a, [, v]) => a + v, 0);
         const h0 = (state.dayStart || 0) + i * 3600000;
         return [tipLine(`${String(i).padStart(2, "0")}:00 to ${String((i + 1) % 24).padStart(2, "0")}:00 UTC${state.dayStart ? LT().slot(h0, h0 + 3600000) : ""}`), tipLine(null, `${window.LGShare.count(tot, "record")}${i === d.curHour ? " · the replay is in this hour" : ""}`),
-          ...rows.map(([k, v]) => { const dv = el("div"); const sw = el("span", "swatch"); sw.style.cssText = `background:${famColor(k)};margin-right:6px`; dv.append(sw, document.createTextNode(`${k}: ${fmt(v)} (${pct(v, tot)})`)); return dv; }),
+          ...rows.map(([k, v]) => { const dv = el("div"); const sw = el("span", "swatch"); sw.style.background = famColor(k); sw.style.marginRight = "6px"; dv.append(sw, document.createTextNode(`${k}: ${fmt(v)} (${pct(v, tot)})`)); return dv; }),
           ...(tot ? [tipLine(null, "Click to analyse this hour")] : [])];
       });
     }
@@ -900,11 +902,12 @@
           b.disabled = true; loadedFor = null; await draw().catch((e) => undrawn(window.LGLoader.errorText(e)));
           window.LGLoader.focusOn(n.hidden ? $("zoomIn") : b, b);       // the map's first control
         });
-        n.append(el("span"), b); $("regionNotice").after(n); placeNotices();
+        n.append(el("span"), b); $("regionNotice").after(n);
       }
       n.hidden = !lostMap || state.view !== "ghana";
       n.querySelector("span").textContent = lostMap; n.querySelector("button").disabled = false;
       if (!n.hidden) $("regionNotice").hidden = true;            // one notice at a time in this place
+      placeNotices();
     }
     // the map file of `want`, kept only while it is still the one asked for (latest): a late answer never takes the place
     // of a newer one
@@ -1047,7 +1050,8 @@
       const note = $("regionNotice");
       note.hidden = !(known.length && !onMap.length);
       if (!note.hidden) note.querySelector("span").textContent =
-        `None of the ${known.length} regions in these reports are on ${COUNTRY.name}'s map. Kindly select the right country in Settings to populate the regions.`;
+        `${known.length === 1 ? "The one region in these reports is not" : `None of the ${known.length} regions in these reports are`} on ${COUNTRY.name}'s map. Kindly select the right country in Settings to populate the regions.`;
+      placeNotices();
       const notes = [];
       if (fb.zoomed && Z.k === 1) notes.push("Zoomed to the regions with records · Fit shows the whole country");
       if (unknownRegion) notes.push(`Region unknown: ${window.LGShare.count(unknownRegion.events, "record")}`);
@@ -1205,7 +1209,7 @@
     for (const b of $("viewSeg").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
     $("ghana").toggleAttribute("hidden", v !== "ghana");   // an <svg> has no .hidden property: use the attribute
     $("mapZoom").hidden = v !== "ghana";
-    if (v !== "ghana") { $("regionNotice").hidden = true; if ($("mapLost")) $("mapLost").hidden = true; }
+    if (v !== "ghana") { $("regionNotice").hidden = true; if ($("mapLost")) $("mapLost").hidden = true; placeNotices(); }
     $("stageHint").textContent = stageHint();
     if (v === "ghana") ghana.draw();
     stage.legend();
@@ -1227,7 +1231,7 @@
       if (state.stats) { stage.setData(state.stats); redrawIntel(state.stats); }
       keepFocus(buildFilters);
       const ub = $("unsupportedBox"); ub.hidden = !f.unsupported.length;
-      if (f.unsupported.length) ub.replaceChildren(el("h3", null, `${f.unsupported.length} report type(s) not processed yet`), el("p", "fg-hint", f.unsupported.map((u) => `${u.label}: missing ${u.missing.join(", ")}`).join(" · ")));
+      if (f.unsupported.length) ub.replaceChildren(el("h3", null, `${window.LGShare.count(f.unsupported.length, "report type")} not processed yet`), el("p", "fg-hint", f.unsupported.map((u) => `${u.label}: missing ${u.missing.join(", ")}`).join(" · ")));
     } catch (err) { toast(`Could not load filters: ${window.LGLoader.errorText(err)}`); }
   }
   // a rebuilt list replaces its buttons and boxes: the one that had the keyboard focus gets it back (same filter, same value)
@@ -1410,7 +1414,7 @@
   function defBox(box, label) {
     box.replaceChildren();
     const d = defOf(label); if (!d) return;
-    box.append(el("b", null, `${d.title}${d.ipv6 ? " (IPv6)" : ""}`), document.createTextNode(` · Shadowserver rating: ${d.rating || "n/a"}. `), document.createTextNode(d.def));
+    box.append(el("b", null, d.title), document.createTextNode(` · Shadowserver rating: ${d.rating || "n/a"}. `), document.createTextNode(d.def));
     if (d.why) box.append(el("div", null, `Why it matters: ${d.why}`));
     if (httpUrl(d.url)) { const a = el("a", null, "Shadowserver report page ↗"); a.href = d.url; a.target = "_blank"; a.rel = "noopener"; box.append(el("div"), a); }
   }
@@ -1681,7 +1685,7 @@
       for (const h of d.host_rows) {
         refLabels.set(h.ref, h.ip);
         const tr = el("tr", "click");
-        tr.append(el("td", "mono nw", h.ip), el("td", null, h.issues.join(", ") || "–"), el("td", null, h.services.join(", ")), el("td", "mono nw", fmt(h.events)), el("td", null, h.city),
+        tr.append(el("td", "mono nw", h.ip), window.lgWhole(el("td", null, h.issues.join(", ") || "–")), el("td", null, h.services.join(", ")), el("td", "mono nw", fmt(h.events)), el("td", null, h.city),
           el("td", null, h.network || "n/a"), el("td", null, [h.vendor, h.product].filter(Boolean).join(" · ")), el("td", "mono nw", (h.last || "").slice(11, 19)));
         tr.addEventListener("click", () => openInsight([["ip", h.ref]]));
         tb.append(tr);
@@ -1793,7 +1797,7 @@
         }
         const txt = String(drillCell(v));
         const td = el("td", ["ip", "first", "last"].includes(key) || typeof v === "number" ? "mono nw" : null,["first", "last"].includes(key) ? txt.replace("T", " ").slice(11, 19) : txt);
-        if (txt.length > 24) td.title = txt; tr.append(td);
+        if (txt.length > 24) td.title = txt; tr.append(window.lgWhole(td));
       }
       const target = r.row_kind === "ip" ? row.ref : row.value;
       if (target) {
@@ -1925,7 +1929,7 @@
       if (facts.length) card.append(el("p", "mp-meta", facts.join(" · ")));
       if (x.description) card.append(el("p", "mp-desc", x.description));
       if (x.kev) {
-        card.append(el("p", "mp-kev-line", `Actively exploited: in CISA's Known Exploited Vulnerabilities catalog since ${x.kev.date_added}${x.kev.ransomware === "Known" ? ", and used in ransomware campaigns" : ""}.`));
+        card.append(el("p", "mp-kev-line", `Actively exploited: in CISA's Known Exploited Vulnerabilities catalog${x.kev.date_added ? ` since ${x.kev.date_added}` : ""}${x.kev.ransomware === "Known" ? ", and used in ransomware campaigns" : ""}.`));
         if (x.kev.action) card.append(el("p", "mp-meta", `CISA's required action: ${x.kev.action}`));
       } else if (x.found) card.append(el("p", "mp-meta", "Not in CISA's Known Exploited Vulnerabilities catalog: no confirmed active exploitation reported to CISA (this does not mean it is safe)."));
       if (x.sources?.length) card.append(el("p", "mp-meta", `Sources: ${[...x.sources, "CISA KEV", "EPSS"].join(", ")}${x.nvd ? "" : " (NVD's own analysis is added within minutes)"}`));
@@ -1979,7 +1983,7 @@
     try {
       const g = await getJSON("/api/svc/glossary");
       state.glossary = g; reportsLost = "";
-      state.defs = new Map(g.reports.map((r) => [r.label, { title: r.title, rating: r.rating, def: r.def, why: r.why, url: r.url, ipv6: r.ipv6 }]));
+      state.defs = new Map(g.reports.map((r) => [r.label, { title: r.title, rating: r.rating, def: r.def, why: r.why, url: r.url }]));
     } catch (err) { if (!state.glossary) reportsLost = ` · could not load the reports' terms: ${window.LGLoader.errorText(err)}`; }      // said in the glossary; those read before stay
   }
   function renderGlossary() {

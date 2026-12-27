@@ -78,9 +78,8 @@ def install(app, ctx):
                 return answer({"error": auth.REUSED}, 400)
             auth.keep_old_hash(uu)
             uu["hash"] = generate_password_hash(new)
-            now = int(auth._now())
-            uu["pw_set_at"] = now                       # the expiry clock starts again (password_policy.py)
-            uu["changed"] = now
+            uu["pw_set_at"] = int(auth._now())                     # the expiry clock starts again (password_policy.py)
+            auth.end_sessions(uu)
             users.save()
         ended = sessions.end_user(name)                 # every session, this browser's too: sign in with the new one
         audit.add("password_changed_self", user=name, detail=f"own password changed; {ended} session(s) ended")

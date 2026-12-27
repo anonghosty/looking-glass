@@ -196,7 +196,7 @@ console.log(JSON.stringify({ two: D(two), many: D(many), same: D({ ...two, commu
     ok("a held remainder says fewer than the floor", d.get("first", [""])[0] == "Fewer than 5 devices | in smaller groups, not listed", d)
 
     DEFS = H.extract(H.page_src("intel.js"), ["$", "el", "fmt", "svg", "ICON", "pct", "plural", "rn", "iconBtn", "codeChip", "noteBtn", "noteBtnFor", "tallyOf", "repCount",
-                                             "numChip", "SEEN", "seenIn", "tallyRow", "tallyRows", "everyCard", "setsCard"], optional=("setsCard",))
+                                             "numChip", "SEEN", "seenIn", "tallyRow", "tallyRows", "everyCard", "setsCard"])
     PANE = TJ + DEFS + r"""let st = { q: "", focus: null, open: {} }; const copy = () => {}, open = () => {}, paint = () => {}, toast = () => {};
 const D = JSON.parse(process.argv[1]), c = everyCard(D), box = setsCard(D), chips = (li) => li.querySelectorAll(".ig-rchip").map((x) => x.textContent);
 const by = box.querySelectorAll("button").find((b) => b.textContent === "By report"), was = by.getAttribute("aria-expanded"); by.click();
@@ -255,7 +255,7 @@ ok("no address in any answer", not any("198.51.100." in json.dumps(z) or "203.0.
 if H.NODE:
     ADEFS = H.extract(H.page_src("intel.js"), ["$", "el", "fmt", "svg", "ICON", "pct", "plural", "rn", "iconBtn", "codeChip", "noteBtn", "noteBtnFor", "carriesLine", "acrossNote", "tallyOf",
                                               "repDevices", "repCount", "numChip", "acrossView", "SEEN", "seenIn", "tallyRow", "tallyRows", "everyCard", "sinkCard",
-                                              "copySeg", "noOverlap", "setsCard"], optional=("setsCard",))
+                                              "copySeg", "noOverlap", "setsCard"])
     AV = TJ + ADEFS + r"""const D = JSON.parse(process.argv[1]); let st = { d: { name: "LG-O-00000001", section: "pattern", reports: [], across: D, labels: D.labels }, q: "", focus: null, open: {}, pattern: {} };
 const copy = () => {}, open = () => {}, paint = () => {}, toast = () => {}; const pane = el("div"); let err = ""; try { acrossView(pane); } catch (e) { err = String(e.stack); }
 const row = (li) => [li.querySelectorAll(".ig-rchip").map((x) => x.textContent), (li.querySelector(".ig-mbar b") || { textContent: "" }).textContent, (li.querySelector(".ig-none") || { textContent: "" }).textContent];
@@ -361,9 +361,9 @@ console.log(JSON.stringify(out));"""
     drew = drawn(CARDS, {k: v_[0] for k, v_ in WINDOWS.items()})
     for what, (_, order_) in WINDOWS.items():
         ok(f"{what}: the note, then {', '.join(order_)}", drew.get(what, {}).get("cards") == order_ and drew[what]["top"] == ["ig-path", "ig-xnote"], drew.get(what, drew))
-    for what in BEFORE:                                    # on the page as it was, the texts are BEFORE: the same list, but for CHANGED
+    for what in BEFORE:
         texts_ = drew.get(what, {}).get("texts", [])
-        got_, want_ = collections.Counter(texts_), collections.Counter(AFTER[what] if OLD_HEAD not in texts_ else BEFORE[what])
+        got_, want_ = collections.Counter(texts_), collections.Counter(AFTER[what])
         ok(f"{what}: the same texts and numbers as before the cards were moved, but for the texts named in CHANGED and the codes of the sets", got_ == want_, {"missing": dict(want_ - got_), "more": dict(got_ - want_)})
     marks = {what: drew.get(what, {}).get("codes") for what in WINDOWS}
     held_ = marks.pop("a small group for a role without its code")
@@ -901,12 +901,18 @@ class Searches:
         """The finished search, as its page reads it: done or failed; "not started", with the route's answer."""
         a_ = self.http.post("/api/combos/search", json=dict(where, code=code))
         jid, s = (a_.get_json() or {}).get("id"), dict({"error": ""}, **(a_.get_json() or {}), state="not started", http=a_.status_code, summary=None, log=[])
-        for _ in range(500 if jid else 0):
+        if jid:
+            s = self.ended(jid)
+        self.last = dict(s, id=jid)
+        return s
+
+    def ended(self, jid):
+        """The search once it no longer runs, or as it is after 500 looks (it may still say "running")."""
+        for _ in range(500):
             s = self.http.get(f"/api/combos/search/{jid}").get_json()
             if s["state"] != "running":
                 break
             time.sleep(0.01)
-        self.last = dict(s, id=jid)
         return s
 
     def find(self, code="LG-C-000055A1", **where):
@@ -1005,12 +1011,12 @@ code_, got_ = S.sv.sink_code("scan_ssh", "ssh-brute-force"), []
 S.book.put(code_, {"code": code_, "kind": "x", "section": "services", "name": "scan_ssh", "parts": [("scan_ssh", []), (SI.SINK, ["Infection: ssh-brute-force"])]})
 combo_pdf.build = lambda data, meta: got_.append({k: v for k, v in data.items() if k != "ref_reports"}) or b"%PDF-made-up"
 first_ = S.http.post("/api/combos/search", json={"code": code_}).get_json()
-while S.http.get(f"/api/combos/search/{first_['id']}").get_json()["state"] == "running":
-    time.sleep(0.01)
+ended_ = S.ended(first_["id"])
+ok("the search of a honeypot's name is done", ended_["state"] == "done", ended_)
 s_, csv_ = S.find(code_)
 ok("the code of a honeypot's name: its words, its parts, the PDF, the other days and the devices file say network communications", s_["devices"] == 3
    and first_["entry"]["text"] == "Accessible SSH: hosts also in the network communications reports as ssh-brute-force"
-   and [p[0] for p in first_["entry"]["parts"]] == [p[0] for p in got_[-1]["parts"]] == ["scan_ssh", "Network communications"]
+   and [[p[0] for p in x] for x in (first_["entry"]["parts"], got_[-1]["parts"])] == [["scan_ssh", "Network communications"], ["Accessible SSH", "Network communications"]]
    and "in the network communications reports as other-name" in csv_ and "not in the network communications reports" in csv_
    and "sinkhole" not in (json.dumps([first_, got_, s_], default=str) + csv_).lower(), (first_, got_[-1:], csv_))
 z_ = S.sv.for_hosts(set(only3))

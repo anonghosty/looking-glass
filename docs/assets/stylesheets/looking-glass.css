@@ -3,6 +3,11 @@
 /* Looking Glass documentation: the platform's design (the Executive portal, the PDF reports, the films) on MkDocs
    Material. Dark only, as the platform is: navy ground, blue / violet glow, translucent cards, Inter and Geist Mono. */
 
+/* the platform's own typeface files; mkdocs_hooks.py puts them here when the site is built */
+@font-face { font-family: "Inter"; src: url("../fonts/ui.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("../fonts/mono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root { --md-text-font: "Inter"; --md-code-font: "Geist Mono"; }
+
 [data-md-color-scheme="slate"] {
   --lg-bg: #070a12;
   --lg-card: rgba(18, 23, 38, .72);

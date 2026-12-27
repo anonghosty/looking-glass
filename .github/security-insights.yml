@@ -3,7 +3,7 @@
 # OpenSSF Security Insights 2.2.0 (https://github.com/ossf/security-insights-spec)
 header:
   schema-version: 2.2.0
-  last-updated: '2026-12-23'
+  last-updated: '2026-12-26'
   last-reviewed: '2026-12-20'
   url: https://raw.githubusercontent.com/anonghosty/looking-glass/main/.github/security-insights.yml
   comment: >-
@@ -255,13 +255,12 @@ repository:
           is published for secrets and keys; and a signed commit and tag (SSH,
           ED25519). A security self-check (platform/security_testing/
           security_retest.py) and a pass over every page for every role in a
-          browser with a WCAG 2.2 AA scan are run too, but not before every
-          release: v2026.12.21 had neither, and the release page of v2026.12.23
-          says which of them it had. After publishing, each point of an
-          AI-assisted security review that holds against the code is fixed in
-          the next release. Every commit carries a DCO sign-off; Actions and CI
-          tools are pinned by hash; libraries are hash-locked; an SPDX SBOM
-          ships with each release.
+          browser with a WCAG 2.2 AA scan are run before some releases; each
+          release page since v2026.12.23 says which of them it had. After
+          publishing, each point of an AI-assisted security review that holds
+          against the code is fixed in the next release. Every commit carries a
+          DCO sign-off; Actions and CI tools are pinned by hash; libraries are
+          hash-locked; an SPDX SBOM ships with each release.
 
 
           Incident response: private reports via GitHub advisories or
@@ -271,11 +270,8 @@ repository:
           applicable.
 
 
-          Known limitations: only the latest release receives security fixes;
-          the Content Security Policy still allows inline styles (style-src
-          'unsafe-inline'; scripts are nonce-restricted), under review; release
-          archives outside git (e.g. SourceForge .tar.gz) cannot be
-          signature-checked by the installer.
+          Only the latest release receives security fixes. Verify an archive
+          from outside git by hand before installing (docs/INSTALLATION.md).
     champions:
       - name: Ike Owuraku Amponsah
         email: security@p-l-g.org
@@ -378,13 +374,13 @@ repository:
             (platform, database and docs requirements.lock)
         results:
           ci:
-            name: Checks Workflow
+            name: Dependencies Workflow
             predicate-uri: ''
-            location: https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+            location: https://github.com/anonghosty/looking-glass/actions/workflows/dependencies.yml
             comment: >-
               Checks the exact pinned Python libraries for known vulnerabilities
-              on every push and pull request. Libraries install only with
-              --require-hashes, so a changed file stops the job.
+              on every push and pull request and weekly. Libraries install
+              only with --require-hashes, so a changed file stops the job.
           release:
             name: Checks on every release tag
             predicate-uri: ''
@@ -457,6 +453,51 @@ repository:
           adhoc: true
           ci: true
           release: true
+      - name: SonarCloud
+        type: SAST
+        rulesets:
+          - Sonar way, on new code
+        results:
+          ci:
+            name: SonarCloud analysis
+            predicate-uri: ''
+            location: https://sonarcloud.io/summary/overall?id=anonghosty_looking-glass
+            comment: >-
+              SonarCloud's automatic analysis of every pull request. By the
+              project's rule nothing is merged while its result is missing or
+              red.
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+      - name: SonarQube Community Build
+        type: SAST
+        version: 26.12.0.136340
+        rulesets:
+          - Sonar way of the Community Build
+        results: {}
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        comment: >-
+          A local scan on the project's test system, first used for v2026.12.26.
+      - name: Atheris
+        type: fuzzing
+        version: 3.1.0
+        rulesets:
+          - >-
+            the readers of the sender check, with made-up e-mails
+            (database/tests/fuzz_readers.py)
+        results: {}
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        comment: >-
+          Run on a test system, installed from a hash-locked file
+          (.github/ci-tools/fuzz.lock). Its saved inputs also run in CI
+          (database/tests/test_fuzz_inputs.py).
       - name: GitHub secret scanning
         type: secret
         rulesets:

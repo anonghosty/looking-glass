@@ -22,6 +22,7 @@ logs/
 !platform/tests/pipeline_writers.txt
 !platform/static/js/vendor/qrcode-generator-1.4.4.LICENSE.txt
 !platform/static/fonts/LICENSES.txt
+!docs/.well-known/security.txt
 *.output
 *.tmp
 # created by install.sh: its log (no secrets, but local details) and the checker's Python environment

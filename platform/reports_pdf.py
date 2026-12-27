@@ -7,13 +7,16 @@ breakdowns, the complete list and the report definitions.
 build(spec) -> bytes. Everything printed comes from the same server-side analysis as the page (and is masked the same
 way in Demo mode). All text is escaped before it reaches reportlab's markup parser.
 """
+import functools
 import io
+import itertools
 import os
 import re
 from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 import attack_map
+import intel
 import name_sources
 import pdf_refs
 from shares import pct
@@ -38,8 +41,8 @@ PAGE_BG = colors.HexColor("#070a12")
 CARD_BG = colors.HexColor("#111627")
 HEAD_BG = colors.HexColor("#1b2238")
 BODY = colors.HexColor("#d6ddee")
-KINDS = {"found": colors.HexColor("#2e7d5b"), "actor": colors.HexColor("#b7791f"), "curated": colors.HexColor("#6d4fc4"),
-         "reference": colors.HexColor("#3b7a8c"), "none": colors.HexColor("#8a93a3"), "kev": colors.HexColor("#c0392b"), "cve": colors.HexColor("#2f5fb3")}
+KINDS = {"found": colors.HexColor("#2e7d5b"), "actor": colors.HexColor("#8f5c12"), "curated": colors.HexColor("#6d4fc4"),   # white words on each: 4.5 : 1 or more
+         "reference": colors.HexColor("#3b7a8c"), "none": colors.HexColor("#5f6878"), "kev": colors.HexColor("#c0392b"), "cve": colors.HexColor("#2f5fb3")}
 MAX_ROWS = 5000                     # rows printed in the complete list (the CSV has every row)
 
 # ------------------------------------------------------------------ fonts: Unicode where the server has DejaVu
@@ -130,17 +133,91 @@ def _cell(c):
     """A cell's text, whole: a row taller than a page continues on the next one (splitInRow, reportlab 4 and later,
     which requirements.txt asks for). Audit 2026-11-27: cells over 900 characters were cut with "… (more in the CSV)",
     also in a PDF downloaded without its CSV."""
-    return ", ".join(str(v) for v in c) if isinstance(c, (list, tuple, set)) else ("" if c is None else str(c))
+    s = ", ".join(str(v) for v in c) if isinstance(c, (list, tuple, set)) else ("" if c is None else str(c))
+    return s.replace("\xa0", " ")                       # a fixed space joins two words into one that breaks in the middle
+
+
+_PLAIN = re.compile(r"(?:CVE-|AS)?[0-9A-Fa-f.:,/%-]+")      # with a digit in it: a number, date, time, address, CVE or AS number
+LETTERS = (7.2, 6.9, 6.6, 6.3)      # a table's letters: the first at which every word fits its column, the last where none does
+
+
+def _asks(head, rows, S):
+    """What must not break: (turn, width in the table's normal letters, column) of every word, each once. The turns:
+    the headings, then numbers, dates, addresses, CVE and AS numbers, then the other words."""
+    def wide(word, style):
+        return pdfmetrics.stringWidth(word, S[style].fontName, S[style].fontSize)
+
+    def turn(word):
+        return 1 if any(c in "0123456789" for c in word) and _PLAIN.fullmatch(word.strip("()[]{}<>;:,.'\"")) else 2
+    words = {(i, w) for r in rows for i, c in enumerate(r) if not isinstance(c, Paragraph) for w in _cell(c).split()}
+    return sorted([(0, wide(w, "cellb"), i) for i, h in enumerate(head) for w in str(h).split()]
+                  + [(turn(w), wide(w, "cell"), i) for i, w in words])
+
+
+def _unbroken(head, rows, S, widths):
+    """(letters, widths): the columns wide enough that no word breaks in two (a word up to a quarter of the table); the
+    room comes from the columns with the most to spare. Smaller letters only for a table whose words do not fit at the
+    normal size; where they do not fit at the smallest either, _asks' turns decide, the short words first."""
+    total, asks = sum(widths), _asks(head, rows, S)
+    for letters in LETTERS:
+        floors = [0.0] * len(widths)
+        for _turn, n, i in asks:
+            n = n * letters / LETTERS[0] + 8.5                       # the cell's padding, left and right
+            if n <= total / 4:
+                floors[i] = max(floors[i], n)
+        if sum(floors) <= total:
+            break
+    else:
+        floors = [0.0] * len(widths)
+        for _turn, n, i in asks:
+            n = n * letters / LETTERS[0] + 8.5
+            if floors[i] < n <= total / 4 and sum(floors) - floors[i] + n <= total:
+                floors[i] = n
+    wide = [max(w, f) for w, f in zip(widths, floors)]
+    over, spare = sum(wide) - total, sum(wide) - sum(floors)
+    if over <= 0 or spare <= 0:                          # all fit as they are
+        return letters, widths
+    return letters, [w - over * (w - f) / spare for w, f in zip(wide, floors)]
+
+
+def _at_hyphens(word, room, style):
+    """The lines of a word wider than its column, each ended after a hyphen where one fits (reportlab breaks by letters)."""
+    lines, parts = [""], word.split("-")
+    for piece in [p + "-" for p in parts[:-1]] + parts[-1:]:
+        if lines[-1] and pdfmetrics.stringWidth(lines[-1] + piece, style.fontName, style.fontSize) > room:
+            lines.append("")
+        lines[-1] += piece
+    return "<br/>".join(t(x) for x in lines)
+
+
+class _Rows(Table):
+    """A table whose tall last row starts on the page and goes on on the next, in one step: split between two rows first,
+    the rest of the page took the tall row's start with the heading a second time (2026-12-24). _calc and _splitRows are
+    reportlab's own inner names: a version without them, or with other arguments, splits as it does by itself."""
+
+    def split(self, availWidth, availHeight):
+        try:
+            self._calc(availWidth, availHeight)
+            parts = self._splitRows(availHeight, doInRowSplit=1)
+        except (AttributeError, TypeError):
+            parts = None
+        return parts or super().split(availWidth, availHeight)
 
 
 def data_table(head, rows, S, widths, zebra=True, repeat=1):
-    data = [[P(t(h), S["cellb"]) for h in head]]
+    letters, widths = _unbroken(head, rows, S, widths)
+    cell, cellb = S["cell"], S["cellb"]
+    if letters != LETTERS[0]:
+        cell, cellb = (s.clone(s.name + "_small", fontSize=s.fontSize * letters / LETTERS[0], leading=s.leading * letters / LETTERS[0]) for s in (cell, cellb))
+    data = [[P(t(h), cellb) for h in head]]
+    whole = functools.cache(lambda w, room: _at_hyphens(w, room, cell))      # a name or a date stands in many rows: measured once a column
+
+    def words(c, i):
+        s = _cell(c)
+        return " ".join(whole(w, widths[i] - 8) if "-" in w else t(w) for w in s.split(" ")) if "-" in s else t(s)
     for r in rows:
-        data.append([c if isinstance(c, Paragraph) else P(t(_cell(c)), S["cell"]) for c in r])
-    try:                                    # reportlab >= 4: a very tall row may continue on the next page
-        tb = Table(data, colWidths=widths, repeatRows=repeat, splitInRow=1)
-    except TypeError:
-        tb = Table(data, colWidths=widths, repeatRows=repeat)
+        data.append([c if isinstance(c, Paragraph) else P(words(c, i), cell) for i, c in enumerate(r)])
+    tb = _Rows(data, colWidths=widths, repeatRows=repeat, splitInRow=1)      # reportlab 4: a tall row may continue on the next page
     style = [("BACKGROUND", (0, 0), (-1, 0), HEAD_BG), ("BACKGROUND", (0, 1), (-1, -1), CARD_BG), ("VALIGN", (0, 0), (-1, -1), "TOP"),
              ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("TOPPADDING", (0, 0), (-1, -1), 3),
              ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4)]
@@ -162,6 +239,7 @@ class Painted(Flowable):
     def __init__(self, width, height, fn):
         super().__init__()
         self.width, self.height, self.fn = width, height, fn
+        self.hAlign = "CENTER"                       # as the tables: left, it stood 6 pt right of the header line
 
     def wrap(self, aw, ah):
         return self.width, self.height
@@ -240,7 +318,15 @@ def _kind(x):
         return "reference", x.get("source_label") or "Reference"
     if x.get("pending"):
         return "none", "Not checked yet"
-    return "none", "No source knows this name"
+    return "none", pdf_refs.unknown_badge(x)
+
+
+def meaning(code):
+    """What a note's code stands for: a page does not wait for it (combos.describe_soon), a printed report does, once a code."""
+    book = intel.CODE_BOOK["book"]
+    if code.get("text") in getattr(book, "for_now", ()):
+        code["text"] = book.describe(code["code"]) or ""
+    return code.get("text")
 
 
 def _shared_lines(name, x):
@@ -251,6 +337,8 @@ def _shared_lines(name, x):
     desc = x.get("description") or x.get("text") or x.get("reason") or ""
     if desc:
         out.append(("Description", desc))
+    if x.get("advice"):
+        out.append(("What to do", x["advice"]))
     if x.get("kind") != "cve":
         also = name_sources.also_text(x)
         if also:
@@ -258,7 +346,7 @@ def _shared_lines(name, x):
     for n in x.get("notes") or []:
         out.append(("Note", f"{n.get('role')}|{n.get('by')}|{n.get('date')}|{n.get('text', '')}"))
         if n.get("codes"):
-            out.append(("Combinations", "; ".join(f"{c.get('code')}|{c.get('text')}" for c in n["codes"])))
+            out.append(("Combinations", "; ".join(f"{c.get('code')}|{meaning(c)}" for c in n["codes"])))
     kv = x.get("kev") if x.get("kind") == "cve" else None
     if kv and kv.get("action"):
         # the action alone: CVEs with one action and different due dates print it once, each with its own due date
@@ -303,7 +391,8 @@ def enrichment_block(name, x, stat, S, width, attack=True, once=None):
             return []
         printed.add((label, text))
         return once.lines(name, label, text, para, S, extra) if once else [para()]
-    shown = (x.get("kev") or {}).get("name", "") if x.get("kind") == "cve" else (x.get("name") or x.get("title") or "")
+    shown = (x.get("kev") or {}).get("name", "") if x.get("kind") == "cve" else (x.get("name") or name_sources.own_title(x))
+    shown = "" if shown == badge else shown
     # the name as reported is the card's heading, then the source's badge with what that source calls it
     title = P(f"<b>{t(name)}</b>", S["h2"])
     head = Table([[P(t(badge), S["badge"]), P(t(shown) if shown and shown != name else "", S["meta"])]],
@@ -341,26 +430,29 @@ def enrichment_block(name, x, stat, S, width, attack=True, once=None):
         out.append(P(t(" ".join(facts)), S["meta"]))
     desc = x.get("description") or x.get("text") or x.get("reason") or ""
     if desc:
-        out += share("Description", desc, lambda: P(t(desc), S["body"]))
+        out += share("Description", desc, lambda: P(t(pdf_refs.printed(desc)), S["body"]))
+    if x.get("advice"):
+        out += share("What to do", x["advice"], lambda: P(f"<b>What to do:</b> {t(x['advice'])}", S["meta"]))
     for n in x.get("notes") or []:                 # researchers' notes on this name, newest first (notes.py)
         out += share("Note", f"{n.get('role')}|{n.get('by')}|{n.get('date')}|{n.get('text', '')}",
                      lambda n=n: P(f"<b>Notes shared by {t(n.get('role') or 'Researcher/TI')}: {t(n.get('by') or 'a researcher')}</b>"
                                    f"{' (' + t(n['date']) + ')' if n.get('date') else ''}: {t(n.get('text', ''))}", S["meta"]))
         if n.get("codes"):                         # the combinations the note points at (combos.py): an analyst pulls them
-            out += share("Combinations", "; ".join(f"{c.get('code')}|{c.get('text')}" for c in n["codes"]),
-                         lambda n=n: P("<b>Combinations:</b> " + "; ".join(f"{t(c['code'])}" + (f" ({t(c['text'])})" if c.get("text") else "")
+            out += share("Combinations", "; ".join(f"{c.get('code')}|{meaning(c)}" for c in n["codes"]),
+                         lambda n=n: P("<b>Combinations:</b> " + "; ".join(f"{t(c['code'])}" + (f" ({t(meaning(c))})" if meaning(c) else "")
                                                                            for c in n["codes"]), S["meta"]))
     if x.get("kind") == "cve":
         kv = x.get("kev")
         if kv:
             rw = {"Known": "Yes, used in ransomware campaigns", "Unknown": "Not known"}.get(kv.get("ransomware"), kv.get("ransomware") or "Not known")
+            what = pdf_refs.kev_product(kv)       # CISA's entry can come without any of these (cves.kev)
             # the CVE named: two CVEs of one product added on one day read alike otherwise (2026-11-26)
-            out.append(P(t(f"Actively exploited: CISA added {name} to the Known Exploited Vulnerabilities catalog on {kv.get('date_added')}"
-                           f" ({kv.get('vendor')} {kv.get('product')}). Ransomware use: {rw}."), S["body"]))
+            out.append(P(t(f"Actively exploited: CISA added {name} to the Known Exploited Vulnerabilities catalog"
+                           + (f" on {kv['date_added']}" if kv.get("date_added") else "") + (f" ({what})" if what else "") + f". Ransomware use: {rw}."), S["body"]))
             if kv.get("action"):
                 due = f" (due {kv['due']} for US federal agencies)" if kv.get("due") else ""
                 out += share("CISA's required action", kv["action"],
-                             lambda: P(f"<b>CISA's required action:</b> {t(kv['action'])}{t(due)}", S["meta"]), extra=due)
+                             lambda: P(f"<b>CISA's required action:</b> {t(pdf_refs.kev_action(kv))}{t(due)}", S["meta"]), extra=due)
         elif x.get("found"):
             out.append(P(t(f"Not in CISA's Known Exploited Vulnerabilities catalog: no confirmed active exploitation of {name} reported "
                            "to CISA (this does not mean it is safe)."), S["meta"]))
@@ -407,16 +499,16 @@ def enrichment_block(name, x, stat, S, width, attack=True, once=None):
         rest_ = re.sub(r"· (Observed|Possible)\b", lambda m: f'· <font color="{CERT_HEX[m.group(1)]}"><b>{m.group(1)}</b></font>', t(rest_))
         out.append(P(f"<b>{t(head_)}:</b> {rest_}", S["meta"]))
     out.append(Spacer(1, 7))
-    return KeepTogether(out[:5]), out[5:]
+    return KeepTogether(out)                       # whole on one page: never its last line, or a part without its name, on the next
 
 
 _CERT = {"observed": 0, "possible": 1, "known": 2}
 
 
 def attack_groups(cards):
-    """Each ATT&CK technique of the cards once, in code order: [(id, text, [names])], the version, and the source lines
-    (CTID licence) once each. The text is the technique's line as attack_lines writes it, from the card where its
-    certainty is strongest (Observed before Possible before Known for the malware)."""
+    """The ATT&CK techniques of the cards in code order: [(id, text, [names])], the version, and the source lines (CTID
+    licence) once each. The text is the technique's line as attack_lines writes it. A technique has one entry for each
+    certainty its cards give it, the strongest first (Observed, Possible, Known for the malware), each with its own names."""
     by, version, sources_ = {}, None, []
     for name, x in cards:
         att = x.get("attack") or {}
@@ -435,25 +527,23 @@ def attack_groups(cards):
                 else:
                     bits.append(rest_)
             rank = min(_CERT.get(tt.get("certainty"), 3) for tt in sub)
-            g = by.get(tid)
-            if g is None:
-                by[tid] = {"text": "; ".join(bits), "rank": rank, "names": [name]}
-            else:
-                if rank < g["rank"]:
-                    g["text"], g["rank"] = "; ".join(bits), rank
-                if name not in g["names"]:
-                    g["names"].append(name)
+            names = by.setdefault((tid, rank, "; ".join(bits)), [])
+            if name not in names:
+                names.append(name)
         if att.get("source"):
-            s = f"Source: {att.get('licence') or att['source']}" + (f" Mapped with ATT&CK v{att['mapped_with']}." if att.get("mapped_with") else "")
+            s, made = f"Source: {att.get('licence') or att['source']}", att.get("mapped_with")
+            if made:                                       # the mapping can be older than the copy its names are from
+                s += f" Mapped with ATT&CK v{made}" + (f"; the names are those of v{att['version']}." if att.get("version") not in (None, "", made) else ".")
             if s not in sources_:
                 sources_.append(s)
     key = getattr(attack_map, "_code_key", lambda c: str(c))
-    return [(tid, g["text"], g["names"]) for tid, g in sorted(by.items(), key=lambda kv: key(kv[0]))], version, sources_
+    return [(tid, text, names) for (tid, _rank, text), names in sorted(by.items(), key=lambda kv: (key(kv[0][0]), kv[0][1]))], version, sources_
 
 
 def attack_section(cards, S, issues=False):
     """The PDF's one MITRE ATT&CK part: each technique once, with the infections / categories (or issues) it is mapped
-    to (the user, 2026-11-26: the same technique was printed under each of seven cards)."""
+    to (the user, 2026-11-26: the same technique was printed under each of seven cards), and each of them after the
+    certainty that holds for it (the user, 2026-12-24)."""
     groups, version, sources_ = attack_groups(cards)
     if not groups:
         return []
@@ -461,9 +551,14 @@ def attack_section(cards, S, issues=False):
     out = [CondPageBreak(40 * mm), P("MITRE ATT&amp;CK techniques", S["h1"]),
            P(t(f"Each technique once (MITRE ATT&CK v{version}), in code order, with the {what} explained above that it is "
                "mapped to."), S["body"])]
-    for tid, text, names in groups:
-        text = re.sub(r"· (Observed|Possible)\b", lambda m: f'· <font color="{CERT_HEX[m.group(1)]}"><b>{m.group(1)}</b></font>', t(text))
-        out.append(P(f"{text}. <b>Mapped for:</b> {t(', '.join(names))}.", S["meta"]))
+    for _tid, entries in itertools.groupby(groups, key=lambda g: g[0]):
+        line = []
+        for _id, text, names in entries:
+            if line:                                   # the code, name and tactic are said: only what holds for these names
+                text = text.rpartition(" · ")[2] if " · " in text else text[max(text.find("("), 0):]
+            text = re.sub(r"(^|· )(Observed|Possible)\b", lambda m: f'{m.group(1)}<font color="{CERT_HEX[m.group(2)]}"><b>{m.group(2)}</b></font>', t(text))
+            line.append(f"{text}. <b>Mapped for:</b> {t(', '.join(names))}.")
+        out.append(P(" ".join(line), S["meta"]))
     for s in sources_:
         out.append(P(t(s), S["meta"]))
     out.append(Spacer(1, 6))
@@ -563,14 +658,13 @@ def build(spec):
         counts = {}
         for x in enr.values():
             counts[_kind(x)[1]] = counts.get(_kind(x)[1], 0) + 1
-        st.append(P(t(" · ".join(f"{v} {k}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))), S["meta"]))
+        st.append(P(t(" · ".join(f"{k}: {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))), S["meta"]))
         st.append(Spacer(1, 6))
         stats = spec.get("enrichment_stats") or {}
         cards = sorted(enr.items(), key=lambda kv: not kv[1].get("exploited"))
         once = Once(cards)                 # a note, definition or required action shared by several cards: printed once
         for name, x in cards:
-            first, rest = enrichment_block(name, x, stats.get(name), S, W, attack=False, once=once)
-            st.append(first); st += rest
+            st.append(enrichment_block(name, x, stats.get(name), S, W, attack=False, once=once))
         st += attack_section(cards, S, issues=spec.get("enrichment_title") == "Issues explained")
 
     # ---- breakdowns
@@ -601,18 +695,19 @@ def build(spec):
                       f"is in the CSV file delivered with this report, {spec['csv_name']}. Open it in a spreadsheet program "
                       "(Excel, LibreOffice Calc, Google Sheets). It has the same columns as the list on the platform"
                       + (", plus what each infection / issue is" if any(k == "_explained" for k, _ in cols) else "")
-                      + ". The Priorities section above shows the entries to follow up first."), S["body"]))
+                      + "." + (" The Priorities section above shows the entries to follow up first." if spec.get("priorities") else "")), S["body"]))
         st.append(P(t("Columns: " + ", ".join(lbl for _, lbl in cols) + "."), S["meta"]))
     elif cols:
-        st.append(CondPageBreak(70 * mm))
-        st.append(P(t(f"The complete list: {spec.get('title', '')}"), S["h1"]))
+        more = [said for k, said in (("_explained", "what each infection / category is"), ("_source", "which sources know it"), ("_attack", "its MITRE ATT&CK techniques"))
+                if any(c == k for c, _ in cols)]
         total = spec.get("total", len(rows))
+        st.append(CondPageBreak(70 * mm))
+        st.append(P(t(f"The complete list: {spec.get('title', '')}" + (f" (the first {MAX_ROWS:,} of {total:,})" if total > MAX_ROWS else "")), S["h1"]))
         st.append(P(t(f"{total:,} entr{'y' if total == 1 else 'ies'}"
                       + (f"; the first {MAX_ROWS:,} are printed here. Download the report as a ZIP (this PDF with a CSV "
                          f"file) for all {total:,}" if total > MAX_ROWS else "")
-                      + (". The last columns give what each infection / category is and which sources know it."
-                         if any(k == "_source" for k, _ in cols) else
-                         ". The last column gives what each infection / category is." if any(k == "_explained" for k, _ in cols) else ".")),
+                      + (f". The last {len(more)} columns give {', '.join(more[:-1])} and {more[-1]}." if len(more) > 1 else
+                         f". The last column gives {more[0]}." if more else ".")),
                       S["meta"]))
         st.append(Spacer(1, 4))
         weights = {"ip": 1.1, "dst": 1.1, "followup": 1.5, "infections": 1.7, "infection": 1.4, "reports": 1.7, "issues": 1.8,
@@ -638,8 +733,7 @@ def build(spec):
         bits += [f'<font color="#ef5d6c"><b>{t(f)}</b></font>' if f == "Actively exploited" else t(f) for f in flags]
         return " · ".join(bits)
     for i, g_ in enumerate(gs):
-        head = [P("References", S["h1"]), P(t("The sources behind this report: each explained name with its references, then "
-                                                "the Shadowserver reports in this selection, the most critical first."), S["meta"])] if i == 0 else []
+        head = [P("References", S["h1"]), P(t(pdf_refs.intro_text(gs, missing=[ti for ti, _d, u in gl if not u])), S["meta"])] if i == 0 else []
         if g_["kind"] == "name":
             e = [P(f"<b>{t(g_['title'])}</b> · {flags_html(g_['level'], g_['flags'])}", S["body"])]
             e += [link(u, S["link"]) for u in g_["refs"]]
@@ -651,8 +745,9 @@ def build(spec):
                 e = [P(f"<b>{t(r['title'])}</b> · {flags_html(r['level'], [])}", S["body"])]
                 e += ([P(t(r["where"]), S["meta"])] if r.get("where") else []) + [link(r["url"], S["link"]), Spacer(1, 4)]
                 st.append(KeepTogether((head + [P("Shadowserver reports", S["h2"])] if j == 0 else []) + e))
-    st.append(P("About this report", S["h1"]))
-    for s in spec.get("sources") or []:
+    sources = spec.get("sources") or []
+    st += [P("About this report", S["h1"])] if sources else []
+    for s in sources:
         st.append(P(t(s), S["bullet"], bulletText="•" if _FONT.get("unicode") else "-"))
 
     doc.build(st, onFirstPage=frame, onLaterPages=frame)

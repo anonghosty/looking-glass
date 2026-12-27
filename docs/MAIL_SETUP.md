@@ -123,41 +123,42 @@ For such a server, get the server's own certificate (this always works; an autho
 extensions) from whoever runs it, compare its SHA-256 fingerprint with them
 (`openssl x509 -in mail.pem -noout -fingerprint -sha256`) and give its path to the installer, or put it into the
 pipeline's `secrets/` folder: `IMAP_TLS_CA_FILE=secrets/mail.pem`. That file alone is then trusted, the server's name
-and the dates still checked.
+and the dates still checked. When the server gets a new certificate, put the new file there.
 
-**The mail server's certificate has expired:** no e-mail is read until it is renewed; the reports wait in the mailbox and
-administrators see it on the bell. Ask whoever runs the server to renew it. Only when that cannot wait, and not
-recommended: **Settings → Workers → The mail server's certificate**. Compare the fingerprint shown there with whoever runs
-the server, type the serial number they give you if you have it, and verify with your passkey or code.
+**The mail server's certificate has expired:** the bell warns administrators 14 days before (later for a short-lived one). After
+its last day no e-mail is read until it is renewed; the reports wait in the mailbox. Ask whoever runs the server to renew it.
+Only when that cannot wait, and not recommended: **Settings → Workers → The mail server's certificate**. Compare the
+fingerprint there with whoever runs the server, type the serial number if you have it, and verify with your passkey or code.
+During installation: **Continue anyway** (answers file: `SKIP_FAILED_CHECKS=yes`, for every failed check), then that card.
+After you change `IMAP_SERVER`, the old server's result can show for up to 26 hours, until a run reaches the new one.
 
 **Look the certificate up yourself:**
 
-1. Run this on any computer with `openssl` that reaches the mail server. It asks port 993, where Looking Glass reads the mail:
-   the card's fingerprint and the serial number are that port's.
+1. Run this on any computer with `openssl` that reaches the mail server. It asks port 993.
    ```bash
    M=mail.example.org
    echo | openssl s_client -servername "$M" -connect "$M:993" 2>/dev/null | openssl x509 -noout -serial -enddate -fingerprint -sha256
    ```
-   It prints the serial number, the last day (`notAfter`) and the SHA-256 fingerprint.
-2. Compare the whole fingerprint with the card's, written the same way; if they differ, do not verify. Equal values prove
-   only that the card shows what the server shows now: the same server asked twice is one witness.
+   It prints the serial number, last day and SHA-256 fingerprint.
+2. Compare the whole fingerprint with the card's; if they differ, do not verify. Equal values prove only that the card
+   shows what the server shows now: one witness.
 3. **Important:** ask a second witness: whoever runs the server, by another way than e-mail, or a public certificate log
    such as crt.sh. There, search the server's name and take the entry with the same last day, the leaf certificate and not
    the precertificate (same serial number, other fingerprint). The log shows who issued it for that name, not who uses it
    now. A private authority's certificate is not listed.
 
 From the next run (a request is void after 6 hours) only that one certificate is accepted, when the mail server itself
-shows it, its issuer and the server's name still checked, for at most 90 days after its last day; from day 91 no e-mail is
-read until it is renewed. Once the pipeline has seen a certificate while it was good, no other expired one can be
-accepted. Meanwhile whoever holds that certificate's key and sits between the two servers can read the mailbox's sign-in.
-The bell says so daily, and it turns itself off once the certificate is good.
+shows it, its issuer and the server's name still checked, for at most 90 days after its last day. Once the pipeline has
+seen a good certificate, no other expired one can be accepted. An expired certificate protects the sign-in less:
+have it renewed soon, and change the mailbox's password if in doubt. The bell reminds you daily, and acceptance ends
+once the certificate is good.
 
 For a pipeline on another computer only: `IMAP_ACCEPT_EXPIRED_CERT=yes` in its `.env` accepts, for the same 90 days, the
 certificate the pipeline has seen while it was good; one it never saw good has to be renewed. The line cannot be put in
 beforehand: it does nothing until the certificate has expired, and one good run uses it up until a run has seen it gone.
 
-Neither works with `IMAP_TLS_CA_FILE`. What the pipeline knows of the certificate is in its `secrets/mail_certificate.json`:
-without that file it knows nothing yet; a damaged one is refused until you remove it.
+Neither works with `IMAP_TLS_CA_FILE`. What the pipeline knows is in its `secrets/mail_certificate.json`: without it,
+nothing yet; a damaged one is refused until you remove it.
 
 **An older `.env` with `IMAP_VERIFY_TLS` off:** no e-mail is read until that line is removed; the reports wait in the
 mailbox. Name the file as above if needed, remove the line and run the check below.

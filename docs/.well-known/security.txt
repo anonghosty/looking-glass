@@ -1,0 +1,6 @@
+Contact: https://github.com/anonghosty/looking-glass/security/advisories/new
+Contact: mailto:security@p-l-g.org
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: en
+Canonical: https://docs.p-l-g.org/.well-known/security.txt
+Policy: https://github.com/anonghosty/looking-glass/security/policy

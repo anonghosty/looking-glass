@@ -429,6 +429,11 @@ class Intel:
             stale = cache["data"]
         return self.gate.serve(sk, fresh, stale, lambda cached_only=False: self._build(scope, cached_only))
 
+    def current(self, scope=None):
+        """Whether index() answers with counts of the days as they are now, not the earlier ones."""
+        key, _, cache = self._slot(scope)[2:]
+        return cache["key"] == key
+
     def _build(self, scope=None, cached_only=False):
         """The counts, decoding beacon request lines under one index budget for the whole build (beacon_decode.Budget:
         BEACON_DECODE_INDEX_BUDGET), never the page request's."""
@@ -445,7 +450,9 @@ class Intel:
         labels = self.ctx["labels"]()
         _refresh_inbound(self.ctx)                 # a report found since start-up
         # the constituency's own host names and domains in these days: a DNS lookup of one is masked (_values)
-        _CONSTITUENCY["names"] = constituency_names(comms, svc)
+        names = constituency_names(comms, svc)
+        # one day counted by itself adds its names: what the pages show is masked by the same list
+        _CONSTITUENCY["names"] = names if sk in ("report", "memory") else names | _CONSTITUENCY["names"]
         _CONSTITUENCY["built"] = True
         # per value and per combination: records, and records per host (hosts are counted, never kept in an answer)
         by = collections.defaultdict(lambda: collections.defaultdict(lambda: {

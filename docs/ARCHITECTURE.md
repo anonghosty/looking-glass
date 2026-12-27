@@ -43,7 +43,7 @@ flowchart TD
 | Part | What it does | Runs as | Can write |
 |---|---|---|---|
 | **Pipeline** (`database/`) | Fetches, checks, unzips and loads the reports (every 30 minutes recommended; mailbox read-only, or the report API) | the installer's cron, outside the sandbox | its folders; its database through `lookingglass_pipeline` |
-| **MongoDB** | One document per report row | `mongod` on 127.0.0.1, or an internal server | n/a |
+| **MongoDB** | One document per report row | `mongod` | n/a |
 | **Platform** (`platform/`) | The web app and its portals | systemd with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` (only its folder, `shared/` and named files, read-only); nothing in `data/` can be run | only `data/`; the database through the read-only `lookingglass_ro` |
 | **Unusual activity counter** (`unusual_worker.py`) | Hourly counts against each network's own normal; no address | own timer, same sandbox | only `data/` |
 | **Connector sender** (`connectors_worker.py`) | Every 15 minutes, to targets an administrator turned on | own timer, same sandbox | only `data/` |
@@ -53,17 +53,15 @@ flowchart TD
 **The database** is on this server (127.0.0.1, the default) or an internal network; a public address, or a name
 resolving to one, is always refused. A remote one needs TLS (`MONGO_TLS=1`) unless `MONGO_ALLOW_PLAINTEXT=1`.
 
-**One Linux user** (never root) runs both programs, kept apart by the sandbox (no `/run/user` or D-Bus) and separate
-database accounts.
+**One Linux user** (never root) runs both programs, kept apart by the sandbox and separate database accounts.
 
-The web app reaches the pipeline only through Settings → Workers requests (`data/pipeline_requests/`), re-checked there;
-a **less strict** one waits for confirmation on the server
-([Security](SECURITY.md#pipeline-settings-from-the-web-app-settings--workers)).
+The web app reaches the pipeline only through Settings → Workers requests (`data/pipeline_requests/`; B6,
+[Security](SECURITY.md#pipeline-settings-from-the-web-app-settings--workers)).
 
 ## 2. From a report to an advisory
 
 1. **Arrives** by e-mail or the report API; only the pipeline touches it.
-2. **Checked:** DKIM, zip limits on the real bytes; special reports loaded apart.
+2. **Checked:** DKIM, zip limits; special reports loaded apart.
 3. **Stored:** one document per CSV row; duplicates refused by a unique index.
 4. **Seen** by role: analysts see addresses; researchers masked threat data; management numbers; external viewers
    three masked pages (`external_access.py`); the auditor the audit log.
@@ -75,10 +73,10 @@ a **less strict** one waits for confirmation on the server
 
 | # | Boundary | What crosses it | What is checked there |
 |---|---|---|---|
-| B1 | Internet → pipeline | e-mails and report files | DKIM; zip limits; safe file names; API requests signed (`HMAC2`) |
+| B1 | Internet → pipeline | e-mails and report files | DKIM; file and zip limits; safe file names; API requests signed (`HMAC2`) |
 | B2 | Pipeline → database | report rows | own role (`lookingglass_pipeline_on_<database>`) on its database only; no drop or rename (no `readWrite`), no account management |
 | B3 | Database → platform | report rows | read-only account; every value untrusted text |
-| B4 | Network → platform | HTTP requests | `ACCESS_MODE` and allow list; host-name check; HTTPS for remote sign-in; 64 KB limit; Caddy in front, Looking Glass on 127.0.0.1 |
+| B4 | Network → platform | HTTP requests | `ACCESS_MODE` and allow list; host-name check; HTTPS for remote sign-in; size limits; Caddy in front, Looking Glass on 127.0.0.1 |
 | B5 | Signed-in user → data | API calls | permissions and masking on the server; CSRF token and same-origin checks |
 | B6 | Platform → pipeline | setting requests | re-checked by the pipeline; loosening needs a server-side confirmation bound to the request's SHA-256, except the mail server's expired certificate (A4) |
 | B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS from Cloudflare or Google when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`); no constituent IP address |
@@ -110,13 +108,16 @@ a **less strict** one waits for confirmation on the server
 |---|---|
 | Reach pages without signing in | Password (scrypt) plus authenticator code, or a passkey, everywhere |
 | Replay an authenticator or recovery code | Each works once |
-| Guess passwords | Lock after 5 failures (`LOGIN_ACCOUNT_LOCK_MIN`, 15 minutes); 20 per address an hour, repeated locks up to 4 hours; same answer and timing |
+| Guess passwords | Repeated failures lock the account for that address, then the address itself, for longer when it happens again within a day ([Configuration](CONFIGURATION.md)); same answer and timing |
+| Lock everyone out behind a shared address | A browser that completed a sign-in in the last 90 days may still sign in to its account, with password and code ([Security](SECURITY.md#known-browsers)). An administrator can lift a lock |
+| Use a stolen password | The second factor; a suspicious unfinished sign-in shows in the bell for 7 days |
 | Steal or plant a session | Hashed server-side sessions, new ID at sign-in; HttpOnly, SameSite=Strict, Secure, `__Host-`; bound to the browser; DBSC |
 | CSRF or DNS rebinding | CSRF token (sign-out too), JSON only, `Origin` and `Sec-Fetch-Site` checks, host allow list |
 | Become the first administrator | One-time setup code readable only on the server; HTTPS from another computer |
-| Inject script through report values | Inserted as text; CSP with nonce, no eval; formula-safe CSV |
+| Inject script through report values | Inserted as text; CSP with nonce for scripts and styles, no eval; formula-safe CSV |
 | Relay a password and code through a look-alike site | Passkeys on `public` installations; internet sign-ins to an internal installation reported in the bell |
-| Slow connections | Caddy, time limits, 100 connections per address (older installations: `deploy/caddy_front.sh adopt`) |
+| Harmful text in a request, read later in the visitors' log | Shown as text only, unusual characters as their numbers; the log's size is limited |
+| Slow connections | Caddy, with time and connection limits; where the bell says it is missing, run `deploy/caddy_front.sh adopt` once |
 | Learn internals from errors | Only messages written for the reader (`user_words.py`) |
 | Probe the health check | `/healthz` answers this computer only |
 
@@ -125,11 +126,11 @@ a **less strict** one waits for confirmation on the server
 | Threat | Control |
 |---|---|
 | A forged "Shadowserver" report | DKIM on the message as downloaded, From bound to the signer; a parser mismatch is `permerror`; `MAIL_AUTH=enforce` holds back failures |
-| Mail signed by their own domain | Quarantined, nothing loaded, counted apart (Not from Shadowserver); files purged after `QUARANTINE_KEEP_DAYS`, records kept |
-| An extra header above a genuine signed report | More From, Content-Type, Content-Transfer-Encoding or MIME-Version headers than signed: not a pass |
-| Zip bomb or path climbing | Limits on real bytes (size, ratio, files, free disk) and name length; bombs and password-protected zips quarantined |
+| Mail signed by their own domain | Quarantined, nothing loaded, counted apart (Not from Shadowserver); files kept up to `QUARANTINE_MAX_MB`, purged after `QUARANTINE_KEEP_DAYS`; records kept |
+| A genuine signed report changed on the way | More of a header the pipeline reads than signed, or a needed one unsigned: not a pass |
+| Zip bomb, full disk or path climbing | Limits on real bytes (size, ratio, files) and name length; `ZIP_KEEP_FREE_MB` of disk kept free, attachments included; bombs and password-protected zips quarantined |
 | A report that stops loading for good | Bad rows counted, the rest loads; a file that kills its loader twice goes to `quarantine/loader/`; one run at a time (`shared/.pipeline.lock`) |
-| Wipe every report through code in the pipeline | Its account cannot drop or rename; older installations: `create_pipeline_db_user.py --update-rights` |
+| Wipe every report through code in the pipeline | Its account cannot drop or rename; after an update from an older release run `create_pipeline_db_user.py --update-rights` once |
 | Other links or huge downloads | Only `https://dl.shadowserver.org/` links (`LINK_RE`), capped at the unzip limit |
 | A report type that skews the figures | Special reports never in totals or trends |
 | A report left out silently | The run fails (exit code 1) and the bell and Task monitor say why; unknown and unread report types named |
@@ -139,21 +140,27 @@ a **less strict** one waits for confirmation on the server
 | Threat | Control |
 |---|---|
 | A researcher or external viewer reads addresses | Server-side masking with HMAC labels under `REF_SECRET`; allowlisted fields; one address finder for every page |
-| Follow one rare host over time | No lasting code under 5 hosts for external viewers and demo mode; researchers get it (section 6) |
+| Follow one rare host over time | No lasting code under 5 hosts for external viewers and in demo mode |
 | Test a guessed address against an analyst code | Random codes, resolved only through the code book |
 | Single out a host through organisational patterns | Counts only; under 5 reads "fewer than 5"; networks named from 5 hosts |
 | Open someone else's finding or advisory | Participants and admins only |
 | Change Settings, roles or accounts | Server-side permissions; exclusive and fixed roles; last administrator kept; the first one removed only on the server |
 | Read or download host data quietly | Every export and host-level view audited (views off on the server only) |
 | See sign-up conflicts or quarantine evidence without the role | `users`, `settings` and `audit` permissions checked on the server; every download audited and sealed; the auditor's Sign-up conflicts tab keeps `SIGNUP_CONFLICT_KEEP_DAYS` days (90 by default, 7 to 400), removes those beyond the newest 200 on every new one (`signup_entries_purged`) and audits each view (`signup_values_viewed`) |
-| Hide among self-test entries | Recognised by reserved names and markers only; kept in the chain |
-| Tie up the CPU via the address finder | Candidates of at most 45 characters |
-| Flood heavy requests | 3 at once and 240 a minute per person (`HEAVY_PER_USER`, `HEAVY_PER_MINUTE`), then 429 |
+| Hide among self-test entries | They stay in the chain, so the auditor can check them too |
+| Tie up the CPU via the address finder | Candidates have a length limit |
+| Send text that cannot be stored | Refused (`stored_text.py`) |
+| Flood heavy requests | Limited per person (`HEAVY_PER_USER`, `HEAVY_PER_MINUTE`) |
 | Get another role's answer from a cache | Keys hold role, permissions, Peace of mind and full address; per-person answers never cached |
 | Read a decoded beacon's device ids | Only with *unmasked*; researchers get threat-side parts from 5 devices |
 | Send a report that no longer matches the advisory | Text fingerprint; refused until regenerated |
 | Register "Grace" beside "grace" | Case-insensitive names and e-mail addresses |
-| Abuse a left-open session or malware in the browser | A fresh check (`stepup.py`) before sensitive downloads and changes; see section 6 |
+| Abuse a left-open session or malware in the browser | A fresh check (`stepup.py`) before sensitive downloads and changes |
+| Find a password typed at the sign-in | Never in the audit log. Of a password only whether it met the rules is counted, per address; `data/tried_names.json` (30 days) leaves out what meets them ([Security](SECURITY.md#tried-names)) |
+| Learn which names are [decoys](SECURITY.md#decoy-names) | A try gets the answer of any unknown name, and the locks count it as one; only administrators see the names on a page, after a fresh check to change them. Keep backups encrypted: they hold the names |
+| Pass for another tool or a colleague at the sign-in | *Suspicious* goes by what was done. What a request says of its program, and its shape, are hints beside it: they never change a level or lock anybody |
+| Read out host data with a signed-in account | Views and exports audited; unusually many hosts in an hour ring the bell; complete lists ask for a code or passkey |
+| Have a script press buttons in an open session | High-value actions refuse simple scripted clicks (audited) and ask for a code or passkey |
 | Lift a sign-in lock with an administrator's open session | A fresh code or passkey every time; from a locked address also the bell for 7 days; audited |
 | Add or remove someone's passkey | Asks every time (except the first two); owner's bell for 7 days; audited |
 | Send constituent data out through a connector | See B11 |
@@ -164,53 +171,49 @@ a **less strict** one waits for confirmation on the server
 | Threat | Control |
 |---|---|
 | Loosen the pipeline (sender check, unzip limits, API key, quarantine time) | See B6; request files untrusted (no symlinks, fixed fields) |
-| Have an expired mail certificate accepted | A forged request gains only the one certificate it names, within limits ([MAIL_SETUP.md](MAIL_SETUP.md), D); every administrator is told. **Left:** whoever also holds that certificate's key and sits between the servers |
+| Have an expired mail certificate accepted | A forged request gains only the one certificate it names, within limits ([MAIL_SETUP.md](MAIL_SETUP.md), D); every administrator is told; the bell also warns before a certificate ends |
 | A held-back e-mail releases itself | A reserved name (`RELEASE`, `meta.json`) blocks release, attachments kept in `files/`; only an administrator's confirmed release |
 | Write to the database | Read-only account, verified by `deploy/create_readonly_db_user.py` |
 | Read the database administrator's password | Root-only `/etc/looking-glass/mongo-admin.env` |
 | Write outside `data/` | systemd sandbox (`systemd-analyze verify`); no `/run/user` or D-Bus, so no self-confirmation |
-| Forge a purge permit | Needs the administrator's confirmation (`purge_confirmed.json`); see B10; findings, cases, advisories and quarterly reports never deleted; audited |
+| Forge a purge permit | Needs the administrator's confirmation; see B10; audited |
 | Point a connector inside | `connector_net.py`: the B11 network checks |
-| A shell as the Linux user, outside the sandbox | **Not stopped.** It can edit the pipeline's `.env` and confirm requests. Protect the account (SSH keys, no shared password, no passwordless sudo) |
+| A shell as the Linux user, outside the sandbox | The operator's part: protect that account, as it runs both programs (SSH keys, no shared password, no passwordless sudo) |
 
 ### A5. Someone who edits the audit log
 
 | Threat | Control |
 |---|---|
-| Change, insert or remove an entry | Hash chain; `audit.head` for cut ends; removed archives leave their last link |
+| Change, insert or remove an entry | Hash chain; its end compared with `audit.head` before each new entry, a mismatch recorded; removed archives leave their last link |
 | Delete an archive and plant notes | Chain checked from seal to head; notes matched to rotations |
-| Rewrite the whole chain with server control | Not preventable on the server (the signing key is there): only checkpoints copied off it (`AUDIT_CHECKPOINT_COPY_DIR`) and the auditor's earlier head cannot be redone ([How the audit log proves itself](AUDIT_LOG_PROOF.md)) |
+| Rewrite the whole chain with server control | Checkpoints copied off the server (`AUDIT_CHECKPOINT_COPY_DIR`) and the auditor's earlier head show it, for the entries up to them |
 
 ## 6. What remains
 
-Known and accepted risks, or left to the operator:
+Accepted, or left to the operator:
 
-- **A small code can be followed day to day:** researchers get lasting codes for patterns under 5 hosts; external and demo mode do not (`small_codes.py`).
-- **Root, passwordless sudo, and whoever can write the code that sudo runs (the installation's user, the update helper) can do anything,** including rewriting the audit log; only the auditor's off-server head counters that.
-- **Data at rest is not encrypted, except backups** (`manage/backup.sh`, to your public key unless `--unencrypted`): use disk encryption.
-- **One Linux user runs both programs (the users are not split):** a shell as that user outside the sandbox can change the pipeline's settings and confirm its own requests.
-- **The sender check only records by default** (`MAIL_AUTH=log`) until you switch to `enforce` or use the report API ([CONFIGURATION.md](CONFIGURATION.md)).
-- **Advisories carry no digital signature:** recipients trust the channel.
-- **`REF_SECRET` is the key to masking:** keep it in `.env` only and change it if it leaks.
-- **Legitimate access is logged, not prevented:** misuse shows in the log or Trace a leak; copies capped (`COPY_PER_DAY`, `COPY_CHARS_PER_DAY`); view logging off only on the server (`DATA_ACCESS_LOG=0`).
+- **Give root and sudo to as few people as possible,** and keep an audit head outside the server (A5).
+- **Use disk encryption on the server,** and make backups to your public key (`manage/backup.sh`).
+- **Protect the installation's Linux account** (SSH keys, no shared password, no passwordless sudo): it runs both programs (A4).
+- **Keep Looking Glass on a Linux file system where only root and its own accounts can write** (not a Windows drive): the pipeline's code checks and Settings → Workers need it.
+- **Set `MAIL_AUTH=enforce`** once genuine Shadowserver mail passes the check, so that failing mail is held back, or use the report API.
+- **Send advisories over a channel the recipient already knows,** with a contact they can call back.
+- **Keep `REF_SECRET` and `CONNECTOR_KEY_SECRET` in `.env` only,** and change them after a leak, the second together with the connector keys.
+- **Give each person the smallest role that does the job, and review the data access log:** exports, copies and host-level views are in it. Trace a leak looks for who copied a leaked text.
 - **After sign-in the browser contacts Mapbox and unpkg:** they see the viewer's address and time, no report data.
 - **"Devices" are IP addresses:** NAT and DHCP skew counts.
 - **One server, no failover:** keep backups elsewhere.
-- **Authenticator codes can be relayed** by a look-alike site unless the sign-in check is Passkey (`SIGNIN_CHECK`).
-- **A fresh check lasts 10 minutes** for downloads, unmasking and settings; account, role, connector, passkey and password changes always ask.
-- **Updating from Settings trusts the maintainer's signing key:** a stolen key could sign a bad release; the fixed fingerprint stops any other key.
-- **Whoever reads `data/person_code.key` can compute known names' codes:** a replaced key plus a removed `data/person_code.made`, or a restored pre-release backup, raises no notice.
-- **Account names can leak** to a sign-up link or setup-code holder; many taken-name sign-ups in an hour are flagged; a deleted account's e-mail hash is kept `DELETED_EMAIL_KEEP_MONTHS`.
-- **What a connector sends is then the receiving platform's to protect;** whoever reads `CONNECTOR_KEY_SECRET` can decrypt the stored keys.
-- **Peace of mind hides the bell,** including a passkey-added notice; the audit log still records it.
-- **Dependencies are pinned with hashes,** but a compromised package with no advisory yet is not caught.
+- **Choose Passkey as the sign-in check** (`SIGNIN_CHECK`) wherever people sign in over the internet: a passkey works only on the real site.
+- **Updates trust the maintainer's signing key:** before an update, compare its fingerprint with the [published one](INSTALLATION.md#checking-a-releases-signature).
+- **Keep `data/person_code.key` with `data/` only:** it stands behind every person code.
+- **Give sign-up links only to the person they are for,** and revoke unused ones.
+- **What a connector sends is then the receiving platform's to protect.**
+- **Dependencies are pinned with hashes:** their fixes come with a release, so update soon.
 - **The audit portal shows evidence, not verdicts:** the auditor decides on the 15 control checks.
-- **Without DBSC** a session is bound to address and browser only.
-- **Cloudflare builds and serves the documentation site:** a break-in there changes no installation by itself, but could show false instructions; the signed release holds the same guides.
+- **When in doubt, follow the guides inside the signed release:** the documentation site is built and served by Cloudflare.
 - **The report feed is signed with one key** (public half in `report_map.py`); a new key comes only with a release.
-- **Changed code files can be kept on the Code check** (own password) while unchanged, until the next release; what `live_edits/ADDED` lists is trusted and never moved.
-- **Pattern counts from 5 up can be compared** to learn differences (`HOSTPAT_FLOOR`).
-- **Whoever holds both factors can change the password** (the current one and a fresh check needed; the last five refused).
+- **Keep a changed code file on the Code check only if you made the change yourself.** The bell and the audit log name an unfinished check.
+- **Give the researcher role only to people you trust with detail close to a host.**
 
 ## 7. Why the security requirements are met
 
@@ -222,7 +225,7 @@ Known and accepted risks, or left to the operator:
 - **Separation of privilege:** only the pipeline writes the database; loosening confirmed on the server; the auditor apart.
 - **Economy of mechanism:** one address finder, one CSV writer, one audit log.
 - **Open design:** public code; security rests on keys, not secrecy.
-- **Defence in depth:** text insertion plus CSP; read-only account plus sandbox; the audit chain re-checked offline.
+- **Defence in depth:** text insertion plus CSP; the audit chain re-checked offline.
 
 ### Common implementation weaknesses (OWASP Top 10, 2021)
 
@@ -233,17 +236,16 @@ Known and accepted risks, or left to the operator:
 | A03 Injection | No request value as a query operator; text insertion; formula-safe CSV |
 | A04 Insecure design | This threat model, kept true every release, and outside reviews |
 | A05 Security misconfiguration | Hardened unit, security headers, plain errors, no opening to the internet without HTTPS |
-| A06 Vulnerable and outdated components | Hash-pinned libraries, `pip-audit` on every push, an SBOM per release |
+| A06 Vulnerable and outdated components | Hash-pinned libraries, `pip-audit` weekly and on every push, an SBOM per release |
 | A07 Identification and authentication failures | Second factor, passkeys, fresh checks, lockouts, bound sessions |
 | A08 Software and data integrity failures | Signed commits and tags, pinned CI actions, DKIM-checked reports |
 | A09 Security logging and monitoring failures | Hash-chained audit log and the administrators' bell |
 | A10 Server-side request forgery | A fixed list of services plus checked connectors; a CI guard fails any other outbound call |
 
-Static analysis (Bandit, CodeQL, Ruff, ShellCheck) and the full test suite run before every release.
+Static analysis (Bandit, CodeQL, Ruff, ShellCheck) and the full test suite, with the sender check's saved fuzz inputs, run before every release.
 
 ## 8. Keeping this page true
 
 A feature crossing a boundary or touching an asset adds its section 5 row in the same release; a fixed risk moves from
-section 6 to 5. `platform/tests/run_all_checks.sh` (test system) runs before a release,
-`platform/security_testing/security_retest.py` before some ([which](REVIEWERS.md#6-how-a-release-is-checked)); this page
-and Security are checked against the CHANGELOG.
+section 6 to 5. [How a release is checked](REVIEWERS.md#6-how-a-release-is-checked); this page and Security are checked
+against the CHANGELOG.

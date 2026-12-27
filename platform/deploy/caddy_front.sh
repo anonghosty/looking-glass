@@ -61,6 +61,7 @@ LIST="/etc/apt/sources.list.d/caddy-stable.list"
 PIN="/etc/apt/preferences.d/caddy-stable"
 CONF="/etc/caddy/Caddyfile"
 CERTS="/etc/caddy/looking-glass"
+LOGS="/var/log/looking-glass-caddy"      # who asked for what, also what never reached Looking Glass (render, log_folder)
 MARK="# Managed by Looking Glass (deploy/caddy_front.sh): changes here are replaced by the next setup or renewal."
 DROPIN="/etc/systemd/system/caddy.service.d/looking-glass.conf"
 # Caddy's security updates install by themselves: Ubuntu's automatic updates take only Ubuntu's own archives unless
@@ -73,7 +74,8 @@ NFT_DROPIN="/etc/systemd/system/nftables.service.d/looking-glass-caddy.conf"
 # The caddy package's own unit runs with CAP_NET_ADMIN, writes its whole environment to the log (--environ) and sees
 # most of the system (systemd-analyze security: 8.8 EXPOSED). Caddy faces the internet, so it is locked down like
 # Looking Glass's own service: only the right to listen on a low port, nothing writable but its own state folder,
-# no new privileges, no devices, kernel settings or other users' homes, the usual system calls only.
+# no new privileges, no devices, kernel settings or other users' homes, the usual system calls only. It starts again by
+# itself after a fault.
 hardening() {
   cat <<'EOF'
 # Managed by Looking Glass (deploy/caddy_front.sh): Caddy faces the internet, so it runs locked down.
@@ -86,7 +88,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/caddy
+ReadWritePaths=/var/lib/caddy -/var/log/looking-glass-caddy
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
@@ -107,7 +109,13 @@ MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# a full log is put aside and the new one gets the old one's owner: that call only. Without CAP_CHOWN (the bounding set
+# above) Caddy can give no file to another account; refused, the call would end Caddy (the real machine, 2026-12-25)
+SystemCallFilter=@chown
 UMask=0077
+# the package's unit leaves Caddy down when it ends by a fault
+Restart=on-failure
+RestartSec=5
 # within bounds: a flood cannot make Caddy take the server's memory or processes from Looking Glass
 MemoryMax=1G
 TasksMax=512
@@ -257,6 +265,43 @@ $MARK$tag
 	admin off
 	auto_https off
 	ocsp_stapling off$sni
+	log {
+		exclude http.log.access
+	}
+	# who asked for which page and how it went, under any host name, as Looking Glass's own request log (gunicorn.conf.py)
+	# but also while it is down: no query string, no host address or account name out of a path, no header of either side.
+	# At most 10 files of 10 MiB and 30 days, so a flood cannot fill the disk
+	log requests {
+		include http.log.access
+		output file $LOGS/requests.log {
+			mode 0640
+			roll_uncompressed
+			roll_size 10MiB
+			roll_keep 9
+			roll_keep_for 720h
+		}
+		format filter {
+			request>uri regexp "^(/api/(?:host|admin/users)/)[^?]*|\?.*\$" "\${1}"
+			request>headers delete
+			request>tls delete
+			resp_headers delete
+			user_id delete
+			wrap json
+		}
+	}
+	# connections that ended before a request (a failed TLS start): Go's server says them at DEBUG only
+	log tls_refused {
+		include http.stdlib
+		level DEBUG
+		output file $LOGS/tls-refused.log {
+			mode 0640
+			roll_uncompressed
+			roll_size 10MiB
+			roll_keep 2
+			roll_keep_for 720h
+		}
+		format json
+	}
 	servers {
 		# http:// typed on the https port: sent to https:// on the same port (308), instead of Go's "Client sent
 		# an HTTP request to an HTTPS server" (the user, 2026-12-11)
@@ -276,6 +321,8 @@ $MARK$tag
 
 $site {
 	tls $CERTS/cert.pem $CERTS/key.pem
+	# every request goes into "requests" above; a log with an output of its own here would miss those under another host name
+	log
 	# no request larger than Looking Glass itself takes: its largest is 26 MB (Trace, insider.py BODY_LIMITS), so a
 	# bigger body is refused here, before it reaches Looking Glass
 	request_body {
@@ -374,6 +421,29 @@ package_default() {  # the sample Caddyfile the caddy package ships, unchanged (
   [[ -n "$want" ]] && [[ "$(md5sum < "$CONF" | cut -d' ' -f1)" = "$want" ]]
 }
 
+as_caddy() { ( umask 027; cd /; runuser -u caddy -- env HOME=/var/lib/caddy caddy "$@" ); }
+# the log's folder: Caddy writes, the installation's account reads (Audit portal, Visitors) through its own group, nobody
+# else. A group that other accounts are in too is not given it: then only Caddy's account and root read the log
+log_folder() {
+  local owner gid others
+  owner="$(stat -c %U "$project")"; gid="$(id -g "$owner")"
+  others="$( { getent group "$gid" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="$gid" '$4 == g {print $1}'; } | grep -vxF -e "$owner" -e '' | head -1 || true)"
+  [[ ! -L "$LOGS" ]] || die "$LOGS is a link: move it aside and run this again"
+  if [[ "$owner" != root ]] && [[ -z "$others" ]]; then
+    install -d -m 2750 -o caddy -g "$gid" "$LOGS"
+    # also the files made while it was closed, or for another account: Caddy gives a new file the group of the one before.
+    # Only where the kernel lets no account make a second name for a file of another's: Caddy's account writes this folder
+    if [[ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" != 1 ]]; then
+      echo "note: log files made before stay closed to the Audit portal: fs.protected_hardlinks is not 1 on this system"; return
+    fi
+    find "$LOGS" -maxdepth 1 -type f -links 1 -name '*.log' -exec chgrp -h -- "$gid" {} + \
+      || echo "note: not every file in $LOGS could be opened to the Audit portal: run this again"
+    return
+  fi
+  install -d -m 0700 -o caddy -g caddy "$LOGS"; chmod g-s "$LOGS"
+  echo "note: the Audit portal cannot show the visitors: $([[ "$owner" = root ]] && echo "the installation belongs to root" || echo "other accounts are in the group of $owner")"
+}
+write_hardening() { install -d -m 755 "$(dirname "$DROPIN")"; hardening > "$DROPIN"; chmod 644 "$DROPIN"; }
 write_conf() {
   if [[ -s "$CONF" ]] && ! head -1 "$CONF" | grep -qF "$MARK" && package_default; then
     cp -p "$CONF" "$CONF.package-sample"; echo "the caddy package's sample Caddyfile kept as $CONF.package-sample"
@@ -381,7 +451,9 @@ write_conf() {
     die "$CONF exists and was not written by Looking Glass: not replaced. Put Looking Glass in it yourself (docs/INSTALLATION.md, B5) or move it aside."
   fi
   local tmp; tmp="$(mktemp)"; render > "$tmp"
-  caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>&1 || { caddy validate --config "$tmp" --adapter caddyfile; rm -f "$tmp"; die "Caddy refused the configuration"; }
+  # checked as Caddy's own account: the check opens the log files, and one made by root could not be written by Caddy
+  chown root:caddy "$tmp"; chmod 640 "$tmp"
+  as_caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>&1 || { as_caddy validate --config "$tmp" --adapter caddyfile || true; rm -f "$tmp"; die "Caddy refused the configuration"; }
   install -m 644 -o root -g root "$tmp" "$CONF"; rm -f "$tmp"
 }
 
@@ -484,10 +556,11 @@ do_setup() {   # setup's steps, also adopt's (one place)
     install_caddy
     command -v nft >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables
     copy_certs
+    log_folder
     write_conf
     firewall > "$CERTS/firewall.nft"; chown root:root "$CERTS/firewall.nft"; chmod 600 "$CERTS/firewall.nft"
     nft -c -f "$CERTS/firewall.nft" || die "nftables refused the firewall rules"
-    install -d -m 755 "$(dirname "$DROPIN")"; hardening > "$DROPIN"; chmod 644 "$DROPIN"
+    write_hardening
     install -d -m 755 "$(dirname "$NFT_DROPIN")"
     printf '%s\n' "# Managed by Looking Glass (deploy/caddy_front.sh): Caddy's firewall table again after nftables (re)loads." \
       "[Service]" "ExecStartPost=-/usr/sbin/nft -f $CERTS/firewall.nft" "ExecReload=-/usr/sbin/nft -f $CERTS/firewall.nft" > "$NFT_DROPIN"
@@ -725,12 +798,14 @@ case "$cmd" in
     # the Caddyfile written again as this version of Looking Glass writes it (an installation set up before it gets
     # what came since: the cap on Caddy's connections to Looking Glass, tls_trust_pool); put back if a step fails
     update_steps() {
-      local old; old="$(cat "$CONF")"
+      local old; old="$(cat "$CONF" "$DROPIN")"
+      log_folder
       write_conf
+      write_hardening
       # status says "automatic updates: OFF ... run update" when this file is missing (an installation set up before
       # it existed): update is then what puts it there (2026-11-26: it did not, so following the advice changed nothing)
       [[ -f "$AUTOUPD" ]] || write_autoupd
-      if [[ "$before" != "$after" ]] || [[ "$old" != "$(cat "$CONF")" ]]; then systemctl daemon-reload; systemctl restart caddy; fi
+      if [[ "$before" != "$after" ]] || [[ "$old" != "$(cat "$CONF" "$DROPIN")" ]]; then systemctl daemon-reload; systemctl restart caddy; fi
       check_front
     }
     in_step update_steps
@@ -748,7 +823,9 @@ case "$cmd" in
         name="$(cert_name "$CERTS/cert.pem")" || die "no usable name in the new certificate"
       fi
       # the Caddyfile written again (also for a domain): a renewal brings what this version writes (the connection cap)
+      log_folder
       write_conf
+      write_hardening; systemctl daemon-reload
       systemctl restart caddy
       check_front
     }
@@ -775,6 +852,7 @@ case "$cmd" in
       systemctl daemon-reload   # $AUTOUPD stays: the caddy package stays, so its security updates go on
       [[ -f "$CONF.package-sample" ]] && mv "$CONF.package-sample" "$CONF"
       echo "Looking Glass's Caddy configuration and certificate copy removed (the caddy package stays: sudo apt purge caddy)"
+      [[ ! -d "$LOGS" ]] || echo "Caddy's request log stays in $LOGS (visitors' addresses): delete it when you no longer need it"
     else echo "no Caddy set up by Looking Glass here: nothing removed"; fi ;;
   table-owner)
     if why="$(table_owner "$pport")"; then echo "no table inet lg_caddy, or this installation's (port $pport)"; else echo "$why"; exit 1; fi ;;

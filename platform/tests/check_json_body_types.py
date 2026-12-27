@@ -65,6 +65,7 @@ import stepup  # noqa: E402
 
 stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
+import code_integrity  # noqa: E402
 import lg_no_db_fast  # noqa: E402
 from flask import g  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
@@ -119,6 +120,26 @@ for ep, fn in A.app.view_functions.items():
         continue
     if re.search(r"get_json\(|reqjson\.|_json\(\)", src):
         readers.append(ep)
+
+
+def refused_here(e):
+    """This check's own guard refused a write: the route read {} and went on (no 500 from the body). The Code check
+    raises its Unfinished from that refusal."""
+    first = e.__cause__ if isinstance(e, code_integrity.Unfinished) else e
+    return isinstance(first, PermissionError) and "check_json_body_types" in str(first)
+
+
+def unfinished(first):
+    """What the Code check raises when its look at the files ends with this error."""
+    was, code_integrity.scan = code_integrity.scan, lambda _base: (_ for _ in ()).throw(first)
+    try:
+        code_integrity.check(PLAT, None)
+    except code_integrity.Unfinished as e:
+        return e
+    finally:
+        code_integrity.scan = was
+
+
 by_ep = {}
 for r in rules:
     by_ep.setdefault(r.endpoint, r)
@@ -139,17 +160,17 @@ for ep in sorted(readers):
                     A.app.view_functions[ep](**args)
                 except HTTPException:
                     pass                          # a refusal (400, 403, 404...) the route chose
-                except PermissionError as e:
-                    if "check_json_body_types" not in str(e):
-                        crashed.append(f"{m} {r.rule} {body}: PermissionError: {str(e)[:120]}")
-                    # else: the route read {} and went on to write; this check's guard refused the write (no 500
-                    # from the body)
                 except Exception as e:            # noqa: BLE001 (an error 500)
-                    crashed.append(f"{m} {r.rule} {body}: {type(e).__name__}: {str(e)[:120]}")
+                    if not refused_here(e):
+                        crashed.append(f"{m} {r.rule} {body}: {type(e).__name__}: {str(e)[:120]}")
 print(f"   ({len(readers)} views read a body; {ran} direct calls)")
 ok("…the view functions that read a body were found", len(readers) >= 20, len(readers))
 ok("no view fails on a body that is not an object (it reads {})", not crashed, f"{len(crashed)}: {crashed[:40]}")
 print(f"   (writes refused by the guard while the routes ran: {len(GUARD.refused)})")
+other = [unfinished(e) for e in (RuntimeError("made up"), PermissionError(13, "Permission denied"))]
+ok("a Code check that ends with any other error is still counted as a failure, only this check's own refusal is not",
+   None not in other and not any(map(refused_here, other))
+   and refused_here(unfinished(PermissionError("check_json_body_types: write refused"))), other)
 
 print(f"\n{checks - len(fails)} of {checks} JSON body type checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.stdout.flush()

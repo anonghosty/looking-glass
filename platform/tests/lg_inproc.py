@@ -51,6 +51,12 @@ def _copy_data_file(src, dst):
     return dst
 
 
+def copy_data(src, dst):
+    """data/ for a test's copy, without the names tried at the sign-in: typed texts are never put in a second place. Without
+    the decoy names too: a test's made-up name could be one."""
+    shutil.copytree(src, dst, symlinks=True, copy_function=_copy_data_file, ignore=shutil.ignore_patterns("tried_names.json*", "known_browsers.json*", "decoy_names.json*"))
+
+
 def _refuse_outside_links(data):
     """copytree(symlinks=True) copies a link as a link: one in data/ whose target is outside data/ (or an absolute one,
     which names the live file even when it lies inside) would let the copy read and write live data. Refused, with
@@ -89,7 +95,7 @@ def platform_copy(prefix):
     for name in os.listdir(LIVE):
         src = os.path.join(LIVE, name)
         if name == "data":
-            shutil.copytree(src, os.path.join(plat, "data"), symlinks=True, copy_function=_copy_data_file)
+            copy_data(src, os.path.join(plat, "data"))
         elif name in ("logs", "backups"):
             os.makedirs(os.path.join(plat, name))
         else:
@@ -143,7 +149,10 @@ def live_servers(folder=None):
 # sibling (name + ".tmp...", a rotated ".1") counts with it. Anything else that changes FAILS.
 SERVER_WRITES = (
     "data/sessions.json", "data/login_counters.json",       # auth.py: every request, sign-in counters, session-prune
+    "data/known_browsers.json",                             # known_browsers.py: each finished sign-in
+    "data/tried_names.json",                                # tried_names.py: the bell's thread, lists past 30 days
     "data/lock_lifts.json",                                 # ...which also drops lifts older than 7 days (lock_lift_watch)
+    "data/much_viewed.json",                                # the same, for much_viewed.py
     "data/audit.log", "data/audit_archive/", "data/audit_write_failed.json",   # auth.Audit, audit_chain rotation
     "data/audit_checkpoints/",                              # audit_checkpoint.loop
     "data/copy_seals.jsonl",                                # insider.py: copy records, copy-seals-prune
@@ -232,6 +241,12 @@ class Guard:
             return True
         return p.startswith(self.tmp + os.sep)
 
+    def _no_write(self, file, how):
+        """The refusal of one write, which says which file and how it was opened: the caller raises it."""
+        name = os.fsdecode(file)
+        self.refused.append("write " + name)
+        return PermissionError(f"{self.tag}: write refused: {name} ({how})")
+
     def refuse(self, what):
         def f(*a, **k):
             self.refused.append(what)
@@ -244,14 +259,12 @@ class Guard:
 
         def g_open(file, mode="r", *a, **k):
             if any(ch in str(mode) for ch in "wax+") and isinstance(file, (str, bytes, os.PathLike)) and not self._inside(file):
-                self.refused.append("write " + os.fsdecode(file))
-                raise PermissionError(f"{self.tag}: write refused")
+                raise self._no_write(file, f"mode {mode}")
             return real_open(file, mode, *a, **k)
 
         def g_os_open(path, flags, *a, **k):
             if flags & W and not self._inside(path):
-                self.refused.append("write " + os.fsdecode(path))
-                raise PermissionError(f"{self.tag}: write refused")
+                raise self._no_write(path, f"flags {flags:#o}")
             return real_os_open(path, flags, *a, **k)
 
         builtins.open = io.open = g_open

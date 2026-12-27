@@ -66,7 +66,7 @@ html:has(body.mg) { overflow: auto; height: auto; }
 .mg-reset { border: 0; background: none; color: var(--mg-dim); font: 600 12.5px Inter, sans-serif; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 .mg-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
-.mg-kpi { position: relative; overflow: hidden; padding: 16px 18px 15px; border-radius: 16px; background: var(--mg-card); border: 1px solid var(--mg-card-b); backdrop-filter: blur(10px); display: grid; gap: 4px; }
+.mg-kpi { position: relative; overflow: hidden; padding: 16px 18px 15px; border-radius: 16px; background: var(--mg-card); border: 1px solid var(--mg-card-b); backdrop-filter: blur(10px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .mg-kpi::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--tone); opacity: .9; }
 .mg-kpi::after { content: ""; position: absolute; right: -30px; top: -30px; width: 110px; height: 110px; border-radius: 50%; background: var(--tone); opacity: .1; filter: blur(8px); }
 .mg-kpi-label { font-size: 12.5px; font-weight: 600; color: var(--mg-dim); }
@@ -112,7 +112,7 @@ html:has(body.mg) { overflow: auto; height: auto; }
 
 .mg-bars { display: grid; gap: 4px; }
 /* the Reports card: every report, in as many columns as fit (none left out, no scroll box) */
-.mg-bars-all { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); column-gap: 22px; }
+.mg-bars-all { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); column-gap: 22px; }
 .mg-bar { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 8px; border: 0; border-radius: 9px;
   background: transparent; color: var(--mg-text); font: 500 12.8px Inter, sans-serif; text-align: left; cursor: pointer; transition: background .15s; }
 .mg-bar:hover:not(:disabled) { background: rgba(255, 255, 255, .05); } .mg-bar:disabled { cursor: default; }
@@ -123,12 +123,12 @@ html:has(body.mg) { overflow: auto; height: auto; }
   transition: width .8s cubic-bezier(.2, .8, .2, 1); }
 .mg-bar b { font-variant-numeric: tabular-nums; font-size: 12.5px; color: #fff; min-width: 46px; text-align: right; }
 
-.mg-donut { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: center; }
-.mg-donut-svg { width: 150px; height: 150px; } .mg-donut-svg .slice { stroke: var(--mg-bg); stroke-width: 1.5; transition: opacity .15s, transform .15s; transform-origin: 80px 80px; }
+.mg-donut { display: grid; grid-template-columns: minmax(100px, 150px) minmax(min-content, 1fr); gap: 16px; align-items: center; }      /* the ring gives way, so a long word of its names stays whole */
+.mg-donut-svg { width: 100%; max-width: 150px; height: auto; } .mg-donut-svg .slice { stroke: var(--mg-bg); stroke-width: 1.5; transition: opacity .15s, transform .15s; transform-origin: 80px 80px; }
 .mg-donut-svg .slice:hover { transform: scale(1.04); }
 .mg-donut-svg .dc-big { fill: #fff; font: 800 19px Inter, sans-serif; } .mg-donut-svg .dc-small { fill: var(--mg-mute); font: 600 9.5px Inter, sans-serif; text-transform: uppercase; letter-spacing: .06em; }
 .mg-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.mg-legend button { width: 100%; display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 5px 7px; border: 0; --lg-r: 8px; border-radius: var(--lg-r);
+.mg-legend button { width: 100%; display: grid; grid-template-columns: 10px minmax(min-content, 1fr) auto; gap: 9px; align-items: center; padding: 5px 7px; border: 0; --lg-r: 8px; border-radius: var(--lg-r);
   background: none; color: #d6ddee; font: 500 12.5px Inter, sans-serif; cursor: pointer; text-align: left; }
 .mg-legend button:hover:not(:disabled) { background: rgba(255, 255, 255, .05); } .mg-legend button:disabled { cursor: default; }
 .mg-legend button.on { background: rgba(91, 141, 239, .14); }
@@ -199,6 +199,9 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: .55; transition: o
 .mg-note { margin: 0; padding: 12px 14px; border-radius: 11px; background: rgba(139, 92, 246, .08); border: 1px solid rgba(139, 92, 246, .25); color: #d6ddee; font-size: 13px; line-height: 1.5; }
 .mg-bars.stack .mg-bar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
 .mg-bars.stack .mg-bar .l { grid-column: 1 / -1; white-space: normal; line-height: 1.35; }
+/* narrow cards: the same two lines everywhere, and the ring above its names, so a long name stays whole */
+@media (max-width: 900px) { .mg-bar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; } .mg-bar .l { grid-column: 1 / -1; }
+  .mg-donut { grid-template-columns: 1fr; } .mg-donut-svg { justify-self: center; } }
 
 /* explanation under a row */
 .mg-rank-item { border-radius: 12px; transition: background .15s; }
@@ -257,6 +260,7 @@ body.mg .lgs-btn.set .lgs-body small { color: #a9c3ff; }
 .mg-tree-row .t { height: 7px; border-radius: 99px; background: rgba(255, 255, 255, .06); overflow: hidden; }
 .mg-tree-row .t i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--mg-blue), var(--mg-violet)); transition: width .8s cubic-bezier(.2, .8, .2, 1); }
 .mg-tree-row .v { text-align: right; font-variant-numeric: tabular-nums; font-size: 13.5px; }
+@media (max-width: 480px) { .mg-tree-row { grid-template-columns: minmax(0, 1fr) 60px 56px; } }
 .mg-tree-city { display: flex; justify-content: space-between; gap: 10px; padding: 2px 8px 2px 24px; font-size: 12.3px; color: #c3cbe0; position: relative; }
 .mg-tree-city::before { content: ""; position: absolute; left: 12px; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: #ffd38a; transform: translateY(-50%); }
 .mg-tree-city small { color: var(--mg-mute); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -358,7 +362,7 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: 1; }
   background: #5b8def; animation: mgPulse 1.2s ease-in-out infinite; vertical-align: 1px; }
 @keyframes mgPulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @media (max-width: 1180px) { .mg-base { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .mg-base { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .mg-base { grid-template-columns: minmax(0, 1fr); } .mg-base-foot { flex-wrap: wrap; } }
 /* graded changes against the 7-day average: grey = day-to-day noise; amber and red only when it is worth acting on */
 .mg-delta.lv-normal { color: #9aa0ab; background: rgba(255,255,255,.04); border-color: rgba(255,255,255,.09); font-weight: 500; }
 .mg-delta.lv-info { color: #a9c3ff; background: rgba(91,141,239,.12); border-color: rgba(91,141,239,.3); }
@@ -384,7 +388,7 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: 1; }
 .mg-kpi-avg { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 8px 0 7px; font-size: 11.5px; }
 .mg-kpi-avg span { color: var(--mg-mute, #9aa0ab); }
 .mg-kpi-avg b { font-size: 13px; font-weight: 600; color: #dfe3ea; font-variant-numeric: tabular-nums; }
-.mg-kpi-trend > .mg-delta { display: inline-flex; max-width: 100%; }
+.mg-kpi-trend > .mg-delta, .mg-rank-trend > .mg-delta { display: inline-flex; max-width: 100%; white-space: normal; }
 /* the grading scale (thresholds) under the 7-day baseline */
 .mg-scale { margin-top: 20px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,.07); }
 .mg-scale h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
@@ -416,6 +420,8 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: 1; }
 .mg-bar .l, .mg-legend span, .mg-rank-row .nm b, .mg-rank-row .nm small, .mg-maptip li span, .mg-tree-row .l,
 .mg-kpi-trend-row .mg-delta, .mg-kpi-trend-row small {
   white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; max-width: none; }
+.mg-legend span { overflow-wrap: break-word; }
+.mg-legend span.mg-long { overflow-wrap: anywhere; }      /* a word too long for a phone (management.js) breaks, or the card would grow past the window */
 
 /* a row with no Focus (a botnet-sinkhole row on services) keeps the button's place: every row lines up (2026-11-15) */
 .mg-mini-ph { visibility: hidden; pointer-events: none; }

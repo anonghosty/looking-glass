@@ -34,6 +34,7 @@ from flask import g, jsonify, request
 
 import beacon_decode
 import finding_rules
+import much_viewed
 import reqjson
 import findings          # storable(): what can be written to findings.json and the code book
 
@@ -423,6 +424,7 @@ def install(app, ctx):
         # the Findings page shows no address until an analyst asks for the devices (records=1; logged, data_access.py)
         full = ctx["sees_hosts"]()
         out = bf.summary(x["beacon"], full, x.get("beacon_at_create"), records=request.args.get("records") == "1")
+        much_viewed.saw_ips((r["host"] for r in out.get("records_list") or ()), not full)
         out["can_records"] = bool(full)
         return jsonify(out)
 

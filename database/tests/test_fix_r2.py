@@ -6,9 +6,9 @@ before the fix.
 
   r2-1  a file quarantined after it stopped the loader (some of its rows stored) is loaded again when moved back
   r2-2  one stop of the worker when a file is loaded alone is a file error, tried again; quarantined on the second run
-  r2-3  the run lock is opened read-only and readable by others (0644), also when the file cannot be written
+  r2-3  the run lock is opened read-only and closed to others (0600), also when the file cannot be written
   r2-4  the inherited run lock is found by LG_RUN_LOCK_FD (run.sh exports it), /proc/self/fd only as the fallback;
-        run.sh and `shadowserver status` open the lock read-only, make it 0644 and never follow a symbolic link
+        run.sh (which makes it 0600) and `shadowserver status` open the lock read-only and never follow a symbolic link
   r2-5  the IMAP UID is found before or after the literal; a forged Message-ID such as "7:102" is never taken for a UID
   r2-6  a message deleted between the listing and the fetch is a warning (gone), a refused batch stays an error
   r2-7  SORTED_KEEP_DAYS also removes the sorted copies of files loaded with no row to store
@@ -272,10 +272,10 @@ def t_r2_2():
 
 # ================================================================== r2-3
 def t_r2_3():
-    print("r2-3: the run lock: read-only, readable by others")
+    print("r2-3: the run lock: read-only, closed to others")
     root = tmpdir("r2-3")
     p = os.path.join(root, ".pipeline.lock")
-    old = os.umask(0o077)                             # as the pipeline's main() sets it
+    old = os.umask(0o022)
     try:
         fd = sp.hold_run_lock(p)
     finally:
@@ -283,8 +283,8 @@ def t_r2_3():
     try:
         mode = os.stat(p).st_mode & 0o777
         acc = fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE if fd is not None else None
-        ok("created 0644 (a platform of another account can open it to see a run is busy), also under umask 077",
-           mode == 0o644, oct(mode))
+        ok("created 0600, also under umask 022 (shared_files.settle lets a platform of another account in)",
+           mode == 0o600, oct(mode))
         ok("...opened read-only (flock needs no write access)", acc == os.O_RDONLY, str(acc))
     finally:
         if fd is not None:
@@ -339,7 +339,7 @@ def t_r2_4():
             os.environ.pop("LG_RUN_LOCK_FD", None)
         else:
             os.environ["LG_RUN_LOCK_FD"] = keep
-    # run.sh itself: it exports LG_RUN_LOCK_FD=9, holds descriptor 9 read-only, and the lock file is 0644
+    # run.sh itself: it exports LG_RUN_LOCK_FD=9, holds descriptor 9 read-only, and the lock file is 0600
     for name, pre in (("r2-4-run", None), ("r2-4-run-ro", 0o444), ("r2-4-run-600", 0o600)):
         d = tmpdir(name)
         shutil.copy(os.path.join(HERE, "run.sh"), os.path.join(d, "run.sh"))
@@ -359,14 +359,14 @@ def t_r2_4():
         flags = next((ln.split()[1] for ln in out.splitlines() if ln.startswith("flags:")), None)
         rdonly = flags is not None and int(flags, 8) & 3 == os.O_RDONLY
         if pre is None:
-            ok("run.sh: the pipeline is told LG_RUN_LOCK_FD=9, descriptor 9 is read-only, the lock file 0644",
-               r.returncode == 0 and "fd=9" in out and "mode=644" in out and rdonly, out[-300:])
+            ok("run.sh: the pipeline is told LG_RUN_LOCK_FD=9, descriptor 9 is read-only, the lock file 0600",
+               r.returncode == 0 and "fd=9" in out and "mode=600" in out and rdonly, out[-300:])
         elif pre == 0o444:
             ok("...and run.sh runs with a lock file it cannot write (left by root, say)",
                r.returncode == 0 and "fd=9" in out and rdonly, out[-300:])
         else:
-            ok("...a lock file of its own left 0600 (by an older version) is made 0644 again by run.sh",
-               r.returncode == 0 and "mode=644" in out, out[-300:])
+            ok("...a lock file of its own that is 0600 stays so",
+               r.returncode == 0 and "mode=600" in out, out[-300:])
     d = tmpdir("r2-4-run-link")
     shutil.copy(os.path.join(HERE, "run.sh"), os.path.join(d, "run.sh"))
     os.makedirs(os.path.join(d, "shared"))
@@ -409,10 +409,9 @@ def t_r2_4_status():
         running = next((ln.split(None, 1)[1] for ln in r.stdout.splitlines() if ln.startswith("Running:")), "")
         return proj, lock, running, r.stdout + r.stderr
 
-    proj, lock, running, out = status("none", lambda lock: None)
-    ok("status without a lock file: not running, the lock file made 0644",
-       running == "no" and os.path.isfile(lock) and os.stat(lock).st_mode & 0o777 == 0o644,
-       f"{running!r} {oct(os.stat(lock).st_mode & 0o777) if os.path.exists(lock) else 'no file'} {out[-200:]}")
+    proj, lock, running, out = status("none", lambda lock: os.rmdir(os.path.dirname(lock)))
+    ok("status without shared/ and its lock file: not running, and it makes neither",
+       running == "no" and not os.path.lexists(os.path.dirname(lock)), f"{running!r} {out[-200:]}")
 
     def held_readonly(lock):
         open(lock, "w").close()
@@ -427,8 +426,21 @@ def t_r2_4_status():
        running.startswith("YES"), f"{running!r} {out[-200:]}")
     proj, lock, running, out = status("link", lambda lock: os.symlink(os.path.join(os.path.dirname(lock), "elsewhere"),
                                                                     lock) and None)
-    ok("...a symbolic link in its place is not followed (nothing made through it)",
-       not os.path.exists(os.path.join(proj, "elsewhere")), f"{running!r} {out[-200:]}")
+    ok("...a symbolic link in its place is not followed (nothing made through it), and status does not say \"no\"",
+       not os.path.exists(os.path.join(proj, "elsewhere")) and running.startswith("not known"), f"{running!r} {out[-200:]}")
+
+    def shut(what):
+        """A lock that is there and what of it is closed: the file itself, or shared/."""
+        def prepare(lock):
+            open(lock, "w").close()
+            os.chmod(lock if what == "file" else os.path.dirname(lock), 0)
+        return prepare
+    expected = "no" if os.geteuid() == 0 else "not known"        # root opens every file, and no run holds this one
+    for what in ("file", "folder"):
+        proj, lock, running, out = status(f"shut-{what}", shut(what))
+        os.chmod(os.path.dirname(lock), 0o700)
+        ok(f"...a lock this account cannot open (the {what} is closed): \"not known\"", running.startswith(expected),
+           f"{running!r} {out[-200:]}")
 
 
 # ================================================================== r2-5

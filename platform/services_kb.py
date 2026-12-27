@@ -32,7 +32,7 @@ import being_worked
 import index_refresh
 import privacy
 import reqjson
-from report_map import sibling
+from report_map import shown_title, sibling
 from services import banner_mask
 from services_intel import ISSUE, MARK, ORGS, SINK
 from small_codes import viewer_sees_hosts
@@ -314,7 +314,7 @@ def install(app, ctx):
             top_issues = [issue_row(i, h) for i, h in agg["issues"][:40]]
             top_issues.sort(key=lambda r: (not r.get("exploited"), -(r.get("cvss") or 0), -r["hosts"]))
             rows.append({
-                "name": base, "names": sorted(g["names"]), "title": re.sub(r"^IPv6 ", "", e.get("title") or info.get("title") or base),
+                "name": base, "names": sorted(g["names"]), "title": shown_title(base, e.get("title") or info.get("title") or base),
                 "group": e.get("group", ""), "severity": e.get("severity") or info.get("severity", ""), "url": e.get("url", ""),
                 "received": any(n in in_db for n in g["names"]), "hosts": agg["hosts"], "records": agg["records"],
                 "ipv6": [n for n in g["names"] if n != base],
@@ -382,7 +382,7 @@ def install(app, ctx):
             agg = dict(agg, **{k: shown[k] for k in ("severity", "tags", "products", "devices", "versions")})
             issues = shown["issues"]
         return jsonify(
-            name=base, names=sorted(g["names"]), title=re.sub(r"^IPv6 ", "", e.get("title") or base), group=e.get("group", ""),
+            name=base, names=sorted(g["names"]), title=shown_title(base, e.get("title") or base), group=e.get("group", ""),
             severity=e.get("severity", ""), url=e.get("url", ""), classification=f"{e.get('taxonomy') or '?'} / {e.get('type') or '?'}",
             classified=e.get("classified", ""), placed_by=e.get("placed_by", ""),
             definition={"def": info.get("def", ""), "why": info.get("why", ""), "by": "Looking Glass"},
@@ -507,16 +507,12 @@ def install(app, ctx):
 
     # ---------------- for Intel gathered (intel.py, section=services) and the combination codes (combos.py)
     def title_of(name):
-        """A services report's readable title (its IPv6 twin's too); the name itself when it is not a services report."""
+        """A report's readable title, an IPv6 one's with IPv6 in it; the name itself when it is no report."""
         if name in (SINK, ISSUE, MARK, ORGS):
             return name
-        g = services_reports().get(name) or services_reports().get(sibling(name or ""))
-        if not g:                                          # a report of another section (e.g. compromised devices)
-            reps = rmap.get().get("reports") or {}
-            e = reps.get(name) or reps.get(sibling(name or "")) or {}
-            t = e.get("title") or (ctx["report_info"](sibling(name or "")) or {}).get("title")
-            return re.sub(r"^IPv6 ", "", t) if t else name
-        return re.sub(r"^IPv6 ", "", (g["entry"] or {}).get("title") or (ctx["report_info"](sibling(name)) or {}).get("title") or name)
+        reps, twin = rmap.get().get("reports") or {}, sibling(name or "")
+        t = (reps.get(name) or {}).get("title") or (reps.get(twin) or {}).get("title") or (ctx["report_info"](twin) or {}).get("title")
+        return shown_title(name, t) if t else name
 
     def kind_of(name):
         """What kind of report a services-store report is, for people: vulnerability, services, or its own section."""

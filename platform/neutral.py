@@ -34,7 +34,7 @@ from http import HTTPStatus
 from flask import Response, g, request
 from werkzeug.security import safe_join
 
-PRE_SIGNIN_CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
+PRE_SIGNIN_CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; "
                   "font-src 'self' data:; img-src 'self' data:; "
                   "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
 _FRAMEWORK_PAGE = re.compile(rb"^<!doctype html>\s*<html lang=en>\s*<title>", re.I)
@@ -58,10 +58,11 @@ def neutral_etag(tag):
 
 
 def plain_page(code):
-    """The page a browser sees instead of the framework's own: the status in plain words, nothing else."""
+    """The page a browser sees instead of the framework's own: the status in plain words, nothing else (<font>: the
+    policy allows no style attribute)."""
     words = phrase(code)
     return (f"<!doctype html><meta charset=\"utf-8\"><title>{words}</title>"
-            f"<p style=\"font-family:sans-serif\">{words}.</p>")
+            f"<p><font face=\"sans-serif\">{words}.</font></p>")
 
 
 def install(app, ctx):

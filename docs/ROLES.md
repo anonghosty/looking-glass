@@ -40,7 +40,7 @@ and is hidden for advisors, management, external viewers and demo mode.
 The C2 domain of the listed sinkhole and event report types is shown to researchers and management as reported
 (unless it is or holds an address; never in demo mode); elsewhere, and in a new type until listed, it is masked. Text people write (notes, notifications, findings and replies, advisories) is
 masked by the rules for researchers and management, hidden for external viewers and demo mode, and shown as typed to
-advisors. Known limit: a dotted name in a never-mask field is shown.
+advisors. Before giving someone masked access, check through such an account yourself.
 
 ## A CSIRT and a SOC: what the sources say
 

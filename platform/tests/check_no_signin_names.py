@@ -20,6 +20,7 @@ Run: .venv/bin/python tests/check_no_signin_names.py"""
 import base64, builtins, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 import lg_inproc  # noqa: E402
 PLAT = lg_inproc.platform_copy("lg-test-no-signin-names")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")

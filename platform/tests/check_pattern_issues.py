@@ -9,6 +9,8 @@
 - Organisational rows count the issues on the row's own hosts, floored for a researcher; Cross-organisation and
   Abnormal issue counts rows count them exactly (each tab's own rule);
 - a day file made before (no issues_of, no "issues" on its abnormal rows) reads as no issues, no error;
+- an issue by the device's type (AI attack framework) is read from the services records only, beside the items: codes, ids,
+  keys and counts as without it; the worker counts its kept days again once, and a run that was stopped goes on in the next;
 - kinds() names "rep:" items "services";
 - the routes: no issues_of, items_of or address in any role's answer; the KEV CVEs of the rows in "kev" (none without
   the KEV copy); external refused.
@@ -47,15 +49,18 @@ ADMIN = "exposed-admin-panel"
 COMBO = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo"]
 
 
-def build(issues=True):
+def build(issues=True, kind=None):
     """The day, by hand (floor 5):
       Q = qbot + scan_smb + CVE-2023-1389 exactly on 7 hosts in 64504 (4 tagged exposed-admin-panel, 1 also eol and
           eol-php) and 2 in 64505 (1 tagged): one Organisational row (64504 7) and one Cross row (64504 7, 64505 2);
       W = mirai + scan_telnet on 6 hosts in 64501, tagged with a product only (mikrotik): no issue;
       abnormal-count addresses: COMBO + device_id on 3 in 64501, 2 of them tagged device-implant (one combination);
       Z = zeus + scan_rdp + CVE-2021-9999 on 3 hosts in 64509: under the floor, no researcher row (the KEV leak test).
-    issues=False: the same records with the issue tags left out (the CVE and the product tags kept)."""
+    issues=False: the same records with the issue tags left out (the CVE and the product tags kept). kind: the device type of
+    every record, of both platforms."""
     d = hp.Day(DAY)
+    if kind:
+        d.add = lambda ip, asn, platform, report, rec, add=d.add: add(ip, asn, platform, report, dict(rec, device_type=kind))
     k = [0]
 
     def addr():
@@ -158,6 +163,88 @@ def golden(r):
 ok("byte-equal", golden(res) == golden(plain), (len(golden(res)), len(golden(plain))))
 ok("...and the tagged day does carry issues (the comparison is not empty)", bool(res.get("issues_of")))
 ok("NEGATIVE: the untagged day carries none", not plain.get("issues_of"), plain.get("issues_of"))
+
+print("== an issue by the device's type, from the services records only")
+AI = "AI attack framework"
+typed_day, typed = build(kind="AI-Attack-Framework")
+ok("byte-equal: patterns, set ids, codes, combination keys, floors and counts with the type on every record", golden(typed) == golden(res), (len(golden(typed)), len(golden(res))))
+ok("...and it is among the issues of every pattern host and every abnormal address with a services record",
+   all(AI in v for v in typed["issues_of"].values()) and set(typed["issues_of"]) == set(typed["items_of"]) and all(AI in s["issues"] for s in typed["shared"]) and typed["shared"], typed["issues_of"])
+org = [x for x in hp.org_rows(typed) if x["item_keys"] == QKEYS]
+ok("...the Organisational row counts it on its 7 hosts, the tags' own issues as before", org and {i["name"]: i["hosts"] for i in org[0]["issues"]} == {AI: 7, "Exposed admin panel": 4, "End of life (php)": 1}, org)
+ok("NEGATIVE: an ordinary type (router) is none", build(kind="router")[1]["issues_of"] == res["issues_of"])
+cd = hp.Day(DAY)
+cd.add("192.0.2.8", "64501", "comms", "botnet_drone", {"timestamp": f"{DAY} 03:00:00", "infection": "qbot", "device_type": "ai-attack-framework"})
+ok("NEGATIVE: a network communications record's device type is not read as an issue", cd.addr["192.0.2.8"]["issues"] == set(), cd.addr)
+
+print("== the worker: the kept days counted again once, a stopped run goes on in the next (a stand-in for the database)")
+import datetime as dt  # noqa: E402
+import types  # noqa: E402
+
+import hostpat_read as hr  # noqa: E402
+import hostpat_worker as hw  # noqa: E402
+TODAY = dt.datetime(2026, 12, 20, 6, tzinfo=dt.timezone.utc)
+ISOS = [(TODAY.date() - dt.timedelta(days=i)).isoformat() for i in range(15, 0, -1)]
+RECS = {"botnet_drone": [{"filename": f"{d}-botnet_drone.csv", "src_ip": f"203.0.113.{n}", "src_asn": 64501, "src_port": 1, "timestamp": f"{d} 10:00:00", "infection": "qbot",
+                          "device_type": "ai-attack-framework"} for d in ISOS for n in range(1, 8)],
+        "device_id": [{"filename": f"{d}-device_id.csv", "ip": f"203.0.113.{n}", "asn": 64501, "timestamp": f"{d} 03:00:00", "tag": "", "device_type": "ai-attack-framework", "sector": "never asked for"}
+                      for d in ISOS for n in range(1, 7)]}
+clock, reads = [0.0], []
+
+
+class Reports(dict):
+    """The report collections: a record comes with the asked fields only; each day read takes 100 s on the clock."""
+
+    def __missing__(self, name):
+        def of(q):
+            return [r for r in RECS[name] if re.match(q["filename"]["$regex"], r["filename"])]
+
+        def find(q, fields):
+            if name == "botnet_drone":
+                reads.append(q["filename"]["$regex"].replace("\\", "").lstrip("^"))
+                clock[0] += 100
+            return [{k: v for k, v in r.items() if k in fields} for r in of(q)]
+        return types.SimpleNamespace(count_documents=lambda q: len(of(q)), find=find)
+
+    def list_collection_names(self):
+        return list(RECS)
+
+
+tmp = tempfile.mkdtemp(prefix="pattern-worker-")
+import pymongo  # noqa: E402
+real = pymongo.MongoClient
+try:
+    pymongo.MongoClient = lambda **_k: {os.environ.get("MONGO_DB", "shadowserver"): Reports()}
+    hw.time = hr.time = types.SimpleNamespace(time=lambda: clock[0])
+
+    def worker(limit, fmt="5"):
+        """One run: (the days read, the status, {day: how many of its hosts have the issue}, the findings' keys)."""
+        reads.clear()
+        os.environ["HOSTPAT_MAX_SECONDS"], hw.FORMAT = str(limit), fmt
+        hw.run(tmp, now=TODAY, log=lambda *_a: None)
+        base = os.path.join(tmp, "data", "hostpat")
+        load = lambda *p: json.load(open(os.path.join(base, *p), encoding="utf-8"))  # noqa: E731
+        days_ = {d[:10]: load("days", d) for d in sorted(os.listdir(os.path.join(base, "days")))}
+        return list(reads), load("status.json"), {d: sum(AI in v for v in x["issues_of"].values()) for d, x in days_.items()}, sorted(load("findings.json")["findings"])
+
+    fields = dict(hr.FIELDS)
+    hr.FIELDS.pop("device_type", None)
+    before = worker(6000, "4")
+    hr.FIELDS.update(fields)
+    ok("(set-up) before the update: 8 kept days, no such issue, a finding", len(before[2]) == 8 and not any(before[2].values()) and len(before[3]) >= 1, before)
+    same = worker(6000, "4")
+    ok("NEGATIVE: the days kept in the old format are not read again on their own; the 7 before them are read at every run", same[0] == ISOS[:7] and not any(same[2].values()), same)
+    cut = worker(1100)
+    ok("the first run after the update, stopped by its limit: what it read has the issue, the other days stay as they were and are named", sum(v == 6 for v in cut[2].values()) == 4
+       and cut[1]["partial_days"] and len(cut[2]) == 8, cut[1:3])
+    then = worker(6000)
+    ok("the next run goes on with those days and reads none of the finished ones again", not then[1]["partial_days"] and then[2] == {d: 6 for d in ISOS[7:]} and not {d for d, v in cut[2].items() if v == 6 and d not in cut[1]["partial_days"]} & set(then[0]), then)
+    ok("...and the findings are the same ones, by the same keys", then[3] == cut[3] == before[3], then[3])
+    after = worker(6000)
+    ok("...after that a run costs what it did before the update", after[0] == same[0], after[0])
+finally:
+    pymongo.MongoClient = real
+    shutil.rmtree(tmp, ignore_errors=True)
 
 print("== each tab's own count rule")
 org = [x for x in hp.org_rows(res) if x["item_keys"] == QKEYS]

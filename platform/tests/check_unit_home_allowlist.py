@@ -29,7 +29,8 @@ import threading
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLAT, "deploy"))
-sys.path.insert(0, PLAT)
+sys.path[:0] = [PLAT, HERE]
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 import service_unit as SU  # noqa: E402
 
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
@@ -89,7 +90,7 @@ try:
     os.makedirs(os.path.join(db, "shared"))
     open(os.path.join(db, "shadowserver_pipeline.py"), "w").write("# stand-in\n")
     for f in os.listdir(os.path.join(PLAT, "deploy")):
-        if f.endswith(".template") or f in ("service_unit.py", "update_run.py", "verify_install.py", "stale_files.py"):
+        if f.endswith(".template") or f in ("service_unit.py", "trusted_place.py", "update_run.py", "verify_install.py", "stale_files.py"):
             shutil.copy(os.path.join(PLAT, "deploy", f), os.path.join(plat, "deploy", f))
     os.makedirs(os.path.join(plat, ".venv", "bin"))
     for exe in ("python", "gunicorn"):

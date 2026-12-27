@@ -260,7 +260,7 @@ for path in sorted(glob.glob(os.path.join(PLATFORM, "static", "js", "*.js"))):
                 got = (re.search(m.group(1), sample) or [""])[0]
                 ok(f"{where}: the script's ?v= picker takes ?v={TAG} from a script address", got == f"?v={TAG}", got)
 ok("the known builders were found (loader, notifications, two flag helpers)", built >= 4, built)
-for u in ("js/dialog-focus.js", "js/lg-stepup.js", "css/notifications.css", "img/flags/gb.png"):
+for u in ("js/dialog-focus.js", "js/lg-stepup.js", "js/hand-click.js", "css/notifications.css", "img/flags/gb.png"):
     r = c.get(f"/static/{u}?v={TAG}", headers=H)
     ok(f"the built address /static/{u}?v=<tag>: 200, long cache", r.status_code == 200 and cc(r) == LONG, (r.status_code, cc(r)))
 

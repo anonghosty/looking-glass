@@ -20,6 +20,7 @@ from flask import Flask, g  # noqa: E402
 import auth  # noqa: E402
 import finding_watch  # noqa: E402
 import findings as FM  # noqa: E402
+import much_viewed  # noqa: E402
 import page_harness as H  # noqa: E402
 import services_intel as SI  # noqa: E402
 
@@ -342,9 +343,12 @@ ok("the list gives counts and days, never an address", st == 200 and d["findings
    and "again_ips" not in json.dumps(d) and "192.0.2" not in json.dumps(d), json.dumps(d)[:300])
 ok("…only the findings in the user's channel (and, as for every team role, those from before channels)", set(d["findings"]) == {"1", "3", "8"}, str(sorted(d["findings"])))
 ok("…and the reported day is kept with the finding", (F.get("1").get("reported") or {}).get("last") == DAY_REPORTED)
+counted = set()
+much_viewed.saw_ips = lambda ips, masked: counted.update(ips)         # what the count of viewed hosts is given
 st, d = call("/api/findings/1/again", "researcher", RACHEL)
-ok("a researcher is refused the addresses", st == 403)
+ok("a researcher is refused the addresses, and none is counted as viewed", st == 403 and not counted, str((st, counted)))
 st, d = call("/api/findings/1/again", "analyst", GRACE)
+ok("every address in the answer is counted as viewed", bool(counted) and counted == set(d.get("again_ips") or []), str(counted))
 ok("an analyst in the channel gets them", st == 200 and d.get("again_ips") == ["192.0.2.1", "192.0.2.2"], str(d))
 st, d = call("/api/findings/3/again", "advisor", NOBODY)
 ok("…an advisor outside the channel does not", st == 404)

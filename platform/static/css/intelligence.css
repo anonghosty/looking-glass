@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Looking Glass · the Intelligence portal (/intelligence, intelligence.js) */
-.it-main { max-width: 1400px; margin: 0 auto; display: grid; gap: 18px; padding: 0 clamp(12px, 2vw, 32px) 60px; grid-template-columns: minmax(0, 1fr); }
+.it-main { max-width: 1400px; margin: 0 auto; display: grid; gap: 18px; padding: 22px clamp(12px, 2vw, 32px) 60px; grid-template-columns: minmax(0, 1fr); }
 .it-hero { display: grid; gap: 6px; padding: 22px 24px; border-radius: 20px; border: 1px solid rgba(124, 156, 255, .35);
   background: linear-gradient(135deg, rgba(91, 141, 239, .12), rgba(139, 92, 246, .08)); min-width: 0; }
 .it-hero h1 { margin: 0; font-size: 26px; }
@@ -49,7 +49,7 @@
 .it-nr-list p { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2, #c8c8cf); line-height: 1.5; }
 .it-foot { margin: 0; font-size: 11.5px; color: var(--muted); }
 /* a report's view */
-.it-view { display: grid; gap: 12px; padding: 18px 20px; border-radius: 18px; border: 1px solid rgba(124, 156, 255, .35); background: var(--surface-solid);
+.it-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px 20px; border-radius: 18px; border: 1px solid rgba(124, 156, 255, .35); background: var(--surface-solid);
   min-width: 0; scroll-margin-top: calc(var(--hud-h) + 12px); }
 .it-vh { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
 .it-vh > div { min-width: 0; } .it-vh h2 { margin: 2px 0 4px; font-size: 19px; overflow-wrap: anywhere; }
@@ -64,7 +64,7 @@
 .it-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .it-table th { position: sticky; top: 0; background: var(--surface-solid); text-align: left; padding: 8px 10px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; }
 .it-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; min-width: 80px; max-width: 360px; }
-.it-table td.c-timestamp { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.it-table :is(td.c-timestamp, td.c-date_published) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .it-ip { padding: 0; border: 0; background: none; color: var(--accent); font: 500 12.5px var(--mono); cursor: pointer; text-decoration: underline dotted; }
 .it-table dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 6px 0 0; }
 .it-table dt { color: var(--muted); } .it-table dd { margin: 0; overflow-wrap: anywhere; }

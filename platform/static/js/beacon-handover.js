@@ -92,8 +92,8 @@
       }
       // the exact days only for viewers who see hosts; everyone else gets how many (beacon_findings.py: day_count)
       const when = (d.days || []).length ? ` (${d.days.join(", ")})` : d.day_count ? `, on ${plural(d.day_count, "day")}` : "";
-      const facts = el("p", "bh-facts",
-        `${plural(d.records, "record")} from ${plural(d.devices, "device")} in ${d.reports.join(", ") || "no report"}${when}, in the days in memory.`);
+      const facts = window.lgWhole(el("p", "bh-facts",
+        `${plural(d.records, "record")} from ${plural(d.devices, "device")} in ${d.reports.join(", ") || "no report"}${when}, in the days in memory.`));
       s.append(facts);
       if (d.held) s.append(el("p", "bh-note", "Fewer than 5 devices carry these beacons: what they say is held back here. An analyst sees every record."));
       if (d.contradicts) s.append(el("p", "bh-note", "The beacons name a different operating system than the infection they are filed under."));
@@ -121,15 +121,13 @@
       if (d.records_list) {
         if (!d.records_list.length) { s.append(el("p", "bh-note", "None of these records is in the days in memory any more.")); return; }
         const t = el("table", "bh-table");
-        const hr = el("tr"); for (const h of ["Host", "Time (UTC)", "Report", "C2 host", "What the beacon says"]) hr.append(el("th", null, h));
+        const hr = el("tr"); for (const h of ["Host", "What the beacon says", "Time (UTC)", "Report", "C2 host"]) hr.append(el("th", null, h));
         t.append(el("thead")); t.tHead.append(hr);
         const tb = el("tbody");
         for (const row of d.records_list) {
           const tr = el("tr");
           const b = row.beacons[0] || {};
           const says = b.decoded === false ? `${b.title} (${b.status || "not decoded"})` : b.generic ? b.title : [b.operator, b.version, b.os].filter(Boolean).join(" · ");
-          tr.append(el("td", "bh-mono", `${row.host}${row.port ? ":" + row.port : ""}`), el("td", "bh-mono", row.time.replace("T", " ")),
-            el("td", null, row.report), el("td", "bh-mono", row.c2));
           const td = el("td"); td.append(el("div", null, says));
           if (b.decoded !== false) {
             const det = el("details", "bh-det"); det.append(el("summary", null, "Decoded JSON and notes"));
@@ -138,7 +136,11 @@
             det.append(el("pre", "bh-pre", b.json ? JSON.stringify(b.json, null, 2) : (b.text || "")));
             td.append(det);
           }
-          tr.append(td); tb.append(tr);
+          const from = el("td", "bh-mono", `${row.host}${row.port ? ":" + row.port : ""}`);
+          if (String(row.host).includes(":")) window.lgBreak(from, /(:)/);      // IPv6: a line ends after a colon
+          // second, so it is in view on a phone, whose window the table is wider than
+          tr.append(from, td, window.lgWhole(el("td", "bh-mono", row.time.replace("T", " "))),
+            el("td", null, row.report), el("td", "bh-mono", row.c2)); tb.append(tr);
         }
         t.append(tb);
         const scroll = el("div", "bh-scroll"); scroll.append(t); s.append(scroll);

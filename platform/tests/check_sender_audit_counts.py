@@ -77,6 +77,12 @@ def get():
 
 
 try:
+    part = type("Part", (list,), {"unread": "made-up words"})()
+    Audit.records = lambda self: part
+    ok("a log not read in full: said beside the changes", get().get("log_unread") == "made-up words")
+    Audit.records = lambda self: []
+    ok("...a whole one: nothing said", get().get("log_unread") == "")
+    ok("...and the page shows it", "d.log_unread" in (ROOT / "static/js/sender-audit.js").read_text(encoding="utf-8"))
     print("1. one \"did not pass\" count")
     d = get(); k = d.get("kpis", {}); odd_n = (d.get("totals") or {}).get("odd")
     ok("the made-up period: 10 checked, 8 pass, 2 temperror", (k.get("checked"), k.get("pass"), k.get("temperror")) == (10, 8, 2), str(k))

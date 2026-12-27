@@ -82,6 +82,18 @@ class ZipLimits(unittest.TestCase):
         self.assertTrue(p.exists(), "the zip stays for the next run")
         self.assertFalse((self.base / "quarantine").exists(), "nothing quarantined")
 
+    def test_a_report_folder_of_another_account_is_retried(self):
+        """A folder this account may not write (a run with sudo made it): the zip stays, and is unpacked once it may."""
+        p = self.make("2026-11-10-scan_example.zip", [(REPORT, csv_text(64 * 1024))])
+        shut = self.srt / "scan_example"
+        shut.mkdir(mode=0o555)
+        result, items = self.run_zip(p)
+        self.assertEqual(result, "zips_failed", items)
+        self.assertTrue(p.exists() and not (self.base / "quarantine").exists(), "the zip stays for the next run")
+        shut.chmod(0o755)
+        self.assertEqual(self.run_zip(p)[0], "zips_extracted")
+        self.assertTrue((shut / REPORT).exists())
+
     def test_normal_report_goes_through(self):
         p = self.make("2026-11-10-scan_example.zip", [(REPORT, csv_text(3 * MB))])
         result, routed = self.run_zip(p)
@@ -146,6 +158,8 @@ class ZipLimits(unittest.TestCase):
         env = {"ZIP_MAX_UNPACKED_MB": "4096", "ZIP_MAX_RATIO": "350.5", "ZIP_MAX_FILES": "abc", "ZIP_KEEP_FREE_MB": "-5"}
         lim = zl.Limits.from_env(env.get)
         self.assertEqual((lim.max_unpacked, lim.max_ratio, lim.max_files, lim.keep_free), (4096 * MB, 350.5, 100, 1024 * MB))
+        for odd in ("nan", "inf"):
+            self.assertEqual(zl.Limits.from_env({"ZIP_MAX_RATIO": odd}.get).max_ratio, 200.0, odd)
         d = zl.Limits.from_env({}.get)
         self.assertEqual((d.max_unpacked, d.max_ratio, d.max_files, d.keep_free), (2048 * MB, 200.0, 100, 1024 * MB))
 

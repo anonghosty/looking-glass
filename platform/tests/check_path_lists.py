@@ -87,6 +87,7 @@ EXPECTED = {
     "OWN_PATHS": ["/account", "/api/dbsc/refresh", "/api/dbsc/start", "/api/me", "/api/passkeys", "/api/passkeys/<pid>/remove",
                   "/api/passkeys/<pid>/rename", "/api/passkeys/options", "/api/stepup/code", "/api/stepup/passkey",
                   "/api/stepup/passkey/options", "/api/stepup/status", "/api/tour",
+                  "/api/account/browsers",    # the browsers known to each person's own account (known_browsers.py)
                   "/api/account/password"],   # each person's own password change (own_password.py, the maintainer 2026-12-02)
     # /welcome (the page right after signing in) is in every portal list (the lead, 1 Dec: a 403 between the sign-in and
     # the portal, found by the preview smoke)
@@ -95,7 +96,7 @@ EXPECTED = {
                     "/api/audit/overview", "/api/audit/proof.zip", "/api/audit/report.pdf", "/api/audit/sender",
                     "/api/audit/sender/quarantine.csv", "/api/audit/sender/quarantine.pdf", "/api/audit/signup-conflicts",
                     "/api/audit/trace",
-                    "/api/audit/verify", "/api/copy/record", "/api/notifications", "/api/notifications/clear", "/audit",
+                    "/api/audit/verify", "/api/audit/visitors", "/api/audit/visitors/requests", "/api/copy/record", "/api/notifications", "/api/notifications/clear", "/audit",
                     "/overview", "/welcome"],
     "ADVISORY_PATHS": ["/advisory", "/advisory/<fid>", "/advisory/<fid>/file/<ref>/<n>", "/advisory/<fid>/preview",
                        "/api/advisory/<fid>", "/api/advisory/<fid>/attack", "/api/advisory/<fid>/drafted",

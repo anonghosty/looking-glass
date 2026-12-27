@@ -16,6 +16,7 @@ status() writes pipeline_status.json after every run: when it finished, whether 
 disk, with a warning below DISK_MIN_FREE_GB (default 5). The platform shows it in the bell (notifications).
 """
 import json
+import math
 import os
 import shutil
 import time
@@ -30,9 +31,10 @@ def keep_days(env):
 
 def min_free_gb(env):
     try:
-        return max(0.0, float(env("DISK_MIN_FREE_GB", "5") or 0))
+        gb = float(env("DISK_MIN_FREE_GB", "5") or 0)
     except ValueError:
         return 5.0
+    return max(0.0, gb) if math.isfinite(gb) else 5.0
 
 
 def prune_sorted(sorting_dir, base_dir, days, loaded_of, pending, log, now=None):
@@ -111,6 +113,15 @@ def _int(stats, k):
         return 0
 
 
+def _last_mail_cert(path):
+    """The mail certificate's word of the run before, for a run that saw none (its mailbox was not opened)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)["mail_cert"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
 def status(base_dir, ok, stats, min_gb, now=None, problems=None):
     """Write pipeline_status.json (read by the platform's bell and Settings → Task monitor). Returns the dict written.
     problems: (errors, warnings) of shadowserver_pipeline.run_problems, each [{"key", "count", "text"}], shown as they
@@ -118,6 +129,7 @@ def status(base_dir, ok, stats, min_gb, now=None, problems=None):
     inserted + already in the database + repeated in the file + same row hash + bad timestamp + unreadable CSV + failed,
     and the CSV
     files whose name is not a report file name (not loaded): their full count and up to LISTED names."""
+    p = os.path.join(base_dir, "pipeline_status.json")
     now = now or time.time()
     free = free_gb(base_dir)
     errors, warnings = problems or ([], [])
@@ -131,12 +143,11 @@ def status(base_dir, ok, stats, min_gb, now=None, problems=None):
           # why, in a few words with no account or password (mail_sources.MailSourceError.reason): bell + Task monitor
           "email_error": str(stats.get("email_error") or "")[:120] if stats.get("email_failed") else "",
           # "good_set": the mail server's certificate is good and IMAP_ACCEPT_EXPIRED_CERT still stands (ImapSource.cert_note)
-          "mail_cert": str(stats.get("mail_cert") or "")[:20],
+          "mail_cert": str(stats["mail_cert"] if "mail_cert" in stats else _last_mail_cert(p))[:20],
           "rows_inserted": int(stats.get("rows_inserted", 0)),
           "rows_failed": int(stats.get("rows_failed", 0)), "files_rows_failed": int(stats.get("files_rows_failed", 0)),
           "pruned_files": int(stats.get("retention_files", 0)), "pruned_mb": round(stats.get("retention_bytes", 0) / 1048576, 1),
           "free_gb": round(free, 1), "min_free_gb": min_gb, "disk_low": bool(min_gb and 0 <= free < min_gb)}
-    p = os.path.join(base_dir, "pipeline_status.json")
     tmp = p + ".tmp"
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

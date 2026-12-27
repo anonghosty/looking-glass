@@ -6,7 +6,8 @@ the installation read or written):
 
 1. An advisory's look and page name (POST /api/advisory/<fid>/net, advisory.py on a small app of its own): a value
    that is not offered (a made-up look, a list, a number) answers 400 and nothing is written; the history keeps every
-   entry it had (insights added / left out, the look chosen) and gains one per real change.
+   entry it had (insights added / left out, the look chosen) and gains one per real change; its two texts are saved
+   up to their limit.
 2. can_research (/api/findings): true exactly for the roles that hold the Definitions or Settings permission
    (researcher, admin), false for every other built-in role.
 3. Settings → Constituency (/api/settings/address-blocks): every saved range and every saved network is in the answer
@@ -103,6 +104,12 @@ try:
     hist = [h["what"] for h in a.get("history") or []]
     ok("a real change after them: saved, every earlier entry kept, the new name entry added",
        r.status_code == 200 and hist[:len(hist0)] == hist0 and "name on its pages: no name" in hist and a.get("brand") == "none", hist)
+
+    r = save(description="d" * 50000, actions="\n".join(["- a made-up step"] * 4000))
+    a = stored() or {}
+    ok("Description and Recommended Actions keep their limit: 6,000 characters of each are saved, however long the text",
+       r.status_code == 200 and [len(a.get(k) or "") for k in ("description", "actions")] == [6000, 6000],
+       (r.status_code, [len(a.get(k) or "") for k in ("description", "actions")]))
 
     # ------------------------------------------------------------------ 2. can_research, per role
     print("2. can_research: exactly the roles that research")

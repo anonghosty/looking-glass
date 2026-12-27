@@ -24,6 +24,7 @@ import gzip
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -124,7 +125,7 @@ ok("a lock lifted by an admin is not an alert; a lockout still is",
 # ------------------------------------------------------------------ 2-4, 2-9
 print("2-4 / 2-9: the evidence PDF's lists")
 import audit_report as AR  # noqa: E402
-said = []
+said, MADE = [], {}
 _real_p = AR._p
 AR._p = lambda text, st: (said.append(str(text)), _real_p(text, st))[1]
 
@@ -133,10 +134,11 @@ def evidence(priv, srcs, totals):
     said.clear()
     d = {"from": "2026-11-01", "to": "2026-11-27", "generated": "now", "by": "B02 Checker",
          "integrity": {"ok": True, "break": None, "entries": 3, "chained": 3, "before_chain": 0, "archives": 0,
-                       "removed_archives": 0, "retention_days": 400, "head": "0" * 64, "head_entry": 3},
+                       "removed_archives": 0, "damaged": [], "past": [], "retention_days": 400, "head": "0" * 64, "head_entry": 3},
          "kpis": {"events": 1, "signins": 1, "failed": 0, "failure_rate": "0.0", "lockouts": 0, "privileged": 0, "exports": 0,
                   "people": 1, "after_hours": 0},
          "first": "", "last": "", "checks": [], "accounts": [], "privileged": priv, "fail_sources": srcs, "totals": totals}
+    MADE.update(d)
     return safely(lambda: AR.build(d))
 
 
@@ -150,6 +152,33 @@ pdf, err = evidence([], [], {"privileged_recent": 0, "fail_sources": 0})
 ok("no failed sign-ins: the 'None' row shows", not err and said.count("None") >= 1, err or str(said[-6:]))
 ok("…and nothing says 'of' when nothing is cut", not any("most recent of" in s or "with the most of" in s for s in said))
 AR._p = _real_p
+
+
+def alone(removals, accounts, changes):
+    """The headings of the evidence PDF that end a page: what follows them starts on the next."""
+    drawn, base = [], AR.SimpleDocTemplate
+
+    class Doc(base):
+        def afterFlowable(self, flowable):
+            if not isinstance(flowable, (AR.Spacer, AR.PageBreak)) and type(flowable).__name__ != "CondPageBreak":
+                drawn.append((self.page, getattr(getattr(flowable, "style", None), "name", ""), getattr(flowable, "text", "a table")))
+    check = {"id": "LG-01", "control": "A made-up control", "area": "Access control", "evidence": "Made-up evidence. " * 12}
+    acct = {"name": "example", "full_name": "", "role": "analyst", "permissions": ["view"], "status": "active", "mfa": True, "last_login": "",
+            "last_login_location": "", "approved_by": "", "approved_at": "", "flags": []}
+    change = {"when": "2026-11-20 10:00 UTC", "label": "Role changed", "user_label": "Example", "target_label": "", "detail": ""}
+    gone = {"archive": "audit.log.1", "entries": 3, "oldest": 1.7e9, "newest": 1.7e9, "removed_at": 1.7e9, "retention_days": 400}
+    AR.SimpleDocTemplate = Doc
+    try:
+        AR.build({**MADE, "integrity": {**MADE["integrity"], "removals": [gone] * removals}, "checks": [check] * 3, "accounts": [acct] * accounts,
+                  "privileged": [change] * changes})
+    finally:
+        AR.SimpleDocTemplate = base
+    return [text for (page, style, text), (after, *_) in zip(drawn, drawn[1:]) if style == "h" and after != page]
+
+
+evidence([], [], {})
+ends = [(n_, alone(n_, 1, 3)) for n_ in range(26)] + [(n_, alone(0, n_, k_)) for n_ in range(1, 30) for k_ in (0, 3)]
+ok("no heading of the evidence PDF ends a page alone, wherever its table starts (84 PDFs)", len(ends) == 84 and not any(x for _, x in ends), [e_ for e_ in ends if e_[1]][:6])
 
 # ------------------------------------------------------------------ 2-10
 print("2-10: the head counts the entries the retention removed")
@@ -329,6 +358,9 @@ try:
     ll = [x for x in logged if x[0] == "login_locked"]
     ok("…locked after too many tries (the throttle still counts the name)", r.status_code == 429, str(r.status_code))
     ok("…the lockout is logged, without the name", ll and all(SECRET not in x[1] + x[2] for x in ll), str(ll))
+    ok("…with the reason: which lock, after how many tries, when it ends", ll and re.fullmatch(
+        rf"unknown name: this name is locked for this address after {throttle.account_fails} wrong tries, "
+        r"until \d{4}-\d\d-\d\d \d\d:\d\d UTC", ll[-1][2]), str(ll))
     for _ in range(throttle.account_fails):
         throttle.failed("127.0.0.1", KNOWN)
     A.app.test_client().post("/login", data={"username": KNOWN, "password": "x"}, headers=HD)

@@ -16,10 +16,15 @@ browser (touch; its viewport grows to the content, so the checks compare with th
 - the real pages: every page that loads settings.css, as the app gives it to each role that may open it (page_render.py:
   made-up accounts, no database), at 375 and 768 px: every control of the header, asked for by its name, is in the
   window with nothing over it, an opened menu and the opened list of the bell lie in the window, every line of the list
-  can be read, and the header covers nothing of the first card. A
+  can be read, and the first card stands clear of the header, not against it. A
   failing row names the page, the width, the role and the controls; the last rows name each role without Log out;
 - the Combinations page on a phone, on made-up answers: a selection with its analysis is no wider than the window,
-  and the list across reports names each report by its title.
+  and the list across reports names each report by its title;
+- the tables whose last column is kept in view (.keep-last), filled (narrow_pages_data.py), at 390 px: that column covers no
+  cell's words for good, and in the tables of the accounts, the locks and the settings (.dz-table), whose rows are cards, nothing is hidden sideways;
+- the map with a library that neither comes nor fails: 30 s after the start the page can be left; with the
+  library's style file held it is painted all the same, and the map waits for the file; the Overview of each
+  role while a script that every page has never comes: the link opens Your account, which does without.
 Needs Playwright with Chromium: without it in .venv the file runs itself again with the test tools' Python
 (~/lg-shots/venv), as tests/check_arrive_cover_browser.py does; without either it is skipped (exit 77), which a release
 run (LG_NO_SKIP=1) counts as a failure. Run: .venv/bin/python -B tests/check_phone_fit_browser.py"""
@@ -36,20 +41,15 @@ from urllib.parse import urlsplit
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLAT)
 import unit_check  # noqa: E402
+from narrow_pages_data import made_up  # noqa: E402
+from sees_letters import LETTERS, letters  # noqa: E402
 PLATFORM_PY = os.environ.get("LG_PLATFORM_PY") or sys.executable      # the app runs in it; this file may run in the test tools'
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
-    _tools = os.path.expanduser("~/lg-shots")
-    _shots = os.path.join(_tools, "venv", "bin", "python")
-    if os.path.exists(_shots) and not os.environ.get("LG_BROWSER_REEXEC"):
-        import glob
-        _env = dict(os.environ, LG_BROWSER_REEXEC="1", LG_PLATFORM_PY=sys.executable)
-        _libs = glob.glob(os.path.join(_tools, "libs", "usr", "lib", "*-linux-gnu"))
-        if _libs:
-            _env["LD_LIBRARY_PATH"] = os.pathsep.join(_libs + [p for p in [os.environ.get("LD_LIBRARY_PATH", "")] if p])
-        os.execve(_shots, [_shots, "-B", os.path.abspath(__file__)] + sys.argv[1:], _env)
+    from sees_letters import browser_tools
+    browser_tools(__file__, LG_PLATFORM_PY=sys.executable)
 if not sync_playwright:
     print("SKIPPED: install Playwright with Chromium (or ~/lg-shots/venv) to run the phone and tablet fit check")
     sys.exit(77)
@@ -113,7 +113,7 @@ AUDIT = (HEAD + '<link rel="stylesheet" href="/static/css/app.css"><link rel="st
          '<div class="table-wrap"><table class="hosts adm-table au-table"><thead><tr><th>Time (UTC)</th><th>Event</th><th>By</th><th>Account</th>'
          '<th>Address</th><th>Location</th><th>Browser</th><th>Detail</th></tr></thead><tbody><tr><td class="mono">2026-12-20 09:14</td>'
          '<td>Password accepted at sign-in<div class="adm-flag warn" id="odd"><b>Suspicious: look at this first</b>'
-         '<div>Password accepted, passkey step not finished: no finish recorded</div><div>From 203.0.113.9</div></div></td>'
+         '<ul><li>Password accepted, passkey step not finished: no finish recorded</li><li>From 203.0.113.9</li></ul></div></td>'
          '<td>–</td><td>example-analyst</td><td class="mono">203.0.113.9</td><td>–</td><td>Chrome · Windows</td>'
          '<td class="adm-detail">sign-in card in place</td></tr></tbody></table></div></main></body></html>').encode()
 UPDATE_CARD = re.search(r'<section class="st-card up-pane" id="tabUpdate" hidden>.*?</section>',
@@ -223,11 +223,11 @@ NOTES = """(words) => { const box = document.querySelector(".lg-notif-panel"), l
   return out.join(", "); }"""
 
 
-def app_pages():
-    """What page_render.py makes with the platform's own Python: {"templates", "roles", "pages"}."""
+def app_pages(*roles):
+    """What page_render.py makes with the platform's own Python: {"templates", "roles", "pages"}; roles named: every page of theirs, and "answers"."""
     with tempfile.TemporaryDirectory(prefix="lg-phone-fit-") as tmp:
         out = os.path.join(tmp, "pages.json")
-        r = subprocess.run([PLATFORM_PY, "-B", os.path.join(PLAT, "tests", "page_render.py"), out], capture_output=True, text=True, timeout=300)
+        r = subprocess.run([PLATFORM_PY, "-B", os.path.join(PLAT, "tests", "page_render.py"), out, *roles], capture_output=True, text=True, timeout=300)
         if r.returncode or not os.path.exists(out):
             ok("the app gives its pages to the check", False, f"exit {r.returncode}: {r.stderr[-300:]}")
             return {"templates": [], "roles": [], "pages": []}
@@ -282,19 +282,24 @@ def unreached(pg):
 
 
 def menu_entries_out(pg):
-    """{"menu > entry": why} of the header's menus, each opened: the entries that do not lie inside the window."""
-    out = {}
+    """{"menu > entry": why} of the header's menus, each opened: the entries that do not lie inside the window, and a menu
+    that shows no entry at all; and how many entries were looked at."""
+    out, looked = {}, 0
     for menu in pg.locator("header.hud details.nav-menu").all():
         if not menu.is_visible():
             continue
         menu.evaluate("(d) => { d.open = true; }")
         pg.wait_for_timeout(250)
-        for entry in menu.locator(".nav-menu-item").all():
+        name, entries = menu.locator("summary").get_attribute("aria-label"), menu.locator(".nav-menu-item").all()
+        looked += len(entries)
+        if not entries:
+            out[name] = "opened, and it shows no entry"
+        for entry in entries:
             why = why_not(entry)
             if why:
-                out[f"{menu.locator('summary').get_attribute('aria-label')} > {entry.get_attribute('aria-label')}"] = why
+                out[f"{name} > {entry.get_attribute('aria-label')}"] = why
         menu.evaluate("(d) => { d.open = false; }")
-    return out
+    return out, looked
 
 
 def said(lacks):
@@ -325,9 +330,9 @@ def header_rows(b, origin, app):
             if "Log out" in lacks:
                 no_way_out.setdefault(p["role"], []).append(p["path"])
             top, bar, card = pg.evaluate(CARD)
-            ok(f"{who}: the header covers nothing of the first card", top == 0 and card is not None and bar <= card + 1, [top, bar, card])
-            lacks = menu_entries_out(pg)
-            ok(f"{who}: every entry of an opened menu lies inside the window", not lacks, said(lacks))
+            ok(f"{who}: the first card stands 8 px or more below the header", top == 0 and card is not None and bar + 8 <= card, [top, bar, card])
+            lacks, n = menu_entries_out(pg)
+            ok(f"{who}: every entry of an opened menu lies inside the window ({n})", not lacks, said(lacks))
             bell = by_name(pg, "button", "1 notification")
             why = why_not(bell)                        # a bell that cannot be reached is not waited for
             if not why:
@@ -346,6 +351,8 @@ def header_rows(b, origin, app):
 SELECTION, SSH = "LG-A-0A0B0C0D", "LG-C-0A0B0C0E"
 FOUND = {"devices": 3, "records": 6, "repeat": 0, "same_day": 0, "networks": 1, "networks_all": [{"label": "Example Net", "asn": "64501", "devices": 3, "records": 6}],
          "regions": [], "cities": 0, "peak_hour": 3, "per_day": [["2026-12-20", 6]], "across": {}}
+LISTED = {"ip": "192.0.2.7", "network": "Example Net", "region": "Sample Region", "city": "Sampletown", "records": 2, "days": 1, "last": "2026-12-20 03:00",
+          "also": [], "infections": [], "issues": [], "cves": [], "earlier": []}
 CROSS = [{"code": "LG-X-0A0B0C0D", "hosts": 3, "parts": [{"title": "Accessible SSH Service", "items": ["Product: ExampleServer"]}, {"title": "Accessible HTTP Service", "items": []}]}]
 EVERY = {"days": ["2026-12-20"], "any_of": [], "infections": [], "infections_hosts": 0, "issues": [], "issues_total": 0,
          "cross": CROSS, "cross_total": 1, "cross_smaller": None, "multi_hosts": 3}
@@ -353,13 +360,13 @@ DAYS = {"notes": [], "memory_days": ["2026-12-20"], "report_day": "2026-12-20"}
 SERVICES = {"kind": "r", "section": "services", "name": "scan_ssh", "report": "scan_ssh", "items": ["Product: ExampleServer"], "text": "made-up"}
 
 
-def combination(b, origin, page, code, entry, summary):
-    """The page after one code was looked up and searched."""
+def combination(b, origin, page, code, entry, summary, more=None):
+    """The page after one code was looked up and searched; more: further answers, by address."""
     ctx = b.new_context(viewport={"width": 375, "height": 812}, is_mobile=True, has_touch=True, reduced_motion="reduce")
     ctx.add_init_script("window.__lgVW = 375;")
     ctx.route("**/api/**", answers({
         f"/api/combo-codes/{code}": {"code": code, **entry, **DAYS}, "/api/combos/search": {"id": "made-up"}, "/api/findings/people": {"people": []},
-        "/api/combos/search/made-up": {"state": "done", "done": 1, "total": 1, "log": [], "summary": summary, "networks": [], "preview": {}, "needs_review": False}}))
+        "/api/combos/search/made-up": {"state": "done", "done": 1, "total": 1, "log": [], "summary": summary, "networks": [], "preview": {}, "needs_review": False}, **(more or {})}))
     pg = ctx.new_page()
     pg.goto(origin + page)
     pg.wait_for_function("() => !document.documentElement.classList.contains('lg-arriving')")
@@ -394,6 +401,18 @@ def combination_rows(b, origin, app):
     ok("…and the code's own card says what a services report's code is", said_there == ["Publicly accessible services · report",
        "Exactly: the record carries these indicators and no other of the report's pattern fields (the values 5 or more hosts share)."], said_there)
     pg.context.close()
+    line = "Newest data: 20 December 2026. The report day itself is not loaded."
+    pg = combination(b, origin, page, SSH, SERVICES, {**FOUND, "newest": line, "top_devices": [LISTED]})
+    at = pg.evaluate("() => ['#cbNewest', '#cbTiles', '.cb-table'].map((s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1)")
+    ok("a search answered from an older day: its date stands above the figures and the list", 0 < at[0] < at[1] < at[2]
+       and pg.locator("#cbNewest").inner_text() == line, at)
+    pg.get_by_role("button", name="Search", exact=True).click()
+    pg.wait_for_selector("#cbStep3Box:not([hidden]) .ce-box h3")
+    ok("…once, also after a second search", pg.locator("#cbNewest").count() == 1, pg.locator("#cbNewest").count())
+    pg.context.close()
+    pg = combination(b, origin, page, SSH, SERVICES, FOUND)
+    ok("NEGATIVE: answered from the report day: no such line", pg.locator("#cbNewest").count() == 0)
+    pg.context.close()
     for section, words in (("issues", ["Publicly accessible services · issue", "Exactly: the record carries these associated tags and CVEs and no other."]),
                            ("infections", ["Network communications · infection / category",
                                            "Exactly: the record carries these indicators and no other C2 domain, DNS lookup, TLS name, user agent or tag."])):
@@ -403,15 +422,229 @@ def combination_rows(b, origin, app):
         pg.context.close()
 
 
+# what of a filled step 3 runs past the box it stands in, or past the window; and how many organisations it lists
+PAST = """() => { const out = [], name = (e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")}`, right = (e) => Math.round(e.getBoundingClientRect().right);
+  for (const box of document.querySelectorAll("#cbStep3Box, #cbStep3Box :is(.ce-box, .ce-req, .ce-nets, .ce-sec)")) for (const e of box.querySelectorAll("*"))
+    if (e.checkVisibility() && !e.closest("svg, .lgs-native") && right(e) > right(box) + 1) out.push(`${name(e)} to ${right(e)}, ${name(box)} to ${right(box)}`);
+  return { page: document.documentElement.scrollWidth, organisations: document.querySelectorAll("#cbStep3Box .ce-net").length, past: out }; }"""
+
+# the room between what stands under each other in the two requests: the one that is opened, and the one for the advisory
+ROOM = """() => ["details.ce-req", ".ce-req-open"].map((s) => { const at = [...document.querySelector(`#cbStep3Box ${s}`).children].filter((e) => e.tagName !== "SUMMARY" && e.checkVisibility()).map((e) => e.getBoundingClientRect()).filter((r) => r.height);
+  return at.slice(1).map((r, i) => Math.round(r.top - at[i].bottom)); })"""
+
+
+def step3_rows(b, origin, app):
+    """Combinations, step 3 with organisations, infections and issues, before it is sent: the request to management, and the one with across-report patterns."""
+    page = next((f"/page/{i}" for i, p in enumerate(app["pages"]) if (p["template"], p["role"]) == ("combinations.html", "analyst")), None)
+    nets = ["Example Telecommunications Company Limited", "Example University Network", "Example-Internet-Provider-Holdings-International"]
+    preview = {**EVERY, "infections": [{"name": "avalanche-andromeda", "hosts": 2}], "infections_hosts": 2, "issues": [{"name": "CVE-2026-12345", "hosts": 2}], "issues_total": 1,
+               "cross": [{**CROSS[0], "devices": [{"ip": f"192.0.2.{n}", "network": net, "asn": "64501"} for n, net in enumerate(nets, 7)]}]}
+    state = {"state": "done", "done": 1, "total": 1, "log": [], "summary": {**FOUND, "enrich": preview}, "networks": [{"network": n, "devices": 1, "records": 2} for n in nets], "preview": preview}
+    people = {"people": [{"name": "Example-Manager Longname of the Organisation", "code": "p-0a0b0c0d0e0f", "role": "management"}]}
+    print("\n== Combinations, step 3 filled")
+    if not page:
+        ok("the Combinations page opens for an analyst (step 3)", False)
+        return
+    for what, review in (("for the advisory", False), ("with across-report patterns", True)):
+        pg = combination(b, origin, page, SSH, SERVICES, FOUND, {"/api/combos/search/made-up": {**state, "needs_review": review}, "/api/findings/people": people})
+        pg.wait_for_selector("#cbStep3Box .ce-net")
+        pg.evaluate("() => document.querySelectorAll('#cbStep3Box details').forEach((d) => { d.open = true; })")
+        for w in (360, 375, 390):
+            pg.set_viewport_size({"width": w, "height": 812})
+            pg.wait_for_timeout(200)
+            got = pg.evaluate(PAST)
+            ok(f"{w} px, the request {what}: the page is no wider than the window", got["page"] <= w, got["page"])
+            ok(f"{w} px, the request {what}: nothing past the box it stands in", got["organisations"] == len(nets) and not got["past"], got)
+        for w in () if review else (390, 1440):
+            pg.set_viewport_size({"width": w, "height": 812})
+            pg.wait_for_timeout(200)
+            opened, advisory = pg.evaluate(ROOM)
+            ok(f"{w} px, the request as a finding: its fields stand as far apart as those of the request under it", len(opened) > 3 and min(advisory) > 0 and set(opened) == {min(advisory)}, [opened, advisory])
+        pg.context.close()
+
+
+# the tables on show whose last column is kept in view: is it kept here, how many rows, how much is hidden sideways, and which words it covers for good: those of the first
+# words of a row before anything is scrolled, and those too wide for the room beside it
+KEPT = """() => [...document.querySelectorAll(".keep-last")].filter((t) => t.checkVisibility()).map((t) => {
+  let f = t.parentElement; while (f && !/auto|scroll/.test(getComputedStyle(f).overflowX)) f = f.parentElement;
+  const name = t.id || [...t.classList].find((c) => /^(st|ci|it)-/.test(c)) || t.className, wrong = [], rows = [...t.tBodies].flatMap((b) => [...b.rows]).filter((r) => r.cells.length > 2);
+  if (!f) return { name, rows: 0, kept: false, hidden: 0, wrong };
+  f.scrollLeft = 0; const r = document.createRange(); let kept = false;
+  for (const row of rows) { const last = row.cells[row.cells.length - 1], q = last.getBoundingClientRect(), room = f.clientWidth - q.width; let first = true;
+    if (getComputedStyle(last).position !== "sticky" || f.scrollWidth <= f.clientWidth + 1) continue;
+    kept = true;
+    for (const c of [...row.cells].slice(0, -1)) { r.selectNodeContents(c); const at = c.textContent.trim() ? [...r.getClientRects()] : []; if (!at.length) continue;
+      if (at.some((x) => x.width > room + 1) || first && at.some((x) => x.right > q.left + 1)) wrong.push(c.textContent.trim().slice(0, 40));
+      first = false; } }
+  return { name, rows: rows.length, kept, hidden: f.scrollWidth - f.clientWidth, wrong }; })"""
+KEPT_PAGES = ("admin.html", "definitions.html", "unusual.html", "account.html", "settings.html", "security.html", "intelligence.html")
+KEPT_TABS = "main [role=tab], .st-tabs button"
+SCRIPTS_KEEP = {"st-table", "ci-table", "it-table"}      # those the scripts build: passkeys, Code check, a report of Intelligence
+
+
+def filled(own):
+    """The made-up answers of the filled pages, else the app's own."""
+    def give(route):
+        url = urlsplit(route.request.url)
+        mine = json.loads(json.dumps(own.get(url.path)))
+        body = made_up(url.path, url.query, mine)
+        body = mine if body is None else body
+        route.fulfill(status=404 if body is None else 200, content_type="application/json", body=json.dumps(body or {}))
+    return give
+
+
+def kept_rows(b, origin, own):
+    """The administrator's filled pages at 390 px, each tab: what a kept last column covers."""
+    seen = {}
+    print("\n== the last column kept in view, 390x844")
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce")
+    ctx.route("**/api/**", filled(own))
+    for template in KEPT_PAGES:
+        pg = ctx.new_page()
+        pg.goto(f"{origin}/filled/{template}", wait_until="networkidle")
+        opens = [f"document.querySelectorAll({json.dumps(KEPT_TABS)})[{t}]" for t in range(pg.locator(KEPT_TABS).count())]
+        opens.append("[...document.querySelectorAll('.it-acts button')].find((x) => x.checkVisibility())")
+        for one in ("null", *opens):
+            pg.evaluate(f"() => {{ const x = {one}; if (x?.checkVisibility()) x.click(); }}")
+            pg.wait_for_timeout(400)
+            for t in pg.evaluate(KEPT):
+                if t["rows"] and not seen.get(t["name"], {}).get("wrong"):      # the first fault of a table stays
+                    seen[t["name"]] = t
+        pg.close()
+    ctx.close()
+    marked, cards = set(), {"usersTable", "locksTable", "triedTable", "decoyTable"}
+    for f in os.listdir(os.path.join(PLAT, "templates")):
+        with open(os.path.join(PLAT, "templates", f), encoding="utf-8") as fh:
+            for box, tag in re.findall(r'(\bdz-table\b[^>]*>)?<table([^>]*\bkeep-last\b[^>]*)>', fh.read()):
+                name = re.search(r'id="(\w+)"', tag)[1]
+                marked.add(name)
+                cards |= {name} if box else set()
+    every = sorted(marked | SCRIPTS_KEEP)
+    ok(f"every table with a kept column held rows ({len(every)})", marked and set(every) <= set(seen), sorted(set(every) - set(seen)))
+    for name in every:
+        got = seen.get(name)
+        ok(f"{name}, at 390 px: no kept column covers the words of a cell", got and not got["wrong"], got)
+    wide = {n: seen.get(n) for n in sorted(cards) if n not in seen or seen[n]["kept"] or seen[n]["hidden"] > 1}
+    ok("the tables of the accounts, the locks and the settings, at 390 px: a row is a card, nothing hidden sideways", not wide, wide)
+
+
+def held_rows(b, origin):
+    """The map while its libraries neither come nor fail: the connection is held, nothing is answered."""
+    print("\n== the map, a library that neither comes nor fails, 390x844")
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce")
+    ctx.route(lambda url: not url.startswith(origin), lambda route: None if route.request.resource_type == "script" else route.abort())
+    ctx.route("**/api/**", answers())
+    pg = ctx.new_page()
+    pg.goto(origin + "/filled/index.html", wait_until="commit")
+    pg.wait_for_timeout(30000)
+    label, out = pg.locator("#lgTransition .lg-transition-label"), pg.locator("#lgTransition a")
+    said_there = [pg.evaluate("document.readyState"), label.is_visible() and label.inner_text(), out.count()]
+    ok("30 s after the start: the loading screen says 'Still loading', with one way out on it", said_there == ["loading", "Still loading", 1], said_there)
+    if out.count():
+        out.click()
+        pg.wait_for_url(origin + "/", timeout=5000)
+    ok("...and it leads to the Overview", pg.url == origin + "/", pg.url)
+    ctx.close()
+
+
+# before any script of the page: made-up libraries. The map notes what it finds of the style file when it is built, and ends there
+MADE_MAP = """(() => { const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return kind === "webgl2" ? {} : real.call(this, kind, ...a); };
+  window.__built = []; window.deck = {};
+  window.mapboxgl = { Map: class { constructor() { const l = document.getElementById("mapStyle");
+    window.__built.push([l?.media, getComputedStyle(document.documentElement).getPropertyValue("--who").trim()]); throw new Error("a made-up map"); } } }; })()"""
+
+
+def held_style_rows(b, origin):
+    """The map while its library's style file is held; then once it comes, and once it fails."""
+    print("\n== the map, the library's style file held, 390x844")
+    page = PAGES["/filled/index.html"].decode()
+    # the made-up file is not the one the page's integrity names: taken out here, the link's place and media stay
+    page = re.sub(r'(<link [^>]*href=")https://api\.mapbox\.com/[^"]+("[^>]*?) integrity="[^"]+"', r"\1/made-up.css\2", page)
+    for end in ("never", "comes", "fails"):
+        held = []
+        ctx = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce")
+        ctx.add_init_script(MADE_MAP)
+        ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
+        ctx.route("**/api/**", answers())
+        ctx.route("**/made-up.css", kept_in(held))
+        # the page's own later style says the same thing: it comes after the library's, so it must win
+        ctx.route(origin + "/network-communications", page_of(page.replace("</head>", "<style>:root { --who: page; }</style></head>")))
+        pg = ctx.new_page()
+        pg.goto(origin + "/network-communications", wait_until="commit")
+        pg.wait_for_timeout(3000)
+        seen = pg.evaluate("[performance.getEntriesByName('first-paint').length, document.readyState !== 'loading', window.__built]")
+        ok(f"{end}: 3 s after the start the page is painted and read to its end, the map not built", len(held) == 1 and seen == [1, True, []], [len(held), seen])
+        if held and end == "comes":
+            held[0].fulfill(status=200, content_type="text/css", headers={"Access-Control-Allow-Origin": "*"}, body=":root { --who: library; --lib: 1; }")
+        elif held and end == "fails":
+            held[0].abort()
+        pg.wait_for_timeout(7000 if end == "never" else 1500)
+        built, box = pg.evaluate("window.__built"), pg.locator(".map-missing h1")
+        if end == "never":
+            said = [built, box.count() and box.inner_text(), pg.locator("#lgTransition.on").count()]
+            ok("never: 10 s after the start the page says the map could not be loaded, the loading screen gone, no map", said == [[], "The map could not be loaded", 0], said)
+        else:
+            lib = pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--lib').trim()")
+            want = [[["all", "page"]], "1", 0] if end == "comes" else [[["print", "page"]], "", 0]
+            ok(f"{end}: the map is built then, once; " + ("the file is on, and the page's own style still wins over it" if end == "comes" else "without the file, as before"),
+               [built, lib, box.count()] == want, [built, lib, box.count()])
+        ctx.close()
+
+
+def kept_in(held):
+    """Keeps each request in the list, unanswered."""
+    return lambda route: held.append(route)
+
+
+def page_of(body):
+    """Answers with this page."""
+    return lambda route: route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
+
+
+def held_overview_rows(b, origin, app):
+    """The Overview of each role while a script every page has never comes: its link opens a page that does without."""
+    print("\n== the Overview, a script that neither comes nor fails, 390x844, each role")
+    html = {(p["template"], p["role"]): p["html"] for p in app["pages"]}
+    ok("every built-in role has an Overview to open", len(app["roles"]) > 1 and all(html.get(("overview.html", r)) for r in app["roles"]), app["roles"])
+    opened = []
+    for role in app["roles"]:
+        for held in ("lg-copy.js", "loader.js"):              # in the header, and after the page's last line
+            ctx = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce")
+            ctx.route("**/api/**", answers())
+            ctx.route(f"**/static/js/{held}*", lambda route: None)
+            for path, name in (("/", "overview.html"), ("/account", "account.html")):
+                ctx.route(origin + path, page_of(html.get((name, role), "")))
+            pg = ctx.new_page()
+            pg.goto(origin + "/", wait_until="commit")
+            opened.append((f"{role}, {held}", ctx, pg))
+    opened[-1][2].wait_for_timeout(30000)
+    for who, _ctx, pg in opened:
+        out = pg.locator("#lgTransition a")
+        said = [pg.evaluate("document.readyState"), out.count() and out.inner_text()]
+        ok(f"{who}: 30 s after the start the one link says 'Go to Your account'", said == ["loading", "Go to Your account"], said)
+        if out.count():
+            out.click(no_wait_after=True)
+    opened[-1][2].wait_for_timeout(15000)
+    for who, ctx, pg in opened:
+        there = [pg.url.removeprefix(origin), pg.locator("#pkCard").is_visible(), pg.locator("#lgTransition.on").count(), pg.locator("header.hud a[href='/']").count() > 0]
+        ok(f"{who}: ...and Your account opens without that script, the loading screen gone", there == ["/account", True, 0, True], there)
+        ctx.close()
+
+
 def main():
-    app = app_pages()
+    app, full = app_pages(), app_pages("admin")
+    PAGES.update({f"/filled/{p['template']}": p["html"].encode() for p in full["pages"]})
     PAGES.update({f"/page/{i}": p["html"].encode() for i, p in enumerate(app["pages"])})
+    PAGES["/"] = (HEAD + "<title>overview</title></head><body>overview</body></html>").encode()
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     origin = f"http://127.0.0.1:{srv.server_address[1]}"
     try:
         with sync_playwright() as p:
             b = p.chromium.launch()
+            blind = letters(b.new_page())
+            ok(LETTERS, not blind, blind)
             for size, (w, h) in {"phone": (375, 812), "tablet": (768, 1024), "desktop": (1600, 900)}.items():
                 print(f"\n== {size} {w}x{h}")
                 mobile = size != "desktop"
@@ -431,14 +664,14 @@ def main():
                 ok("Settings: the page is the device's width", pg.evaluate("innerWidth") == w, pg.evaluate("innerWidth"))
                 dim = pg.evaluate(DIMMED)
                 ok("Settings, Workers: a tick box that cannot be used is dim with its words, one that can is not, and nothing is dimmed twice",
-                   dim[:2] == [[1, 1], [.55, .55]] and dim[2][0] == .55, dim)
+                   dim == [[1, 1], [.55, .55], [.55, .55]], dim)
                 pg.goto(origin + "/findings"); pg.wait_for_timeout(300)
                 cut = pg.evaluate(CUT, "article.fd-card")
                 ok("Findings: nothing past a card's edge (pills, the long button, the sub-card's global line)", not cut, cut)
                 pg.goto(origin + "/audit"); pg.wait_for_timeout(300)
                 ok("Audit: a long code keeps the page the device's width", pg.evaluate("innerWidth") == w
                    and pg.evaluate("document.documentElement.scrollWidth") <= w, [pg.evaluate("innerWidth"), pg.evaluate("document.documentElement.scrollWidth")])
-                out = pg.evaluate(OUTSIDE, "#odd, #odd div")
+                out = pg.evaluate(OUTSIDE, "#odd, #odd li")
                 ok("Audit: a suspicious entry's reasons are in sight without scrolling sideways", not out, out)
                 for page, what in (("/update-helper", "the update helper is not installed"), ("/update-left", "timers left to replace")):
                     pg.goto(origin + page); pg.wait_for_selector("#upBody .up-state")
@@ -451,6 +684,11 @@ def main():
                 ctx.close()
             header_rows(b, origin, app)
             combination_rows(b, origin, app)
+            step3_rows(b, origin, app)
+            kept_rows(b, origin, full.get("answers", {}))
+            held_rows(b, origin)
+            held_style_rows(b, origin)
+            held_overview_rows(b, origin, app)
             b.close()
     finally:
         srv.shutdown()

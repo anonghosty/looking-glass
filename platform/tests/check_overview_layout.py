@@ -83,6 +83,10 @@ def cards(html):
     return out
 
 
+# the way out of the Overview's loading screen while one of its scripts never comes (arrive-fade.js)
+with open(os.path.join(HERE, "..", "static", "js", "arrive-fade.js"), encoding="utf-8") as fh:
+    WAY = re.search(r'contains\("ov-page"\) \? \["([^"]+)"', fh.read())
+
 for role in ROLES:
     print(f"== {role}{' (sees the platforms)' if role in VIEW else ''}")
     st, loc, html = get(role, "/")
@@ -93,6 +97,11 @@ for role in ROLES:
        '<svg class="intro-logo"' in html and 'class="il-arc"' in html and 'class="ov-logo"' not in html)
     head = html.split("</head>")[0]
     ok(f"{role}: the arrival cover applies (arrive-fade.js in <head>, loader.js)", "js/arrive-fade.js" in head and "js/loader.js" in html)
+    way = get(role, WAY.group(1)) if WAY else (0, "no other page named", "")
+    ok(f"{role}: a loading screen that never ends leads to another page this role may open, not back to the Overview",
+       'class="settings-page ov-page"' in html and way[0] == 200 and 'class="ov-hero"' not in way[2] and 'id="pkCard"' in way[2], way[:2])
+    waits = [t for t in re.findall(r"(?i)<script\b[^>]*>", way[2].split("</head>")[-1]) if " defer" not in t]
+    ok(f"{role}: ...and that page waits for no script, so it opens without the one that hangs", way[2] and not waits, waits[:4])
     ov = get(role, "/overview")
     ok(f"{role}: /overview is the same Overview" + (" (a 302 to /)" if role in VIEW else ""),
        ov[:2] == (302, "/") if role in VIEW else (ov[0] == 200 and 'class="ov-hero"' in ov[2]), ov[:2])

@@ -9,7 +9,7 @@ is jobs colliding on large data, not many users).
    heavy jobs whose windows (start + longest duration) overlap must be kept apart by a lock (one both take, not both
    shared), or be listed in job_schedule.ALLOWED_TOGETHER with the reason; the quarterly report and the purge never
    fall on one day; no heavy job other than the pipeline's own runs falls in the working hours (AUDIT_WORK_HOURS); the
-   tripwire and the weekly names refresh sit in a quiet slot between two pipeline runs. Every schedule
+   weekly names refresh sits in a quiet slot between two pipeline runs. Every schedule
    bin/shadowserver schedule accepts is tried for the purge.
 3. The locks really work, with temporary folders: while the platform holds the pipeline's run lock (making a report), a
    run started like run.sh exits; while a run holds it, the platform does not start a report (it waits for the next
@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import date, datetime, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -81,8 +82,13 @@ ok("the cron lines parse", all(js.parse_cron(j["rule"]["cron"]) for j in js.JOBS
 ok("cron arithmetic: */30 fires at 00:00 and 00:30 ... 23:30 (48 a day); Mondays 04:17 only on a Monday",
    js.cron_starts("*/30 * * * *", date(2026, 11, 23)) == list(range(0, 1440, 30))
    and js.cron_starts(js.NAMES_CRON, date(2026, 11, 23)) == [257] and js.cron_starts(js.NAMES_CRON, date(2026, 11, 24)) == [])
-ok("the tripwire's time is kept here, for its module to read (TRIPWIRE_CRON and TRIPWIRE_TIME agree)",
-   js.cron_starts(js.TRIPWIRE_CRON, date(2026, 11, 23)) == [int(js.TRIPWIRE_TIME[:2]) * 60 + int(js.TRIPWIRE_TIME[3:])])
+import code_integrity  # noqa: E402
+# FAILS on the old code: "daily at 03:45 UTC", a time nothing ran at
+trip = js.BY_NAME["tripwire"]
+ok("the code check's row says what code_integrity.py does: after a start, after the pipeline's next run, then every 24 hours",
+   trip["rule"] == {"every_s": code_integrity.CHECK_EVERY, "after_start_s": code_integrity.FIRST_AFTER} and not trip["quiet"]
+   and all(w in trip["when"] for w in ("about 3 minutes after start", "the pipeline's next run", "every 24 hours")) and "UTC" not in trip["when"],
+   (trip["rule"], trip["when"]))
 
 
 # ------------------------------------------------------------------ 2. the simulation
@@ -142,7 +148,7 @@ for first, days in spans:
     quiet_bad = [(j["name"], s) for j in js.JOBS if j["quiet"] for s, e in W[j["name"]]
                  if any(ps < e and s < pe for ps, pe in pl)
                  or any(max(s, d * 1440 + wh[0] * 60) < min(e, d * 1440 + wh[1] * 60) for d in range(s // 1440, e // 1440 + 1))]
-    ok(f"{first} + {days} days: the tripwire and the names refresh sit between two pipeline runs, outside working hours",
+    ok(f"{first} + {days} days: the names refresh sits between two pipeline runs, outside working hours",
        not quiet_bad, "; ".join(f"{n} at {hm(s)}" for n, s in quiet_bad[:3]))
 
 print("\nEvery pipeline schedule bin/shadowserver accepts (the purge runs inside the first run of its day)")
@@ -175,10 +181,10 @@ FLOCK = shutil.which("flock")
 
 
 def runsh_starts(lock):
-    """Would a pipeline run start now? Exactly run.sh's lines: a symbolic link refused, the lock file made 0644 when
-    missing, opened read-only (run.sh: exec 9<shared/.pipeline.lock; flock -n 9; here on the path given)."""
-    r = subprocess.run(["bash", "-c", '[ -L "$1" ] && exit 1; [ -e "$1" ] || (umask 022; : > "$1"); exec 9<"$1"; flock -n 9',
-                        "_", lock], capture_output=True, timeout=30)
+    """Would a pipeline run start now? run.sh's lines: a symbolic link refused, the lock file made 0600 when missing,
+    opened read-only, taken, and still the file at its place (here on the path given)."""
+    r = subprocess.run(["bash", "-c", '[[ -L "$1" ]] && exit 1; [[ -e "$1" ]] || (umask 077; : >> "$1"); exec 9<"$1"; '
+                                      'flock -n 9 && [[ "$1" -ef /dev/fd/9 ]]', "_", lock], capture_output=True, timeout=30)
     return r.returncode == 0
 
 
@@ -221,8 +227,41 @@ try:
         os.close(fd)
     ok("...and not once the run has ended", js.pipeline_running(base) is False)
     os.symlink(lock, os.path.join(tmp, "elsewhere.lock"))
-    with js.pipeline_paused(base, os.path.join(tmp, "elsewhere.lock")) as held:
-        ok("a lock reached through a symbolic link is never opened", held is None)
+    unread = getattr(js, "UNREADABLE_TEXT", "(this version has no such text)")
+    real_open, real_flock = os.open, fcntl.flock
+
+    def refused_lock(path, *a, **k):
+        """os.open as an account that may not read the lock sees it."""
+        if str(path) == lock:
+            raise PermissionError(13, "Permission denied")
+        return real_open(path, *a, **k)
+
+    def late_flock(fd, how):
+        """flock when a run puts a new lock file in place just before it."""
+        with open(lock + ".next", "w"):
+            pass
+        os.replace(lock + ".next", lock)
+        real_flock(fd, how)
+
+    def answer(look, path=None):
+        """What the platform makes of the lock: the text it raises, or what it goes on with."""
+        try:
+            if look is js.pipeline_running:
+                return look(base, path)
+            with look(base, path) as got:
+                return got
+        except js.PipelineBusy as e:
+            return str(e)
+    got = answer(js.pipeline_paused, os.path.join(tmp, "elsewhere.lock"))
+    ok("a lock reached through a symbolic link is never opened, and no report is started", got == unread, got)
+    with mock.patch.object(js.os, "open", refused_lock):
+        got = answer(js.pipeline_paused)
+        ok("a lock this account cannot open: no report is started, and the text says why", got == unread, got)
+        got = answer(js.pipeline_running)
+        ok("...pipeline_running() does not say that no run is on", got == unread, got)
+    with mock.patch.object(js.fcntl, "flock", late_flock):
+        got = answer(js.pipeline_paused)
+    ok("the lock file is replaced while the platform takes it: it does not hold it, and waits", got == js.BUSY_TEXT, got)
 
     # the platform's quarterly background check and Make it again, with the build replaced by a probe
     import json  # noqa: E402
@@ -282,7 +321,7 @@ try:
             os.close(fd)
         ok("on the report's day, while the 00:00 run loads: the report is not started", probe["calls"] == 0, str(probe))
         ok("...the log says it waits, in plain words, and when it tries again",
-           any("2026Q4 waits: the database pipeline is loading reports; tried again at the next check (in 10 minutes)" in x
+           any(f"2026Q4 waits, tried again at the next check (in 10 minutes): {js.BUSY_TEXT}" in x
                for x in lines.lines), str(lines.lines))
         ok("...nothing is recorded as made", not audit.rows and not os.path.exists(os.path.join(base, "data", "quarterly", "2026Q4")))
         api["tick"](now=day3 + 600)                      # the next check: the run has ended
@@ -303,11 +342,28 @@ try:
             os.close(fd)
         ok("Make it again while a run loads: refused with a plain sentence, not made", refused == js.BUSY_TEXT
            and probe["calls"] == 1 and api["busy"]["error"] == js.BUSY_TEXT, refused)
+        lines.lines.clear()
+        with mock.patch.object(js.os, "open", refused_lock):
+            api["tick"](now=day3 + 1200)
+            ok("the lock cannot be read on the report's day: no report, and the log says why",
+               probe["calls"] == 1 and any(unread in x for x in lines.lines), str(lines.lines))
+            other = os.path.join(tmp, "platform2")       # its own state: a quarter that can be made again
+            os.makedirs(os.path.join(other, "data", "quarterly"))
+            with open(os.path.join(other, "data", "quarterly", "state.json"), "w") as fh:
+                json.dump({"since": "2026-01-01", "oldest_day": "2020-01-01"}, fh)
+            web = Flask("lg_jobs_check_2")
+            api2 = qq.install(web, {"base_dir": other, "db": None, "has_perm": lambda p: True, "csrf_ok": lambda: True,
+                                    "fresh": lambda: True, "audit": audit, "logger": qlog, "serving": False, "findings": None,
+                                    "settings": None})
+            again = qq.can_make(datetime.now(timezone.utc).date(), "", "2020-01-01")[0]
+            r = web.test_client().post("/api/admin/quarterly/make", json={"quarter": again})
+            ok("...Make it again: refused, and the answer names the cause", r.status_code == 409
+               and (r.get_json() or {}).get("error") == unread and not api2["busy"]["quarter"], (r.status_code, r.get_json()))
         os.environ["PIPELINE_DIR"] = os.path.join(tmp, "nowhere")
         lines.lines.clear()
         api["make"]("2026Q3", "made again on request", "ada.admin")
-        ok("no pipeline beside the platform (another computer): the report is made, and the log says it could not wait",
-           probe["calls"] == 2 and any("could not be read here" in x for x in lines.lines), str(lines.lines))
+        ok("no pipeline beside the platform (another computer): the report is made, and the log says that it did not wait",
+           probe["calls"] == 2 and any("no run lock of a database pipeline here" in x for x in lines.lines), str(lines.lines))
     finally:
         qq.build = real_build
 finally:
@@ -328,7 +384,7 @@ ok("quarterly.py: a report is made with the pipeline's run lock, then data/quart
    0 < i_p < i_q < i_b, f"{i_p} {i_q} {i_b}")
 ok("quarterly.py: Make it again asks whether a run is loading before it starts", "job_schedule.pipeline_running(base)" in src)
 ok("quarterly.py: the background check logs the wait (Waiting) apart from the other refusals",
-   re.search(r"except Waiting:\s+if log:\s+log\.info\(", src) is not None)
+   re.search(r"except Waiting as why:\s+if log:\s+log\.info\(", src) is not None)
 TOP = os.path.dirname(HERE)
 CANDS = [p for p in (os.environ.get("LG_PIPELINE_DIR"), os.path.join(TOP, "database"), os.path.join(TOP, "shadowserver")) if p]
 

@@ -60,7 +60,7 @@ try:
     proj = os.path.join(W, "platform")
     os.makedirs(os.path.join(proj, "data"))
     os.makedirs(os.path.join(proj, "manage"))
-    for f in ("manage/backup.sh", "manage/backup_crypt.sh", "at_rest.py", "audit_checkpoint.py"):
+    for f in ("manage/backup.sh", "manage/backup_crypt.sh", "at_rest.py", "audit_checkpoint.py", "backup_fresh.py"):
         if os.path.isfile(os.path.join(PLAT, f)):
             shutil.copy(os.path.join(PLAT, f), os.path.join(proj, f))
     os.chmod(os.path.join(proj, "manage", "backup.sh"), 0o755)

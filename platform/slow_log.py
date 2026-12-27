@@ -14,6 +14,8 @@ import os
 import threading
 import time
 
+from backup_fresh import finite
+
 _LOCK = threading.Lock()
 _INFLIGHT = {"n": 0, "total": 0}
 _MINUTES = {}                                   # minute (epoch // 60) -> requests started in it (the last 60 kept)
@@ -30,10 +32,7 @@ def counts():
 
 
 def threshold():
-    try:
-        return max(0.0, float(os.environ.get("SLOW_REQUEST_S", "2") or 0))
-    except ValueError:
-        return 2.0
+    return max(0.0, finite(os.environ.get("SLOW_REQUEST_S", "2") or 0, 2.0))
 
 
 def record(path, line):

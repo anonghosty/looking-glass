@@ -363,6 +363,15 @@ r = c5.post("/login", data={"username": WP, "password": PW}, headers=SWAP)
 ok("5 five wrong (four in place, one by the form) lock: the right password then gets 429",
    r.status_code == 429 and (r.get_json(silent=True) or {}).get("view") == "signin", r.status_code)
 ok("5 each wrong try audited once", [e for e, _ in AUDIT].count("login_failed") == 5, [e for e, _ in AUDIT])
+kept_ = copy.deepcopy(throttle.fail)
+for i_ in range(throttle.address_fails):                    # the whole address locked: the script gets the card that says so
+    throttle.failed("127.0.0.1", f"made-up-{i_}")
+r = c5.post("/login", data={"username": WP, "password": PW}, headers=SWAP)
+j = r.get_json(silent=True) or {}
+ok("5 a locked address: 429 JSON, the card with the minutes and no form", r.status_code == 429 and "Sign-in is locked" in (j.get("card") or "")
+   and 'class="auth-card"' in j["card"] and "<form" not in j["card"], (r.status_code, sorted(j)))
+throttle.fail.clear()
+throttle.fail.update(kept_)
 
 # ---------------- 6. header on a later step
 print("6. the header on a later step")
@@ -655,8 +664,8 @@ ok("12 view transition: every page built on auth_base.html opts in (no reduced m
    and ".auth-card { view-transition-name: auth-card; }" in BASE and "view-transition" not in WEL and "view-transition" not in CSS
    and all("@view-transition" in pages[p].get_data(as_text=True) for p in ("/login", "/register", "/forgot"))
    and "@view-transition" in en and "@view-transition" in done_page)
-ok("12 view transition: no policy change (the inline style is allowed by the signed-out policy's style-src as before)",
-   "style-src 'self' 'unsafe-inline'" in lg_csp and "style-src 'self' 'unsafe-inline'" in r.headers.get("Content-Security-Policy", ""))
+ok("12 view transition: the inline style is allowed by its nonce in the signed-out policy, never by 'unsafe-inline'",
+   all("style-src 'self' 'nonce-" in x and "unsafe-inline" not in x for x in (lg_csp, r.headers.get("Content-Security-Policy", ""))))
 ok("12 view transition: the arriving card does not turn or rise as well (pagereveal with a transition, or one active)",
    ':active-view-transition' in turn_js and 'addEventListener("pagereveal", (e) => { if (e.viewTransition) arrived(); }, { once: true })' in turn_js
    and 'document.body.classList.add("auth-arrived")' in turn_js and ".auth-arrived .auth-hero { animation: none; }" in BASE)

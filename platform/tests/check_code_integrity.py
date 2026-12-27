@@ -864,7 +864,8 @@ try:
            "code_integrity_password_failed", "code_integrity_local_accepted", "code_integrity_local_ignored",
            "code_integrity_compiled", "code_integrity_approved_batch", "code_integrity_quarantine_batch",
            "code_integrity_approval_dropped",
-           "code_integrity_approvals_cleared", "code_integrity_decision_dropped")
+           "code_integrity_approvals_cleared", "code_integrity_decision_dropped", "code_integrity_unfinished",
+           "code_integrity_finished")
     ok("every audit event has a readable name and a tab in the Audit portal",
        all(e in audit_portal.LABEL and e in audit_portal.TAB_OF for e in evs) and set(re.findall(r'"(code_integrity_\w+)"', src)) <= set(evs))
     ok("the label of a marked file that is gone says what is known: whether it left the folder is in the entry (r17)",
@@ -874,6 +875,94 @@ try:
        "import code_integrity" in fsrc and "code_integrity.bell(" in open(os.path.join(PLAT, "system_alerts.py"), encoding="utf-8").read())
     ok("the background check starts only in the running service (serving), once a day", "if ctx.get(\"serving\")" in src
        and CI.CHECK_EVERY == 86400)
+    # after a start the pipeline's part is from before it. FAILS on the old code: a fault the pipeline found right after an
+    # update was in the bell 24 hours later
+    DAY, T0 = CI.CHECK_EVERY, 1_800_000_000
+
+    class Over(Exception):
+        """the made-up days are over"""
+
+    def checks_at(published, until=3 * DAY, first=CI.FIRST_AFTER, run=lambda now: None, log=None):
+        """When the checks ran, in seconds after a start; published: {second: the pipeline's "at" then}, None: no pipeline."""
+        now, ran = [0], []
+
+        def pause(s):
+            now[0] += s
+            if now[0] > until:
+                raise Over
+
+        def at():
+            return None if published is None else max((v for k, v in published.items() if k <= now[0]), default=0)
+
+        def one():
+            ran.append(now[0])
+            run(now[0])
+        try:
+            CI.daily(one, at, first, log, pause, lambda: T0)
+        except Over:
+            pass
+        return ran
+    warm, waits = CI.after_warmup, []
+    CI.after_warmup = lambda log=None, most=0: waits.append(1)
+    try:
+        before = {0: T0 - 900}
+        got = checks_at({**before, 1500: T0 + 1500})
+        ok("the pipeline runs 25 minutes after a start: one more check within a minute, then every 24 hours from there",
+           len(got) == 4 and got[0] == 180 and 1500 <= got[1] <= 1560 and [b - a for a, b in zip(got[1:], got[2:])] == [DAY, DAY], got)
+        ok("…both wait for the warm-up and the day loads", len(waits) == 2, waits)
+        got = checks_at({**before, **{t: T0 + t for t in range(1500, 3 * DAY, 1800)}})
+        ok("at most one extra check per start, however often the pipeline runs", len(got) == 4 and got[2] - got[1] == DAY, got)
+        ok("the pipeline ran before the first check: no extra one", checks_at({**before, 100: T0 + 100}) == [180, 180 + DAY, 180 + 2 * DAY])
+        ok("no pipeline here, or one that writes no such file: no waiting, no extra one", checks_at(None) == [180, 180 + DAY, 180 + 2 * DAY])
+        got = checks_at({**before, DAY + 5000: T0 + DAY + 5000})
+        ok("no run for a day: the daily check comes, and the extra one after the run", got[:2] == [180, 180 + DAY] and len(got) == 4
+           and 0 <= got[2] - DAY - 5000 <= 60 and got[3] - got[2] == DAY, got)
+        ok("the pipeline wrote none yet: waited for as well", len(checks_at({900: T0 + 900})) == 4)
+        ok("a link found at the start: at once, and the extra one all the same", [x < 1600 for x in checks_at({**before, 1500: T0 + 1500}, first=0)][:2] == [True, True])
+
+        class Log:
+            said = []
+
+            def exception(self, *a):
+                self.said.append(a)
+
+        def broken(_now):
+            raise ValueError("made up")
+        ok("a check that breaks is logged and does not end the days", len(checks_at({**before, 1500: T0 + 1500}, run=broken, log=Log())) == 4 and len(Log.said) == 4)
+        # with the pipeline's own file: what it finds in its first run after the start is in the state after the extra check
+        pipe = os.path.join(W, "pipeline-next-run")
+        os.makedirs(os.path.join(pipe, "shared"))
+        saved_dir, PL.find_dir = PL.find_dir, lambda b: pipe
+        new = {"key": "database/bin/made_up", "part": "database", "rel": "bin/made_up", "kind": "unknown", "sha256": "c" * 64,
+               "expected": "", "former": False, "high": False}
+
+        def publish(at, findings):
+            with open(os.path.join(pipe, "shared", "code_check.json"), "w", encoding="utf-8") as fh:
+                json.dump({"at": at, "checked": True, "why": "", "files": 1, "findings": findings, "folder": pipe}, fh)
+        found, now = [], [0]
+
+        def pause(s):
+            now[0] += s
+            if now[0] > 3000:
+                raise Over
+            if now[0] >= 1500:
+                publish(T0 + 1500, [new])
+        try:
+            ok("before it wrote the file: 0", CI.pipeline_checked_at(base) == 0)
+            publish(T0 - 900, [])
+            ok("…then its time", CI.pipeline_checked_at(base) == T0 - 900)
+            try:
+                CI.daily(lambda: found.append(new["key"] in {f["key"] for f in CI.check(base, Audit())["findings"]}),
+                         lambda: CI.pipeline_checked_at(base), pause=pause, clock=lambda: T0)
+            except Over:
+                pass
+            ok("what the pipeline found right after an update is said after its run, not a day later", found == [False, True], found)
+        finally:
+            PL.find_dir = saved_dir
+            CI.check(base, Audit())
+        ok("no pipeline: None", CI.pipeline_checked_at(base) is None)
+    finally:
+        CI.after_warmup = warm
     HELD = os.environ.get("LG_HELD_DIR", "")
 
     def page_file(sub, name):
@@ -930,6 +1019,13 @@ finally:
             except OSError:
                 pass
     shutil.rmtree(W, ignore_errors=True)
+
+with tempfile.TemporaryDirectory(prefix="lg-code-text-") as folder_:
+    with open(os.path.join(folder_, "x.json"), "w") as fh_:
+        fh_.write('{"a": "\\uD800"}')
+    ok("text that cannot be stored is shown written out, whatever the case of its letters",
+       CI._read_json(os.path.join(folder_, "x.json"), shown=True) == {"a": "\\ud800"})
+
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 if NOT_HERE and not fails:
     print("SKIPPED: not run here: " + "; ".join(NOT_HERE))

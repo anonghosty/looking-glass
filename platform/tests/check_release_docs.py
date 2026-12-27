@@ -271,7 +271,7 @@ if os.path.isfile(TOOL):
                                                             + field(k, "ABCDEFGHIJKLMNOP2345") + "}")))
     ok("the text files that ship are named exactly (the suite's list, the fonts' licence, the pipeline's named writers)",
        MR.TEXT_OK == {"platform/tests/maintainer_rows.txt", "platform/static/fonts/LICENSES.txt",
-                      "platform/tests/pipeline_writers.txt",
+                      "platform/tests/pipeline_writers.txt", "docs/.well-known/security.txt",
                       "platform/static/js/vendor/qrcode-generator-1.4.4.LICENSE.txt"}, MR.TEXT_OK)
     ok("a .txt file not on the list stops the build", MR.stray_text_hit("platform/tests/notes.txt") is not None
        and MR.stray_text_hit("platform/static/fonts/LICENSES.txt") is None)

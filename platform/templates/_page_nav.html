@@ -1,6 +1,6 @@
 {# SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors -#}
-<script src="{{ url_for('static', filename='js/lg-copy.js') }}"></script>
+<script src="{{ url_for('static', filename='js/lg-copy.js') }}"{% if nav_here == "account" %} defer{% endif %}></script>
 <script src="{{ url_for('static', filename='js/header-tips.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/tour.js') }}" defer></script>
 {#- The header buttons of the pages beside the two platforms (Research, the page at /definitions: patterns_spec.md

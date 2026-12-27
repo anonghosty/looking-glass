@@ -123,10 +123,12 @@ for f in js_files:
     name = os.path.basename(f).removesuffix(".new")
     for n, line in enumerate(open(f, encoding="utf-8"), 1):
         fixed += [f"{name}:{n}: {m.group(0)}" for m in JS_COUNT.finditer(line) if ".join(" not in m.group(1) and (name, m.group(1)) not in MANY]
-for name in ("analytics_api.py", "beacon_stats.py", "combos.py", "combos_pattern.py", "executive_pdf.py", "hostpat_table.py", "management.py", "quarterly_pdf.py",
+for name in ("analytics_api.py", "audit_portal.py", "beacon_stats.py", "combos.py", "combos_pattern.py", "executive_pdf.py", "hostpat_table.py", "management.py", "quarterly_pdf.py",
              "report_downloads.py", "services_api.py", "unusual.py", "unusual_detect.py"):
     for n, line in enumerate(open(os.path.join(ROOT, name), encoding="utf-8"), 1):
         fixed += [f"{name}:{n}: {m.group(0)}" for m in PY_COUNT.finditer(line) if not AUDIT.search(line)]
+check(JS_COUNT.search("`${n} hosts`") and PY_COUNT.search('f"{n} hosts"') and not JS_COUNT.search("`${n} days`") and not PY_COUNT.search('f"{n} days"'),
+      "a planted fixed plural is found, on a page and in a program; another word is not")
 check(not fixed, f"every count that can be 1 takes its word from count() ({len(fixed)} fixed plurals)")
 for x in fixed[:40]:
     print(f"         {x}")

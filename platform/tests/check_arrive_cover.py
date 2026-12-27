@@ -9,7 +9,8 @@ tests/check_arrive_cover_browser.py):
 1. every page template that loads loader.js has arrive-fade.js in its <head>, before anything is painted (welcome.html
    with data-no-cover: that page is its own animation);
 2. arrive-fade.js puts the logo up from the first frame for every load but the sign-in fade (n21e: a reload too), as the DOM's first
-   thing in <body>, the mark as text only; a safety that takes it down should loader.js not run;
+   thing in <body>, the mark as text only; a safety that takes it down should loader.js not run
+   (while a script of the page is still on its way it stays, with a way out: tests/check_failures_said.py, section 11);
 3. loader.js only fades it out: no fade-in on arrival, no minimum time on arrival, gone after ~150 ms at most unless
    the page handed over its first content (r26, LGLoader.holdArrival: ARRIVE_MAX at most, a set of its own, never a
    cover raised; the browser check is tests/check_arrive_holds.py);
@@ -81,11 +82,21 @@ ok("…every other load too (n21e, the user: \"every page, even on refresh, the 
 ok("…the mark goes in as text only", '.textContent = mark' in fade and not re.search(r"innerHTML[^;]*mark", fade))
 ok("…a page can opt out (data-no-cover), of both covers (the black one too)", "dataset.noCover" in fade
    and fade.index("dataset.noCover") < fade.index('if (mark === "fade")'))
-ok("…it never stays: taken down after SAFETY (10 s, r26) should loader.js not run or fail",
+ok("…it is taken down after SAFETY (10 s, r26) should loader.js not run or fail",
    "const SAFETY = 10000;" in fade and 'classList.remove("lg-arriving")' in fade)
+ok("…it stays only while a script of the page is still on its way, with words and a link on it: to the Overview, there to Your account",
+   fade.count('document.readyState === "loading"') == 1 and "out?.remove()" in fade and "out.href = to;" in fade
+   and 'contains("ov-page") ? ["/account", "Go to Your account"] : ["/", "Go to the Overview"];' in fade)
+ok("…both addresses are fixed in the script, nothing is taken from the page's own address", "location" not in fade)
 ok("…it only reads the mark (loader.js clears it)", "sessionStorage.setItem" not in fade and "removeItem" not in fade)
 ok("…the one logo and cover (LGLogo.svg, LGLogo.cover)", "window.LGLogo = { svg, cover }" in fade)
 ok("the sign-in fade in from black is kept", "lg-fadein" in fade and "prefers-reduced-motion" in fade)
+BLACK = ("html.lg-fadein body::before { content: \"\"; position: fixed; inset: 0; background: #000; z-index: 2147483000; pointer-events: none; "
+         "opacity: 1; transition: opacity .7s ease; animation: lgFadeinSafety .7s ease 6s forwards; }",
+         "html.lg-fadein.lg-fadein-go body::before { opacity: 0; }", "@keyframes lgFadeinSafety { to { opacity: 0; } }")
+ok("…its black is in app.css (the page policy refuses a <style> made by a script)", all(x in css for x in BLACK) and "createElement(\"style\")" not in fade)
+late = [n for n, t in pages.items() if not 0 <= t.find("css/app.css") < t.find("</head>")]
+ok("…and every one of these pages has app.css in its <head>: black before the first paint", not late, late)
 
 print("3. loader.js (it only fades out)")
 ok("one logo: loader.js draws no SVG of its own, it takes LGLogo's", "<svg" not in ljs and "window.LGLogo.svg(" in ljs
@@ -151,7 +162,7 @@ ok("…only the map (index.html, in map mode) and the Executive (management.html
 ps_ = ljs.split('window.addEventListener("pageshow", (e) => {', 1)[1].split("\n  });", 1)[0] if 'window.addEventListener("pageshow", (e) => {' in ljs else ""
 ok("…Back to a kept page lets go of what is held (pageshow, persisted)", "held.clear()" in ps_ and "clearTimeout(arriveMax)" in ps_)
 sf = re.search(r"const SAFETY = (\d+);", fade)
-ok("arrive-fade.js's safety: unconditional, SAFETY = ARRIVE_MAX + 2000 (it never cuts a hold short), both named in both files",
+ok("arrive-fade.js's safety: whatever loader.js did, SAFETY = ARRIVE_MAX + 2000 (it never cuts a hold short), both named in both files",
    bool(sf and mx) and int(sf.group(1)) == int(mx.group(1)) + 2000 and "}, SAFETY);" in fade
    and 'if (!root.classList.contains("lg-arriving")) return;' in fade and "window.LGLoader" not in fade
    and "ARRIVE_MAX" in fade and "SAFETY" in ljs, (sf and sf.group(1), mx and mx.group(1)))

@@ -5,7 +5,8 @@
 lead's live check, 2026-12-10: GET /api/intel/patterns?demo=1 answered the analysts' view with addresses):
 - one row per route of hostpat.py: an administrator and an analyst with demo=1 are refused as hostpat_table.guard()
   refuses (403, DEMO_REFUSED) with 0 addresses in the answer; also with PUBLIC_DEMO=1 and on the polled answer;
-- without demo: unchanged (200, the addresses of the made-up hosts there: the positive control);
+- without demo: 200, the analysts' view with the pattern, no address (its hosts come from routes of their own); the kept day
+  the answer is made from holds the made-up addresses (the positive control of the address search);
 - a researcher, and an analyst asking the researchers' view (?view=researcher), with demo=1: 200, 0 addresses.
 The negative: LG_CHECK_HOSTPAT_FILE=<an older hostpat.py> runs the same rows on it (the old code leaks: caught).
 DB-free. Run from the platform's folder: .venv/bin/python tests/check_hostpat_demo.py
@@ -80,6 +81,7 @@ try:
     pids = [p["id"] for p in res["patterns"] if p["n"] >= CFG["floor"]]
     ok("the made-up days hold a pattern over the floor", bool(pids), res.get("counts"))
     pid = pids[0] if pids else "P-0000000000"
+    ok("the kept day holds its hosts' addresses, and the search finds them", len(set(IPV4.findall(json.dumps(res)))) == 12)
 
     app = Flask(__name__)
 
@@ -115,8 +117,9 @@ try:
         ok(f"{name}: admin and analyst with demo=1 are refused (403, DEMO_REFUSED), 0 addresses", refused,
            {r: (s, n, b[:120]) for r, (s, b, n) in rows.items()})
         plain = {role: get(role, url) for role in ("admin", "analyst")}
-        ok(f"{name}: without demo, unchanged (200, the made-up addresses shown)",
-           all(s == 200 and n > 0 for s, b, n in plain.values()), {r: (s, n) for r, (s, b, n) in plain.items()})
+        ok(f"{name}: without demo, answered (200, the analysts' view with the pattern, 0 addresses)",
+           all(s == 200 and n == 0 and pid in b and json.loads(b)["analyst"] is True for s, b, n in plain.values()),
+           {r: (s, n, b[:120]) for r, (s, b, n) in plain.items()})
         res_ = {"researcher demo=1": get("researcher", url + sep + "demo=1"),
                 "analyst view=researcher demo=1": get("analyst", url + sep + "view=researcher&demo=1")}
         ok(f"{name}: the researchers' view with demo=1 is answered as before (200, 0 addresses)",

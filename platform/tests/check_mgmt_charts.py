@@ -109,7 +109,7 @@ ok("…and none of them is called 'Other' (nothing hidden in a group)", all(i["l
 zero = [i for i, x in zip(items, rows) if x["count"] and i["share"] == "0%"]
 ok("2. a sector with records never reads '0%' (Data centre: 1 of 36,898 reads '<1%')", not zero and items[-1]["share"] == "<1%", zero or items[-1])
 ok("…and the biggest part of the whole never reads '100%'", items[0]["share"] != "100%", items[0])
-ok("…the exact figure is on each part (its title)", items[-1]["title"].startswith("Data centre: 1 events"), items[-1]["title"])
+ok("…the exact figure is on each part (its title)", items[-1]["title"].startswith("Data centre: 1 event ("), items[-1]["title"])
 ok("3. the ring: the 7 biggest apart, the rest as one 'Other' slice (8 slices)", len(out["slices"]) == 8, out["slices"])
 ok("…the legend's colours match the ring: the first 7 as their slices, the rest the grey of 'Other'",
    [i["colour"] for i in items[:7]] == out["slices"][:7] and all(i["colour"] == "#3a3f4d" for i in items[7:])
@@ -130,7 +130,7 @@ ok("5. given the selection's total: the centre reads 43,281 events, not the 36,8
    tot.get("texts", [""])[0] == "43281" and "36898" not in tot.get("texts", []), tot.get("texts") or (r3.stdout + r3.stderr)[:300])
 last = (tot.get("items") or [{}])[-1]
 ok("…what the rows leave out (6,383 events) is an 'Other' line in the legend, its share of the total (15%)",
-   last.get("label") == "Other" and last.get("share") == "15%" and last.get("disabled") is True and str(43281 - sent) in last.get("title", ""), last)
+   last.get("label") == "Other" and last.get("share") == "15%" and last.get("disabled") is True and last.get("title", "").startswith(f"Other: {43281 - sent:,} events ("), last)
 ok("…every hover share is of the total, with one decimal, never '0.0%' (Data centre: '<0.1%')",
    any(i["label"] == "Data centre" and "(<0.1%)" in i["title"] for i in tot.get("items", [])) and not any("(0.0%)" in t for t in tot.get("slice_titles", []) + [i["title"] for i in tot.get("items", [])]),
    [i["title"] for i in tot.get("items", [])][-3:])

@@ -73,7 +73,7 @@ ok("no answer names the product, its framework or a library (headers and pages)"
 import comment_strip  # noqa: E402
 _lb = seen["/login"][3]
 _js = re.findall(r'<script nonce="[^"]*">(.*?)</script>', _lb, re.S)
-_css = re.findall(r"<style>(.*?)</style>", _lb, re.S)
+_css = re.findall(r'<style nonce="[^"]*">(.*?)</style>', _lb, re.S)
 cm = [x[:60] for x in _js if comment_strip.strip_js(x) != x] + [x[:60] for x in _css if "/*" in x]
 ok("the sign-in page's JavaScript and CSS (in the page since A) come without a comment (the maintainer, 2026-12-08: "
    "developer tools showed them)", bool(_js) and bool(_css) and not cm and "SPDX" not in _lb, cm)
@@ -203,7 +203,7 @@ LGNAME = re.compile(r"(?<![\w$-])(?:lgs?-|lgs(?![\w-])|lg[A-Z]|LG[A-Z]|lg\.[a-z]
 _views = {}
 for p in ("/login", "/login?form=signin", "/register", "/forgot"):
     _b = c.get(p, environ_base=ENV).get_data(as_text=True)
-    _views[p] = ("/static/" in _b, sorted(set(LGNAME.findall(_b)))[:5], "<style>" in _b)
+    _views[p] = ("/static/" in _b, sorted(set(LGNAME.findall(_b)))[:5], "<style nonce=" in _b)
 ok("the sign-in pages load nothing from /static/, name no \"lg-\" class, animation or global, and carry their style",
    all(not a and not b and st for a, b, st in _views.values()), _views)
 ok("path traversal still refused", seen["/static/../.env"][1] in (400, 404))

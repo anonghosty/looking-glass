@@ -345,9 +345,9 @@ try:
     infs = {r["name"]: r["value"] for r in mg if r["section"] == "Infections" and r["metric"] == "unique addresses"}
     no_name = qq.readable("event4_sinkhole_http", "communication")
     ok("management: a row with no infection or family is named readably, never by its raw tags (r90): the issues its tags "
-       "stand for (Badcandy, Device implant: 3), a tag the knowledge base knows (Examplebot (Example family): 1), else the "
-       f"report's name ({no_name}: 2)",
-       (infs.get("Badcandy, Device implant"), infs.get("Examplebot (Example family)"), infs.get(no_name)) == ("3", "1", "2")
+       "stand for (Badcandy, Device implant: 3), a tag the knowledge base knows (Examplebot (Example family): 1), else that none is "
+       f"named, with the report ({no_name}: 2)",
+       (infs.get("Badcandy, Device implant"), infs.get("Examplebot (Example family)"), infs.get(f"No infection named ({no_name})")) == ("3", "1", "2")
        and not any(";" in n or n in TAGGED for n in infs) and no_name and ";" not in no_name, str(infs))
     ok("...the same names as one shared function gives them (infection_name), with the knowledge base's titles",
        qq.infection_name(qq.infection_key({"t": "badcandy;device-implant;ssl"}, "event4_sinkhole_http", "communication"), {})

@@ -20,7 +20,7 @@
       a small brief break"): the browser keeps this page painted until the next sign-in page is ready, and the two
       cards cross-fade (a cross-document view transition, CSS only; same-site only; browsers without it, and a reload,
       as before). Only the pages built on this template take part: /welcome (its dive) does not. One <style>. -#}
-  <style>{{ signin_css() }}
+  <style nonce="{{ csp_nonce }}">{{ signin_css() }}
 @media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
 .auth-card { view-transition-name: auth-card; }
 .auth-arrived .auth-hero { animation: none; }
@@ -31,7 +31,7 @@
 </head>
 <body class="auth-page">
   {# decorative scene: a globe with attack arcs and morphing charts (no real data before login) #}
-  <canvas id="authBg" class="auth-bg" tabindex="0" role="img" aria-label="Interactive globe of attacks (decorative). Drag or use the arrow keys to turn it, + and - to zoom, Enter to launch an attack."></canvas>
+  <canvas id="authBg" class="auth-bg" tabindex="0" role="application" aria-label="Globe of made-up attacks. Arrow keys turn it, plus and minus zoom, Enter launches an attack, Escape leaves it."></canvas>
   <div class="auth-vignette" aria-hidden="true"></div>
   <main class="auth-wrap">
     <section class="auth-hero" aria-hidden="true">

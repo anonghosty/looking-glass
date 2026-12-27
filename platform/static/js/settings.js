@@ -72,7 +72,7 @@
   }
 
   function countryLabel(c) {
-    return `${c.country} · ${c.regions ? `${c.regions} regions` : c.kind === "whole" ? "the whole country as one area" : "no region map"}`;
+    return `${c.country} · ${c.regions ? window.LGShare.count(c.regions, "region") : c.kind === "whole" ? "the whole country as one area" : "no region map"}`;
   }
   function fillCountries(pick) {
     const cont = $("continent").value, sel = $("country"); sel.replaceChildren();
@@ -262,8 +262,8 @@
     $("matchHint").textContent = !data.data_regions.length ? "No records loaded yet for yesterday."
       : matched === 0 && known.length && (lostMap || lostMatch) ? ""      // not read: nothing is said about another country
       : matched === 0 && known.length
-        ? `None of the ${known.length} regions in yesterday's reports are on ${info.country}'s map: the reports seem to be for another country. The map will still be shown, with a note asking to select the right country.`
-        : `${matched} of ${known.length} regions in yesterday's reports are drawn on this country's map${known.length - matched ? `; ${known.length - matched} are not (their records still count in the region list)` : ""}.`;
+        ? `${known.length === 1 ? "The one region in yesterday's reports is not" : `None of the ${known.length} regions in yesterday's reports are`} on ${info.country}'s map: the reports seem to be for another country. The map will still be shown, with a note asking to select the right country.`
+        : `${matched} of ${known.length === 1 ? "1 region" : `${known.length} regions`} in yesterday's reports ${matched === 1 ? "is" : "are"} drawn on this country's map${known.length - matched ? `; ${known.length - matched} ${known.length - matched === 1 ? "is" : "are"} not (their records still count in the region list)` : ""}.`;
     if (lostMatch) lostLine($("matchHint"), lostMatch);
     if (!shapes) return;
     const [x0, y0, x1, y1] = shapes.bbox, W = svg.clientWidth || 400, H = svg.clientHeight || 340;

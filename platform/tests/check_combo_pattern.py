@@ -22,17 +22,21 @@ kept is worked out again through the rebuild hook (as features.py's, with the wo
    (the user's "yes"): the recipient manager and an admin get the figures, a manager outside the channel nothing;
    reject acts on the finding only; NEGATIVE: no approve/dismiss on the LG-A
 10. the approval path (findings' decide routes, the channel rule, app.py's Executive filter) byte-equal to live
+11. a finding whose code is not in the code book: the list never waits for the search over every day in memory
 Run: .venv/bin/python tests/check_combo_pattern.py"""
 import atexit
 import csv
 import io
+import json
 import os
 import re
 import secrets
 import shutil
 import sys
 import tempfile
+import threading
 import time
+import unittest.mock
 import zipfile
 from datetime import datetime, timedelta, timezone
 
@@ -46,6 +50,7 @@ import combos_pattern as CP  # noqa: E402
 import findings  # noqa: E402
 import hostpat_detect as hp  # noqa: E402
 import hostpat_table  # noqa: E402
+import intel as I  # noqa: E402
 
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
 ANA, MAN = f"{RUN}-analyst", f"{RUN}-manager"
@@ -367,6 +372,14 @@ ok("NEGATIVE: LG-AB- with 9 hex is refused (400)", search("LG-AB-" + CODE_A[6:15
 ok("the audit has a combo_search entry per search, the code as its target",
    {k["target"] for kind, k in audit.rows if kind == "combo_search"} >= {CODE_O, CODE_X, CODE_A})
 
+clock, ctx["replay_now"] = ctx["replay_now"], lambda: D3 + timedelta(days=1, hours=7)
+_jn, sn = search(CODE_O)
+ctx["replay_now"] = clock
+ipn, smn = ips_of(sn)
+ok("the report day is not in memory: the newest day's devices, and the answer says which day that is", ipn == sorted(O_HOSTS)
+   and smn.get("newest", "").startswith(f"Newest data: {D3.day} {D3:%B %Y}.") and any(f"the newest day, {ISO[D3]}" in x for x in sn.get("log") or []),
+   (smn.get("newest"), (sn.get("log") or [])[:1]))
+
 print("3. Stored history (a day not kept is worked out again)")
 rebuilt.clear()
 jh, sh = search(CODE_X, **{"from": ISO[D1], "to": ISO[D3]})
@@ -685,7 +698,6 @@ else:
 
 print("11. The lead's 1, 2 and 8 on the pages; the approve/dismiss code untouched")
 import difflib  # noqa: E402
-import hashlib  # noqa: E402
 JS = os.path.join(HERE, "static", "js")
 rjs = open(os.path.join(JS, "review.js"), encoding="utf-8").read()
 fjs = open(os.path.join(JS, "findings.js"), encoding="utf-8").read()
@@ -731,18 +743,12 @@ ok("…the analysis across every category runs on its own for a pattern code, an
 ok("NEGATIVE: the old header (no Known pattern) fails the first row",
    '(kp ? "known pattern" :' not in '"Both platforms · " + (d.pattern_kind === "A" ? "abnormal issue count" : "organisational")')
 APPROVAL = re.compile(r"decision|decide|approv|reject|dismiss|withdraw", re.I)
-# ONE removal is accepted: the caught lines of findings.js's reviewPanel(), a function nothing called, exactly as the
-# release before (5872ea84) has them, by their sha256. DELETE this exception (PANEL_GONE and its use) once the release that
-# removes the function has landed: live equals the tree again then.
-PANEL_GONE = "78d03f68c76bd36c2193a47e8ef2e0fe255e5a6669620c4ed25a93051f99523f"
 
 
-def caught(live, mine, gone=""):
-    """The changed lines that touch a decision; without the removed ones only when those, all together, are `gone`."""
-    hit = [x_ for x_ in difflib.unified_diff(live.splitlines(), mine.splitlines(), lineterm="", n=0)
-           if x_[:1] in "+-" and not x_.startswith(("+++", "---")) and APPROVAL.search(x_)]
-    out = "".join(x_[1:] + "\n" for x_ in hit if x_[0] == "-")
-    return [x_ for x_ in hit if x_[0] == "+"] if gone and hashlib.sha256(out.encode()).hexdigest() == gone else hit
+def caught(live, mine):
+    """The changed lines that touch a decision."""
+    return [x_ for x_ in difflib.unified_diff(live.splitlines(), mine.splitlines(), lineterm="", n=0)
+            if x_[:1] in "+-" and not x_.startswith(("+++", "---")) and APPROVAL.search(x_)]
 
 
 for name, mine in (("review.js", rjs), ("findings.js", fjs)) if LIVE else ():
@@ -752,15 +758,307 @@ for name, mine in (("review.js", rjs), ("findings.js", fjs)) if LIVE else ():
         cut = "    // the decision\n"
         ok("review.js: the decision part (from \"// the decision\" to the end) byte-equal to live",
            cut in mine and cut in live and mine[mine.index(cut):] == live[live.index(cut):])
-    hit = caught(live or "", mine, PANEL_GONE if name == "findings.js" else "")
+    hit = caught(live or "", mine)
     ok(f"{name}: no changed line against live touches approve/reject/dismiss/decision code", live is not None and not hit, str(hit[:4]))
 ok("NEGATIVE: the page check above can fail (a changed decision line is caught)",
    bool(APPROVAL.search("+      const r = await post(`/api/findings/${f.id}/review-decision`, x);")))
-_gone = "    if (rv.decision) {\n    // approved\n"
-_sha, _one = hashlib.sha256(_gone.encode()).hexdigest(), next(x_ for x_ in fjs.splitlines(keepends=True) if APPROVAL.search(x_))
-ok("the accepted removal, and nothing else, passes the page check", caught(_gone + fjs, fjs, _sha) == [] and len(caught(_gone + fjs, fjs)) == 2)
-ok("NEGATIVE: with the accepted removal, one more decision line removed is caught, and one added",
-   len(caught(_gone + fjs, fjs.replace(_one, "", 1), _sha)) == 3 and caught(_gone + fjs, fjs + "// decide\n", _sha) == ["+// decide"])
+_one = next(x_ for x_ in fjs.splitlines(keepends=True) if APPROVAL.search(x_))
+ok("NEGATIVE: one decision line removed is caught, and one added; the same file is not",
+   len(caught(fjs, fjs.replace(_one, "", 1))) == 1 and caught(fjs, fjs + "// decide\n") == ["+// decide"] and caught(fjs, fjs) == [])
+
+# 11. a finding whose code the code book does not hold: the list opens at once, the meaning is looked for behind the page
+class SlowIntel(FakeIntel):
+    """Counts that take as long as the test says (3 s at most), or fail; asked counts how often they were wanted, scopes for
+    which days, by_day what one day alone holds."""
+    def __init__(self):
+        self.asked, self.go, self.fails, self.by, self.now, self.scopes, self.by_day = 0, threading.Event(), False, {}, True, [], {}
+
+    def current(self, scope=None):
+        return self.now
+
+    def index(self, scope=None):
+        self.asked += 1
+        self.scopes.append(scope)
+        self.go.wait(3)
+        if self.fails:
+            raise OSError("made-up failure")
+        return {"by": self.by if scope == "memory" else self.by_day.get(scope, {}), "xcombos": {}, "days": []}
+
+
+soon = getattr(book, "describe_soon", book.describe)          # an older program: its own way, the rows below are red
+slow, old_intel, tmp2 = SlowIntel(), ctx["intel"], os.path.join(tmp, "soon")
+ctx["intel"] = slow
+os.makedirs(os.path.join(tmp2, "data"))
+app2, app3 = Flask("soon"), Flask("soon-review")
+F2 = findings.install(app2, {"people": People(), "audit": audit, "fresh": lambda: True, "csrf_ok": lambda: True, "has_perm": hp_perm,
+                             "describe": soon, "looking": getattr(book, "looking", None), "base_dir": tmp2, "known": lambda c: True})
+app2.before_request(_user)
+GONE_C, HELD_C = "LG-C-0000DEAD", I.combo_code("infections", "examplebot", "Example report", ("Port: 80",))
+F2._load()
+for n_, code_ in (("1", GONE_C), ("2", GONE_C), ("3", HELD_C)):
+    F2.data["items"][n_] = {"id": n_, "section": "infections", "name": "examplebot", "title": "Made-up", "text": "", "codes": [code_],
+                            "status": "closed", "at": 1.0, "user": ANA, "role": "analyst", "participants": [ANA], "origin": "researcher",
+                            "history": [{"status": "closed", "at": 1.0, "user": ANA, "role": "analyst"}]}
+F2.data["seq"] = 3
+F2._save()
+cl2 = app2.test_client()
+
+
+def all_findings():
+    """(seconds, {finding: what its code says}, whether one is still looked for) of the list of all findings."""
+    t0_ = time.perf_counter()
+    d_ = cl2.get("/api/findings?state=all").get_json() or {}
+    return time.perf_counter() - t0_, {f_["id"]: f_["codes"][0]["text"] for f_ in d_.get("findings") or []}, d_.get("looking")
+
+
+def looked_up():
+    """The list once nothing is looked for any more (3 s at most)."""
+    for _ in range(60):
+        got_ = all_findings()
+        if not got_[2]:
+            break
+        time.sleep(0.05)
+    return got_
+
+
+WAIT_ = "Its meaning is still being worked out."
+slow.by = {("infections", "examplebot"): {"Example report": {"combos": {("Port: 80",): 1}}}}
+opened = [all_findings() for _ in range(3)]
+ok("a code the book does not hold: the list of all findings opens at once, three times", max(o_[0] for o_ in opened) < 1.0,
+   ", ".join(f"{o_[0]:.2f} s" for o_ in opened))
+ok("…it says that the meaning is still being worked out, never a blank", all(set(o_[1].values()) == {WAIT_} and o_[2] for o_ in opened), str(opened[-1]))
+ok("…and one count is asked for, not one per code and opening", slow.asked == 1, slow.asked)
+slow.go.set()
+_, said_, looking_ = looked_up()
+ok("then the code no day holds says so", said_.get("1") == said_.get("2") == "No longer in the days held." and not looking_, str(said_))
+ok("…and the one that was found says what it stands for, in the code book's own words", said_.get("3") == book.describe(HELD_C) != "", str(said_))
+asked_ = slow.asked
+all_findings()
+ok("opened again: nothing is looked for a second time", slow.asked == asked_ <= 4, slow.asked)
+# "no longer in the days held" is said of the days as they are now, never while they are still being loaded or counted
+D4 = D3 + timedelta(days=1)
+mem.days[D4] = Day(D4, [{}])
+_, said_, looking_ = all_findings()
+ok("the days in memory changed: the code is looked for again, no word kept from the earlier days", said_.get("1") == WAIT_ and looking_, str(said_))
+_, said_, looking_ = looked_up()
+ok("…and said again once it is certain", said_.get("1") == "No longer in the days held." and not looking_, str(said_))
+for what_, turn_, back_ in (("the start has not loaded its days yet", lambda: ctx.update(days_loaded=lambda: False), lambda: ctx.pop("days_loaded")),
+                            ("the counts are still those of the earlier days", lambda: setattr(slow, "now", False), lambda: setattr(slow, "now", True))):
+    turn_()
+    mem.days[D4] = Day(D4, [{}] * len(what_))                 # each time other days than before
+    all_findings()
+    time.sleep(0.3)
+    _, said_, looking_ = all_findings()
+    ok(f"{what_}: still being worked out, never 'no longer held'", said_.get("1") == WAIT_ and looking_, str(said_))
+    back_()
+    with unittest.mock.patch.object(combos.time, "time", lambda: time.monotonic() + 3e9):      # a while later
+        _, said_, looking_ = looked_up()
+    ok("…and the word comes by itself after", said_.get("1") == "No longer in the days held." and not looking_, str(said_))
+# within the hour, a code that no day held is looked for in the days that are new since; a code across reports in every day
+ISO4, NOT_THERE = D4.date().isoformat(), "No longer in the days held."
+
+
+def held_by(*ports):
+    """What the counts hold for a combination of one port each."""
+    return {("infections", "examplebot"): {"Example report": {"combos": {(f"Port: {p_}",): 1 for p_ in ports}}}}
+
+
+def asked_after(days_, at=None):
+    """(what each finding says, the days asked for) once D4 has that many records (0: the day is gone) and all is looked up."""
+    slow.scopes.clear()
+    mem.days.pop(D4, None)
+    if days_:
+        mem.days[D4] = Day(D4, [{}] * days_)
+    with unittest.mock.patch.object(combos.time, "time", at or combos.time.time):
+        return looked_up()[1], set(slow.scopes)
+
+
+said_, scopes_ = asked_after(101)
+ok("a day is new: a code that no day held is looked for in that day only", said_.get("1") == NOT_THERE and scopes_ == {ISO4}, (said_, scopes_))
+said_, scopes_ = asked_after(0)
+ok("…and a day that only left memory: in none, the word stays", said_.get("1") == NOT_THERE and scopes_ == set(), (said_, scopes_))
+more_ = [D4 + timedelta(days=i_) for i_ in range(1, 5)]
+mem.days.update({d_: Day(d_, [{}]) for d_ in more_})
+said_, scopes_ = asked_after(0)
+ok("four new days at once: every day, in one look", said_.get("1") == NOT_THERE and scopes_ == {"memory"}, (said_, scopes_))
+for d_ in more_:
+    mem.days.pop(d_)
+OLD_C, NEW_C, CROSS_C = (*(I.combo_code("infections", "examplebot", "Example report", (f"Port: {p_}",)) for p_ in (8443, 9001)), "LG-X-0000DEAD")
+for n_, code_ in (("6", OLD_C), ("7", NEW_C), ("8", CROSS_C)):
+    F2.data["items"][n_] = dict(F2.data["items"]["1"], id=n_, codes=[code_])
+F2._save()
+start_ = time.time()
+said_, scopes_ = asked_after(0)
+ok("three more codes that no day holds: looked for in every day, the first time", [said_.get(n_) for n_ in "678"] == [NOT_THERE] * 3 and scopes_ == {"memory"}, (said_, scopes_))
+slow.by_day = {ISO4: held_by(9001)}
+said_, scopes_ = asked_after(102, lambda: start_ + 3000)
+ok("a new day holds one of them: it says what it stands for", said_.get("7") == book.describe(NEW_C) != "" and ISO4 in scopes_, (said_, scopes_))
+ok("…and the code across reports (LG-X) is looked for in every day again", said_.get("8") == NOT_THERE and "memory" in scopes_, (said_, scopes_))
+slow.by = held_by(80, 8443)                                    # an old day holds it: the names it is made from were read anew
+said_, scopes_ = asked_after(103, lambda: start_ + 3300)
+ok("a code that only an old day holds: not found in the new days", said_.get("6") == NOT_THERE, (said_, scopes_))
+said_, scopes_ = asked_after(103, lambda: start_ + 3700)
+ok("…but an hour after the last look in every day, whatever was new meanwhile: every day again, and it is found", said_.get("6") == book.describe(OLD_C) != "" and "memory" in scopes_, (said_, scopes_))
+slow.by_day = {}
+for n_ in "678":
+    del F2.data["items"][n_]
+F2._save()
+mem.days.pop(D4)
+# the names of the constituency (a DNS look-up of one is masked) stay known while one day is counted by itself
+shared_ = dict(I._CONSTITUENCY)
+two_ = {d_: Day(d_, [{"src_ip": "192.0.2.1", "infection": "examplebot", "source": "made_up", "src_hostname": f"host.{w_}.example", "_t": d_.timestamp()}]) for d_, w_ in ((D2, "first"), (D3, "second"))}
+alone = I.Intel({"store": Store(list(two_.values())), "svc_store": Store([]), "replay_now": ctx["replay_now"], "labels": lambda: {}, "defined": lambda: {}})
+alone.index()
+known_ = set(I._CONSTITUENCY["names"])
+alone.index(ISO[D2])
+ok("a day counted by itself takes no name away from the constituency's", "host.second.example" in known_ and known_ | {"host.first.example"} <= set(I._CONSTITUENCY["names"]),
+   sorted(I._CONSTITUENCY["names"]))
+I._CONSTITUENCY.update(shared_)
+# a finding made from an analyst code that is gone keeps its fixed name: that name comes from the book, never from the look-up
+ok("a review of an analyst code that is gone: the fixed name, none of the waiting sentences",
+   F2.name_of({"name": "x", "origin": "analyst", "kind": "review", "codes": ["LG-A-0000DEAD"]}, soon) == findings.CODE_GONE)
+slow.fails = True
+with unittest.mock.patch.object(combos.time, "time", lambda: 4e9):
+    all_findings()                                             # an hour later: looked for again, and the count fails
+    _, said_, looking_ = looked_up()
+ok("a count that fails: said in the code's place, and not looked for without an end",
+   said_.get("1", "").startswith("Its meaning could not be worked out") and not looking_, str(said_))
+# the review page and the notes window ask the same way; a printed report waits for the words
+import notes as notes_m  # noqa: E402
+import reports_pdf  # noqa: E402
+slow.fails, slow.asked = False, 0
+slow.go.clear()
+LATE_C = I.combo_code("infections", "examplebot", "Example report", ("Port: 443",))
+slow.by[("infections", "examplebot")]["Example report"]["combos"][("Port: 443",)] = 1
+NW = notes_m.Notes(os.path.join(tmp2, "notes.json"), People())
+NW.codes = book
+NW.add("infections", "examplebot", "A made-up note", ANA, "researcher", [LATE_C])
+F2.data["items"]["4"] = dict(F2.data["items"]["3"], id="4", kind="review", origin="analyst", status="management", codes=[LATE_C],
+                             review={"source": LATE_C, "codes": [], "analyst": {}, "researcher": {}, "drill": {"devices": 1}})
+F2._save()
+combo_review.install(app3, dict(CR, book=book, findings=F2, notes=NW, base_dir=tmp2, describe=soon))
+app3.before_request(_user)
+cl3 = app3.test_client()
+
+
+def timed(ask):
+    t0_ = time.perf_counter()
+    got_ = ask()
+    return time.perf_counter() - t0_, got_
+
+
+ME.update(user=MAN, role="management")
+FLAGS["perms"] = {"management"}
+F2.data["items"]["4"]["participants"] = [ANA, MAN]
+F2._save()
+sec_, rv_ = timed(lambda: (cl3.get("/api/review/4").get_json() or {}).get("researcher") or {})
+ok("the review page opens at once too, and says that it is still being worked out", sec_ < 1.0 and rv_.get("what") == WAIT_ and rv_.get("looking") is True,
+   f"{sec_:.2f} s {rv_}")
+F2.data["items"]["5"] = dict(F2.data["items"]["4"], id="5", network="Made-up network", review=dict(F2.data["items"]["4"]["review"], drill=None))
+F2._save()
+os.makedirs(book.review_paths["store"], exist_ok=True)
+with open(os.path.join(book.review_paths["store"], "5.json"), "w", encoding="utf-8") as fh_:
+    json.dump({"by_day": {}}, fh_)                             # its search was kept: the figures could be worked out now
+sec_, _ = timed(lambda: cl3.get("/api/review/5"))
+ok("…an old review without its figures of the drill-down does not wait either", sec_ < 1.0, f"{sec_:.2f} s")
+sec_, note_ = timed(lambda: next(iter(NW.list("infections", "examplebot")))["codes"][0])
+ok("…and so do the notes, each such code marked for the window", sec_ < 1.0 and note_ == {"code": LATE_C, "text": WAIT_, "looking": True}, f"{sec_:.2f} s {note_}")
+threading.Timer(0.3, slow.go.set).start()
+said_ = getattr(reports_pdf, "meaning", lambda c: c["text"])(note_)
+ok("a printed report never says it: it waits, and prints what the code stands for", said_ == book.describe(LATE_C) and WAIT_ not in said_, said_)
+printed_ = [getattr(reports_pdf, "meaning", lambda c: c["text"])({"code": GONE_C, "text": w_}) for w_ in
+            (WAIT_, "No longer in the days held.", "Its meaning could not be worked out. Open the page again in a minute.")]
+ok("…and for a code that is gone it prints nothing, as before: none of a page's three sentences", printed_ == [book.describe(GONE_C) or ""] * 3 == [""] * 3, printed_)
+for _ in range(60):
+    rv_ = (cl3.get("/api/review/4").get_json() or {}).get("researcher") or {}
+    if not rv_.get("looking"):
+        break
+    time.sleep(0.05)
+ok("…then the review page has the words and the researcher's note", rv_.get("what") == book.describe(LATE_C)
+   and [n_["text"] for n_ in rv_.get("notes") or []] == ["A made-up note"], str(rv_))
+ok("…and the notes window the words, no mark left", next(iter(NW.list("infections", "examplebot")))["codes"][0] == {"code": LATE_C, "text": book.describe(LATE_C)})
+# an advisory reads the code itself: its page asks again, a document waits, and a code no day holds is looked for once
+import advisory  # noqa: E402
+import being_worked  # noqa: E402
+app4 = Flask("advisory")
+being_worked.install(app4)
+app4.before_request(_user)
+
+
+class Org:
+    def get(self):
+        return {"name": "Example CSIRT", "logo": "", "pdf_look": "designed", "pdf_brand": "looking-glass"}
+
+
+advisory.install(app4, {"base_dir": tmp2, "findings": F2, "book": book, "org": Org(), "network": lambda a: NETS.get(str(a), ""), "has_perm": hp_perm,
+                        "csrf_ok": lambda: True, "fresh": lambda: True, "is_demo": lambda: False, "audit": audit, "people_name": lambda u: People().name(u),
+                        "title_of": lambda n: n, "describe": soon, "scope_text": lambda: "", "attack": None})
+cl4 = app4.test_client()
+ME.update(user=ADM, role="admin")
+FLAGS["perms"] = {"settings", "advisory", "management"}
+PAGE_C, FILE_C = (I.combo_code("infections", "examplebot", "Example report", (p_,)) for p_ in ("Port: 8080", "Port: 8081"))
+for p_ in ("Port: 8080", "Port: 8081"):
+    slow.by[("infections", "examplebot")]["Example report"]["combos"][(p_,)] = 1
+for n_, code_ in (("6", PAGE_C), ("7", FILE_C), ("8", "LG-C-0000FEED")):
+    F2.data["items"][n_] = dict(F2.data["items"]["4"], id=n_, status="advisor", codes=[code_],
+                                review={"source": code_, "codes": [], "analyst": {}, "researcher": {}, "decision": "researcher"})
+F2._save()
+
+
+def written(n_, page=True):
+    """(seconds, status, answer) of a finding's advisory, asked for by a page that can ask again, or as a document asks."""
+    took_, r_ = timed(lambda: cl4.get(f"/api/advisory/{n_}/net", headers={"X-LG-Poll": "1"} if page else {}))
+    return took_, r_.status_code, r_.get_json() or {}
+
+
+def once_in(n_):
+    for _ in range(60):
+        got_ = written(n_)
+        if got_[1] != 202:
+            break
+        time.sleep(0.05)
+    return got_
+
+
+names_ = lambda d_: ((d_.get("advisory") or {}).get("affected") or {}).get("categories")      # noqa: E731
+slow.go.clear()
+sec_, st_, d_ = written("6")
+ok("an advisory whose code is not in the book: its page is told at once that it is being worked out", sec_ < 1.0 and st_ == 202 and d_.get("working") is True,
+   f"{sec_:.2f} s {st_} {str(d_)[:200]}")
+slow.go.set()
+_, st_, d_ = once_in("6")
+ok("…and asked again it has what the code names, nothing less", st_ == 200 and names_(d_) == ["examplebot"], f"{st_} {names_(d_)}")
+slow.go.clear()
+threading.Timer(0.3, slow.go.set).start()
+_, st_, d_ = written("7", page=False)
+ok("…a document, which cannot ask again, waits for it and has it too", st_ == 200 and names_(d_) == ["examplebot"], f"{st_} {names_(d_)}")
+_, st_, d_ = once_in("8")
+asked_ = slow.asked
+wrote_ = cl4.post("/api/advisory/8/net", json={"network": advisory.ALL, "subject": "Made-up", "description": "Made-up", "actions": "Made-up"})
+made_ = cl4.post("/api/advisory/8/generate", json={"network": advisory.ALL})
+ok("a code no day holds: the advisory opens, and saving it or making its report looks for nothing again", st_ == wrote_.status_code == 200 and slow.asked == asked_,
+   f"{st_} {wrote_.status_code} {(wrote_.get_json() or {}).get('error')} asked {asked_} then {slow.asked}")
+ok("…and its report is refused: the finding keeps no devices", made_.status_code == 409 and "keeps no devices" in (made_.get_json() or {}).get("error", ""), str(made_.get_json()))
+with unittest.mock.patch.object(advisory.advisory_attack, "pending_text", lambda *a: "Made-up: techniques not reviewed"):
+    made_ = cl4.post("/api/advisory/8/generate", json={"network": advisory.ALL})
+ok("…said first, before any technique that is still to be reviewed", made_.status_code == 409 and "keeps no devices" in (made_.get_json() or {}).get("error", ""), str(made_.get_json()))
+# the review page: the first ticked code names the platform of the analyst's view
+F2.data["items"]["9"] = dict(F2.data["items"]["4"], id="9", review=dict(F2.data["items"]["4"]["review"], codes=["LG-C-0000BEEF"]))
+F2._save()
+slow.go.clear()
+first_ = cl3.get("/api/review/9").get_json() or {}
+slow.go.set()
+for _ in range(60):
+    then_ = cl3.get("/api/review/9").get_json() or {}
+    if not then_.get("views_looking"):
+        break
+    time.sleep(0.05)
+ok("a review whose ticked code is still looked for says so, until it is known", first_.get("views_looking") is True and then_.get("views_looking") is False,
+   f"{first_.get('views_looking')} {then_.get('views_looking')}")
+ctx["intel"] = old_intel
+app_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py"), encoding="utf-8").read()
+ok("app.py gives the findings, the review and the advisory pages this way of asking", '"describe": COMBOS.describe_soon, "looking": COMBOS.looking' in app_src
+   and app_src.count('"describe": COMBOS.describe_soon') == 3 and '"describe": COMBOS.describe,' not in app_src)
 
 combo_pdf.build = _build
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))

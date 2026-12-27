@@ -19,20 +19,15 @@ import json
 import os
 import sys
 
+from sees_letters import LETTERS, letters
+
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
-    _tools = os.path.expanduser("~/lg-shots")
-    _shots = os.path.join(_tools, "venv", "bin", "python")
-    if os.path.exists(_shots) and not os.environ.get("LG_BROWSER_REEXEC"):
-        import glob
-        _env = dict(os.environ, LG_BROWSER_REEXEC="1")
-        _libs = glob.glob(os.path.join(_tools, "libs", "usr", "lib", "*-linux-gnu"))
-        if _libs:
-            _env["LD_LIBRARY_PATH"] = os.pathsep.join(_libs + [p for p in [os.environ.get("LD_LIBRARY_PATH", "")] if p])
-        os.execve(_shots, [_shots, "-B", os.path.abspath(__file__)] + sys.argv[1:], _env)
+    from sees_letters import browser_tools
+    browser_tools(__file__)
 if not sync_playwright:
     print("SKIPPED: install Playwright with Chromium (or ~/lg-shots/venv) to run the bell's browser check")
     sys.exit(77)
@@ -64,12 +59,16 @@ def item(i):
             "when": "today", "waiting": False, "link": "/findings"}
 
 
-STATE = {"n": 3, "calls": 0, "hold": True}
+# the longest message about one person (much_viewed.bell; its words and link are check_much_viewed.py's)
+LONG = {**item(9), "id": "many-hosts:1", "number": "System", "title": "Lg-test-ann of a made-up unit was shown unusually many hosts", "by": "Looking Glass", "link": "/audit#data",
+        "text": "More than 33,000 different hosts within the hour before 25 December 12:00 UTC. Ask them what it was for. If it was not them, end their "
+                "sessions on the Admin page (Kick) and have the password changed."}
+STATE = {"n": 3, "calls": 0, "hold": True, "long": False}
 HELD = []
 
 
 def answer(r):
-    items = [item(i) for i in range(STATE["n"])]
+    items = [LONG] if STATE["long"] else [item(i) for i in range(STATE["n"])]
     r.fulfill(status=200, content_type="application/json",
               body=json.dumps({"count": len(items), "waiting": 0, "items": items, "system_ok": True}))
 
@@ -83,8 +82,10 @@ def release():
 def run(p, reduced):
     print(f"\n== {'reduced motion' if reduced else 'motion on'}")
     b = p.chromium.launch()
+    blind = letters(b.new_page())
+    ok(LETTERS, not blind, blind)
     ctx = b.new_context(reduced_motion="reduce" if reduced else "no-preference", viewport={"width": 1280, "height": 800})
-    STATE.update(n=3, calls=0, hold=True)
+    STATE.update(n=3, calls=0, hold=True, long=False)
     HELD.clear()
 
     def route(r):
@@ -103,7 +104,7 @@ def run(p, reduced):
                 return r.fulfill(status=200, content_type=ct, body=src(u[1:].split("?")[0]))
             except OSError:
                 return r.fulfill(status=404, body=b"")
-        if u in ("/", "/bell"):
+        if u in ("/", "/bell", "/audit"):
             return r.fulfill(status=200, content_type="text/html", body=PAGE)
         return r.fulfill(status=404, body=b"")
 
@@ -186,6 +187,23 @@ def run(p, reduced):
     pg.click(".lg-bell"); pg.wait_for_timeout(50)
     y2 = pg.evaluate("() => document.getElementById('far').getBoundingClientRect().top")
     ok("opening the panel moves nothing else on the page (M1)", y == y2, (y, y2))
+    # a message of several lines: read whole on a phone too, and a press leads to the place it names
+    pg.keyboard.press("Escape")
+    STATE["long"] = True
+    for w in (360, 1280):
+        pg.set_viewport_size({"width": w, "height": 800})
+        pg.reload()
+        pg.click(".lg-bell")
+        pg.wait_for_selector(".lg-notif")
+        pg.wait_for_timeout(600)
+        st = pg.evaluate("""() => { const a = document.querySelector('.lg-notif'), r = a.getBoundingClientRect(), all = [a, ...a.querySelectorAll('*')];
+            return {words: a.innerText, cut: all.filter(x => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== 'inline').length,
+                    inside: r.left >= 0 && r.right <= innerWidth, clamp: all.some(x => getComputedStyle(x).webkitLineClamp !== 'none')}; }""")
+        ok(f"at {w} px a long message is whole: its title and its last words, nothing cut, inside the page",
+           LONG["title"] in st["words"] and LONG["text"] in st["words"] and not st["cut"] and st["inside"] and not st["clamp"], st)
+    pg.click(".lg-notif")
+    pg.wait_for_url("**/audit#data")
+    ok("a press on it opens the page and the tab it names", pg.url == ORIGIN + "/audit#data", pg.url)
     ok("no script error", not errs, errs)
     b.close()
 

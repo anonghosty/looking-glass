@@ -115,7 +115,11 @@ class Notes:
         keep: the name the note is on (shown on the card anyway), left as it is when the text is masked."""
         who = self.people.name(n.get("user", ""), n.get("name", ""))
         book = getattr(self, "codes", None)
-        codes = [{"code": c, "text": (book.describe(c) if book else "") or ""} for c in n.get("codes") or []]
+        say = getattr(book, "describe_soon", None) or getattr(book, "describe", str)      # never waits for a code's meaning
+        codes = [{"code": c, "text": (say(c) if book else "") or ""} for c in n.get("codes") or []]
+        for c in codes:
+            if c["text"] and c["text"] == getattr(book, "looking", None):
+                c["looking"] = True                   # the notes window asks again, a PDF waits for it (reports_pdf.meaning)
         # the text as typed for viewers who see hosts (analysts, admins); masked by the rules for researchers,
         # management and advisors; hidden for external accounts and demo mode (findings.staff_text_mode, the one
         # decision for staff-written text). Stored as typed.

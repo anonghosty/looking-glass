@@ -26,12 +26,34 @@ from flask import g, jsonify
 MALPEDIA_LICENCE = ("Malpedia (Fraunhofer FKIE), malpedia.caad.fkie.fraunhofer.de. Malpedia content is licensed "
                     "CC BY-NC-SA 3.0 (creativecommons.org/licenses/by-nc-sa/3.0/).")
 MALPEDIA_SHORT = "Malpedia, CC BY-NC-SA 3.0"
-SKIP_VERDICTS = ("activity", "generic", "software")   # not malware names: a malware list would only match by accident
+SKIP_VERDICTS = ("activity", "generic", "software", "report")   # not malware: a list would match by accident only
+NO_SOURCE = "No source knows this name"              # the badge of such a card; also the title when nothing more is known
 REFRESH_STATUS = "names_refresh.json"                # written by manage/fetch_offline_names.py
 MANUAL_GAP = 3600                                    # the button downloads at most once an hour
 FOLD_KEYS = ("source", "source_label", "licence", "licence_short", "name", "title", "id", "url", "kind", "type",
              "family", "description", "alt_names", "attribution", "references", "reference_count", "platforms",
              "matched_by", "by", "updated", "country", "sponsor", "families", "techniques", "groups")
+
+
+def own_title(x):
+    """A card's title beside its badge: nothing when it only repeats the badge."""
+    title = x.get("title") or ""
+    return "" if title == NO_SOURCE else title
+
+
+def advice_text(x):
+    """'What to do: ...' of a card no source knows, as one line of plain text (PDFs, CSV)."""
+    return f"What to do: {x['advice']}" if x.get("advice") else ""
+
+
+def advice_once(cards):
+    """The (name, card) pairs with an advice several cards share printed on the first; the others point to it (no line
+    twice in a PDF)."""
+    first, out = {}, []
+    for name, x in cards:
+        owner = first.setdefault(x.get("advice") or name, name)
+        out.append((name, x if owner == name else {**x, "advice": f"the same as for {owner}."}))
+    return out
 
 
 def source_text(x):

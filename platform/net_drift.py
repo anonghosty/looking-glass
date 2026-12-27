@@ -74,9 +74,17 @@ def _pipeline_env(base_dir):
     try:
         import pipeline_link
         d = pipeline_link.find_dir(base_dir)
-        return pipeline_link.settings(d) if d else {}
+        return pipeline_link.settings(d)
     except Exception:                                    # noqa: BLE001
         return {}
+
+
+def _pipeline_shown(base_dir):
+    try:
+        import pipeline_link
+        return not pipeline_link.not_used(pipeline_link.find_dir(base_dir))
+    except Exception:                                    # noqa: BLE001  (the other lines are still said)
+        return False
 
 
 def drift(base_dir, mine=None, env=os.environ):
@@ -107,7 +115,7 @@ def drift(base_dir, mine=None, env=os.environ):
             continue
         if not ip.is_loopback and not ip.is_unspecified and str(ip) not in mine:
             gone.append(str(ip))
-    if gone:
+    if gone and _pipeline_shown(base_dir):
         out.append({"key": "mongo-bind:" + ",".join(gone) + ":" + ",".join(sorted(mine)),
                     "title": "MongoDB is set to listen on an address this computer no longer has",
                     "text": (f"MONGO_BIND in the pipeline's .env names {', '.join(gone)}; this computer's address is now "

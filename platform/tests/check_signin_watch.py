@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 
@@ -262,9 +263,59 @@ bad = [start(0, "a", ua='<img src=x onerror=1>'), start(40, "b", ua='=HYPERLINK(
 f = judge(bad)
 ok("T20 reasons are fixed words: nothing of the browser text in them", len(f) == 1 and not any(
    s in words(f[0]) for s in ("<", "HYPERLINK", "\u202e", "xxx")), f)
+SAYS = "calls itself"
+guess = lambda agents, **k: judge([ev("login_failed", i, user="", ip=B1, ua=a, **k) for i, a in enumerate(agents)])  # noqa: E731
+plain, tool = guess([CH] * 4), guess(["curl/8.18.0", "python-requests/2.34", CH, "curl/7.1"])
+ok("a program that says what it is: named once each, as its own claim", len(tool) == 1
+   and tool[0]["reasons"][-1] == "Tried with a program that calls itself Python requests, curl; anyone can write that", tool)
+ok("... and nothing else of the finding changes", [{**f, "reasons": f["reasons"][:-1]} for f in tool] == plain and SAYS not in words(plain[0]), (tool, plain))
+ok("every word of the list is found by its beginning", all(W.claim(a + "1") == n for a, n in getattr(W, "CLAIMS", [("", "missing")])))
+for odd in ("Mozilla/5.0 curl/8", "<b>curl/8</b>", " curl/8", "\u202ecurl/8", "x" * 10000, "Curl", ""):
+    f = guess([odd] * 4)
+    ok(f"no word for {odd[:20]!a}, and nothing of it is written", len(f) == 1 and f[0] == plain[0], f)
+f = guess(["curl/<img src=x>" + "x" * 5000] * 4)
+ok("of a text that begins as a tool's and goes on: only the list's own word", len(f) == 1 and f[0]["reasons"][-1].endswith("itself curl; anyone can write that")
+   and "<" not in words(f[0]), f)
+def groups(rows):
+    return [(x.get("group"), x["level"]) for x in judge(rows)]
+
+
+tries = lambda n, **k: [ev("login_failed", i * 10, ip=B1, **k) for i in range(n)]  # noqa: E731
+ok("the groups: 10 tries with names that do not exist are a sign of an attack, 9 are not", groups(tries(10, user="")) == [("attack", "look")]
+   and groups(tries(9, user="")) == [("look", "look")], (groups(tries(10, user="")), groups(tries(9, user=""))))
+f = judge(tries(10))
+ok("... 10 tries on one account and no sign-in after them: a sign of an attack, and it says why", len(f) == 1 and f[0].get("group") == "attack"
+   and "No sign-in to this account from there followed" in words(f[0]), f)
+for label, done_, want in (("the person then signed in from there", ev("login", 200, ip=B1), "look"),
+                           ("the owner signed in elsewhere", ev("login", 200, ip=A2), "attack"),
+                           ("a sign-in from there, but long after", ev("login", 90 + W.config()["wait"] + 60, ip=B1), "attack"),
+                           ("an administrator lifted the lock, which is no sign-in", ev("login_unlocked", 200, user="example-admin", ip=B1), "attack")):
+    f = judge(tries(10) + [done_])
+    ok(f"... {label}: {want}", [x.get("group") for x in f] == [want] and ("from one of these addresses followed" in words(f[0])) == (want == "look"), f)
+two = [start(i * 60, f"w{i}", user=f"example-{i}", ip=B1) for i in range(2)]
+ok("... unfinished sign-ins of 3 accounts from one address: a sign of an attack, of 2 not", {g for g, _l in groups([*two, start(150, "w2", user="example-2", ip=B1)])} == {"attack"}
+   and {g for g, _l in groups(two)} == {"look"}, groups(two))
+home = [ev("login", -86400, ip=A1, flow="h")]
+code = lambda ip, *after: [start(0, "c", step="code", ip=ip), *after]  # noqa: E731
+bad_code, shut = ev("login_failed", 9, flow="c", ip=B1), ev("login_locked", 9, flow="c", ip=B1)
+for label, rows_, want in (("a right password and a wrong code from a new address", code(B1, bad_code), "attack"), ("... or a locked one", code(B1, shut), "attack"),
+                           ("... from an address the account knows", code(A1, dict(bad_code, ip=A1)), "look"), ("... given up without a wrong code", code(B1), "look")):
+    ok(f"{label}: {want}", [g for g, _l in groups(home + rows_)] == [want], judge(home + rows_))
+ok("... an account with no sign-in to compare with: not told apart, so not a sign of an attack", [g for g, _l in groups(code(B1, bad_code))] == ["look"])
+ok("... a restart explains every missing finish: no sign of an attack", {g for g, _l in groups([*two, start(150, "w2", user="example-2", ip=B1),
+   ev("service_restarted", 200, user="example-admin")])} == {"look"})
+ok("the program a try was done with never changes the group", groups([dict(r, ua="sqlmap/1.9") for r in tries(9, user="")]) == [("look", "look")])
 spray = [start(i * 60, f"s{i}", user=f"example-{i}", ip=B1) for i in range(3)]
 ok("three accounts from one address: first, with the number", all(x["level"] == "first" and "3 accounts from the same address" in words(x)
    for x in judge(spray)) and len(judge(spray)) == 3)
+tests_ = [start(i * 60, f"v{i}", user=f"lg-selftest-{i}", ip=B1) for i in range(3)]
+is_test = lambda r: r["user"].startswith("lg-selftest-")  # noqa: E731
+f = W.judge(sorted([*tests_, start(200, "p", ip=B1)], key=lambda r: r["t"]), LATER, is_test)
+by_row = {x["rows"][0]: x for x in f}
+ok("a person beside three self-test accounts at one address: judged alone, the lower level", len(f) == 4 and by_row[3]["level"] == "look"
+   and "accounts from the same address" not in words(by_row[3]), f)
+ok("... the self-test's own three keep their finding: first, with their number", all(by_row[i]["level"] == "first"
+   and "3 accounts from the same address" in words(by_row[i]) for i in range(3)), f)
 for k, lo in (("AUDIT_STALL_REPEAT", "repeat"), ("AUDIT_TRIED_COUNT", "tried"), ("AUDIT_UNKNOWN_COUNT", "unknown"), ("AUDIT_FAMILIAR_DAYS", "familiar")):
     was = W.config()[lo]
     os.environ[k] = "not a number"
@@ -280,11 +331,11 @@ if H.NODE:
 const D = JSON.parse(process.argv[1]);
 const b = oddBox(D);
 const c = oddBox({ ...D, level: "look" });
-console.log(JSON.stringify({ text: b.textContent, kids: b.children.length, cls: [b.className, c.className] }));
+console.log(JSON.stringify({ text: b.textContent, kids: b.children.length, points: b.children[1].children.map((x) => x.textContent), cls: [b.className, c.className] }));
 """
     o, err = H.run(JS, {"level": "first", "reasons": ["<img src=x onerror=1>", "second"]})
-    ok("T20 the page writes the reasons as plain text, one line each, with the level in words", bool(o) and o.get("kids") == 3
-       and "<img src=x onerror=1>" in o.get("text", "") and "look at this first" in o.get("text", ""), o or err)
+    ok("T20 the page writes the reasons as plain text, a bullet each, with the level in words", bool(o) and o.get("kids") == 2
+       and o.get("points") == ["<img src=x onerror=1>", "second"] and "look at this first" in o.get("text", ""), o or err)
     ok("... in the note style Admin already has", bool(o) and o.get("cls") == ["adm-flag warn", "adm-flag"], o or err)
     # the list itself: the page's own loadLog and its listeners, the answers made up
     src_js = H.page_src("audit.js")
@@ -309,17 +360,31 @@ const getJSON = async (u) => { asked.push(u); if (answer instanceof Error) throw
   $("logAlerts").checked = true; $("logAlerts").fire("change"); await wait(); out.alerts = see();
   answer = D.broken; $("logOdd").click(); await wait(); out.broken = see();
   answer = new Error("made-up failure"); $("logOdd").click(); await wait(); out.failed = see();
+  answer = D.unread; $("logOdd").setAttribute("aria-pressed", "false"); $("logOdd").click(); await wait(); out.unread = see(); $("logOdd").click();
   answer = D.found; $("logOdd").click(); await wait(); out.found = see();
   const tr = $("logTable").children[0].children[0];
   out.cell = tr.children[1].textContent; out.row = tr.className;
+  const lines = () => $("logTable").children[0].children.map((x) => (x.className === "au-group" ? x.textContent : x.children[2].textContent));
+  for (const k of ["both", "one"]) {
+    $("logOdd").setAttribute("aria-pressed", "false"); answer = D[k][0]; $("logOdd").click(); await wait(); out[k] = [lines()];
+    answer = D[k][1]; $("logMore").click(); await wait(); out[k].push(lines());
+  }
   console.log(JSON.stringify(out));
 })();
 """
     row = {"t": 1, "label": "Password accepted at sign-in", "user": WHO, "detail": "", "alert": False}
     base_ = {"rows": [], "total": 0, "counts": {"auth": 3}, "suspicious": 0, "wait_minutes": 20}
-    o, err = H.run(JS, {"none": base_, "older": dict(base_, not_judged_before=True, judged_from="2026-01-02"), "hidden": dict(base_, suspicious=4), "broken": dict(base_, suspicious=None, rows=[row], total=1),
+    heads_ = lambda a, b: [{"key": "attack", "label": "Signs of an attack", "n": a}, {"key": "look", "label": "Worth a look", "n": b}]  # noqa: E731
+    part = lambda who, group, a, b: dict(base_, total=a + b, groups=heads_(a, b), rows=[  # noqa: E731
+        dict(row, user=w, suspicious={"level": "look", "group": group[i], "reasons": []}) for i, w in enumerate(who)])
+    o, err = H.run(JS, {"both": [part(["p1", "p2", "p3"], ["attack", "attack", "look"], 2, 2), part(["p4"], ["look"], 2, 2)],
+                        "one": [part(["p1"], ["look"], 0, 2), part(["p2"], ["look"], 0, 2)], "none": base_, "unread": dict(base_, unread="made-up words"), "older": dict(base_, not_judged_before=True, judged_from="2026-01-02"), "hidden": dict(base_, suspicious=4), "broken": dict(base_, suspicious=None, rows=[row], total=1),
                         "found": dict(base_, suspicious=1, total=1, rows=[dict(row, suspicious={"level": "look", "reasons": ["made-up reason"]})])})
     o = o or {}
+    ok("the page: both headings with their numbers, each once, also where a second page begins inside a group", o.get("both") == [
+        ["Signs of an attack (2)", "p1", "p2", "Worth a look (2)", "p3"], ["Signs of an attack (2)", "p1", "p2", "Worth a look (2)", "p3", "p4"]], o.get("both") or err)
+    ok("... an empty group says 0, before or after the other", o.get("one") == [["Signs of an attack (0)", "Worth a look (2)", "p1"],
+                                                                         ["Signs of an attack (0)", "Worth a look (2)", "p1", "p2"]], o.get("one") or err)
     s = lambda k, w: (o.get(k) or {}).get(w)  # noqa: E731
     ok("Suspicious releases 'Alerts only', which would hide most of them", s("none", "on") == "true" and s("none", "alerts") is False
        and "alerts=0" in (s("none", "asked") or "") and "suspicious=1" in (s("none", "asked") or ""), o or err)
@@ -339,6 +404,9 @@ const getJSON = async (u) => { asked.push(u); if (answer instanceof Error) throw
     ok("a failed read: the list says so, not 'Searching' for good", s("failed", "list") == "Could not load."
        and "made-up failure" in (s("failed", "banner") or ""), o.get("failed") or err)
     ok("... and the next good read takes the message away", s("found", "banner") == "", o.get("found") or err)
+    ok("a log that could not be read in full: the page says so with the server's words, no count of 0 and no 'No suspicious sign-ins'",
+       s("unread", "banner") == "made-up words" and s("unread", "button") == "Suspicious" and s("unread", "list")
+       and "No suspicious" not in s("unread", "list"), o.get("unread") or err)
     ok("the reasons are under the event, in sight on a phone; the row gets no colour of its own", "made-up reason" in o.get("cell", "")
        and not o.get("row"), o or err)
 else:
@@ -431,7 +499,8 @@ try:
     want = {r["when"]: "; ".join(r["suspicious"]["reasons"]) for r in j["rows"]}
     col = {h: i for i, h in enumerate(cr[0])}               # by name: every downloaded CSV ends in the two stamp columns
     ok("T19 the CSV: the same rows and words as the page",
-       cr[0][-4:] == ["suspicious", "suspicious_reasons", "Downloaded by", "Downloaded at"]
+       cr[0][-5:] == ["suspicious", "suspicious_reasons", "suspicious_group", "Downloaded by", "Downloaded at"]
+       and all(r[col["suspicious_group"]] in ("Signs of an attack", "Worth a look") for r in cr[1:])
        and {r[col["time_utc"]]: r[col["suspicious_reasons"]] for r in cr[1:]} == want
        and len(cr) == 3 and all(r[col["suspicious"]] for r in cr[1:]), cr)
     ok("T20 ... the browser text cannot become a formula", any("HYPERLINK" in c for r in cr for c in r) and not any(c.startswith("=") for r in cr for c in r))
@@ -470,6 +539,58 @@ try:
     n = min(len(on), len(off))
     ok("T19 the proof package's copy: no such column, the same bytes with the feature on or off", n > 7 and on[:n] == off[:n]
        and "suspicious" not in on[0] and "Password accepted, " not in "\n".join(on), on[0])
+
+    print("4. A log that cannot be read in full")
+    arch = os.path.join(TMP, "audit_archive", "audit-20200101-000000.log.gz")
+
+    def said(name):
+        """What the readers say while a file of the log cannot be read: each must name it."""
+        e = get("auditor", f"/api/audit/events?tab=auth&suspicious=1&{P}").json
+        ok(f"{name}: the Suspicious list says so", name in (e.get("unread") or ""), {k: e.get(k) for k in ("unread", "total", "suspicious")})
+        c = list(csv.reader(io.StringIO(get("auditor", f"/api/audit/export.csv?tab=auth&suspicious=1&{P}").get_data().decode("utf-8-sig"))))
+        ok(f"{name}: ... its CSV too, as its last row", name in " ".join(c[-1]) and len({len(r) for r in c}) == 1, c[-1])
+        v = get("auditor", f"/api/audit/overview?{P}").json
+        told = {x["id"] for x in v["checks"] if name in x["evidence"]}
+        ok(f"{name}: ... the overview, and each check counted from the entries", name in (v.get("unread") or "")
+           and {"LG-06", "LG-07", "LG-08", "LG-13", "LG-15"} <= told, (v.get("unread"), told))
+        a = get("auditor", "/api/admin/audit?limit=5").json
+        ok(f"{name}: ... the older audit list", name in (a.get("unread") or ""), a.get("unread"))
+        return e
+
+    whole = get("auditor", f"/api/audit/events?tab=auth&suspicious=1&{P}").json
+    ok("a whole log: nothing said", whole["total"] == 2 and not whole.get("unread"), whole.get("unread"))
+    os.chmod(audit.path, 0)
+    try:
+        said("audit.log")
+        r_ = get("auditor", f"/api/audit/report.pdf?{P}")
+        ok("audit.log: the evidence report is still made", r_.status_code == 200 and r_.get_data()[:4] == b"%PDF", r_.status_code)
+    finally:
+        os.chmod(audit.path, 0o600)
+    os.makedirs(os.path.dirname(arch), exist_ok=True)
+    with open(arch, "wb") as fh:
+        fh.write(b"not an archive")
+    e = said(os.path.basename(arch))
+    ok("... what can be read is still listed", e["total"] == 2, e["total"])
+    os.remove(arch)
+    os.rename(audit.path, audit.path + ".away")
+    e = get("auditor", f"/api/audit/events?tab=auth&suspicious=1&{P}").json
+    ok("audit.log gone while audit.head knows its entries: said", "audit.log" in (e.get("unread") or ""), e.get("unread"))
+    os.rename(audit.path + ".away", audit.path)
+    listing, turned = audit.chain.archives, []
+
+    def rotated_meanwhile():
+        now_ = listing()
+        if not turned:
+            turned.append(1)
+            audit.chain.rotate()
+        return now_
+    audit.chain.archives = rotated_meanwhile
+    try:
+        e = get("auditor", f"/api/audit/events?tab=auth&suspicious=1&{P}").json
+    finally:
+        del audit.chain.archives
+    ok("the log moved to its archive while it is read: every entry is there, nothing said", turned and e["total"] == 2
+       and not e.get("unread"), (e["total"], e.get("unread")))
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 
@@ -477,6 +598,317 @@ changed, notes = lg_inproc.data_changes(DATA_BEFORE, lg_inproc.data_snapshot())
 for n in notes:
     print(n)
 ok("the live data/ folder is untouched (the routes ran on a copy of it)", not changed, changed[:10])
+
+print("5. The administrators' bell")
+import notifications  # noqa: E402
+import people  # noqa: E402
+import system_alerts as SA  # noqa: E402
+
+
+class Log:
+    """A made-up log for the bell: its entries as lines, a file that cannot be read, an error or a wait on request."""
+    is_selftest = staticmethod(auth.Audit.is_selftest)
+
+    def __init__(self, rows, bad=()):
+        self.rows, self.bad, self.reads, self.hold, self.chain = rows, bad, 0, 0, self
+        self.path = "audit.log"
+
+    def lines(self, unread=None, hold=True):
+        self.reads += 1
+        if self.hold:
+            time.sleep(self.hold)
+        unread.extend(self.bad)
+        return [json.dumps(r, ensure_ascii=False) for r in sorted(self.rows, key=lambda r: r["t"])]
+
+
+OLD = "audit-20200101-000000.log.gz"                          # an archive's name
+
+class People(Log):
+    """The same, with its lg-test- accounts taken for people."""
+    is_selftest = staticmethod(lambda _r: False)
+
+
+def bell(rows, now=LATER, bad=(), log=Log):
+    b = W.Bell()
+    b.look(log(rows, bad), now=now)
+    return b
+
+
+def shown(b, now=LATER):
+    return b.items(now, lambda _n: "Ada Example", people.person_label, lambda t: time.strftime("%H:%M UTC", time.gmtime(t)))
+
+
+new_place = usual + [start(0, "x", ip=B1, ua=CH)]
+for name, rows_, n in (("three or more together", five, 1), ("one, from a new address and browser", new_place, 1),
+                       ("no earlier sign-in, then one from elsewhere", t7b[3:], 1), ("three accounts from one address", spray, 3)):
+    ok(f"rings: {name}", len(shown(bell(rows_))) == n, shown(bell(rows_)))
+for name, rows_ in (("one unfinished sign-in", one), ("3,000 wrong tries", [ev("login_failed", i, ip=f"192.0.2.{i % 250}") for i in range(3000)]),
+                    ("names that do not exist", eight + four), ("self-tests", [dict(r, user=f"lg-selftest-{r['user']}") for r in spray + five])):
+    ok(f"does not ring: {name}", shown(bell(rows_)) == [], shown(bell(rows_)))
+i1, i5 = shown(bell(new_place))[0], shown(bell(five))[0]
+ok("the words: what the log holds, both explanations, what to do", i1["title"] == "Right password, sign-in not finished: Ada Example"
+   and "was accepted at 08:00 UTC and the audit log has no finished sign-in for it." in i1["text"] and "may have given up, or someone else may know" in i1["text"]
+   and "Ask them." in i1["text"] and i5["title"].endswith("(5 times)") and "5 times between 08:00 UTC and 08:02 UTC" in i5["text"], (i1, i5))
+ok("no sign-in name, address, browser or flow id in an item", not any(w in json.dumps(shown(bell(new_place + five))) for w in (WHO, B1, A1, "Chrome", '"flow')))
+ok("its link opens the Suspicious list", i1["link"] == "/audit#suspicious")
+rnd = random.Random(12)
+for k in range(30):
+    log_ = [ev("audit_write_failed" if rnd.random() < .1 else rnd.choice(("login", "login_failed", "login_locked", "data_viewed", "update_done", "login_refused")),
+               rnd.randrange(80000), user=f"example-{rnd.randrange(4)}", ip=rnd.choice((A1, A2, B1)), ua=rnd.choice((CH, FF)), flow=f"f{rnd.randrange(60)}")
+            for _ in range(60)] + [start(rnd.randrange(80000), f"f{i}", user=f"example-{rnd.randrange(4)}", ip=rnd.choice((A1, A2, B1)), ua=rnd.choice((CH, FF)))
+                                   for i in range(60)]
+    log_.sort(key=lambda r: r["t"])
+    want_ = sorted((log_[f["rows"][0]]["user"], len(f["rows"])) for f in judge(log_, LATER - W.SLACK) if f["level"] == "first")
+    if sorted((f[0], f[3]) for f in bell(log_).found) != want_ or (k == 0 and not want_):
+        ok("30 made-up logs: the bell's findings are the list's", False, (k, want_, bell(log_).found))
+        break
+else:
+    ok("30 made-up logs: the bell's findings are the list's", True)
+hourly = [start(i * 3000, f"h{i}") for i in range(60)]
+keys = lambda n: [x["key"] for x in shown(bell(hourly[:n], T0 + 60 * 3000), T0 + 60 * 3000)]  # noqa: E731
+ok("a finding that grows keeps its key; each further 24 hours of it is a new one", keys(3) == keys(25) and len(keys(3)) == 1
+   and keys(3) != keys(31) != keys(59) and keys(31) == keys(40), (keys(3), keys(25), keys(31), keys(59)))
+ok("gone 7 days after the last try, not before", shown(bell(five), T0 + 160 + W.RECENT - 1) and not shown(bell(five), T0 + 160 + W.RECENT))
+runs = [start(i * 3700 + j, f"r{i}-{j}") for i in range(30) for j in range(3)]
+many_ = shown(bell(runs, T0 + 31 * 3700), T0 + 31 * 3700)
+ok("30 findings of one account: 10 messages and one for the rest", len(many_) == 11 and many_[-1]["title"].startswith("20 more")
+   and len({x["key"] for x in many_}) == 11, [x["title"] for x in many_])
+both = shown(bell(runs, T0 + 31 * 3700, [OLD]), T0 + 31 * 3700)
+ok("... with a file that cannot be read: still 11 of the bell's places, and it is said", len(both) == 11 < notifications.MAX_ITEMS
+   and OLD in both[0]["text"] and both[-1]["title"].startswith("21 more"), [x["title"] for x in both])
+
+b = W.Bell()
+lg = Log(five)
+b.look(lg, now=LATER)
+kept = b.found
+b.changed = LATER                                            # a sign-in since
+real, W.judge = W.judge, lambda *a: 1 / 0
+b.look(lg, now=LATER + W.EVERY)
+W.judge = real
+its = shown(b, LATER)
+ok("the judge fails: nothing is raised, it is said, and the last findings stay", b.found == kept and len(its) == 2
+   and its[0]["key"] == "signin-unread:failed" and "could not be worked out" in its[0]["text"], its)
+b.look(lg, now=LATER + 2 * W.EVERY)
+ok("... the next good look takes the message away", [x["title"] for x in shown(b, LATER)] == [i5["title"]], shown(b, LATER))
+quiet, reads = W.Bell(), lg.reads
+quiet.look(lg, now=LATER)
+for i in range(1, 50):
+    quiet.look(lg, now=LATER + i * W.EVERY)
+ok("no sign-in since: the log is read once, then not again", lg.reads == reads + 1, lg.reads - reads)
+young = W.Bell()
+ok("in the first minutes after a start nothing is claimed; without an answer after 10 minutes it is said",
+   young.items(young.born + 60, str, str, str) == [] and len(young.items(young.born + W.LATEST, str, str, str)) == 1)
+upd_ = [start(i, f"o{i}") for i in range(3)]
+ok("an update's own entry has its time to arrive: nothing rings in between", bell(upd_, T0 + WAIT + 60).found == []
+   and bell(upd_ + [ev("update_done", 60, user="Settings")], T0 + WAIT + W.SLACK + 10).found == [] and bell(upd_, T0 + WAIT + W.SLACK + 10).found)
+
+PERSON = "lg-test-analyst"
+five_ = [dict(r, user=PERSON) for r in five]
+BASE = tempfile.mkdtemp(prefix="lg-test-signin-bell-")
+try:
+    os.makedirs(os.path.join(BASE, "data"))
+    with open(os.path.join(BASE, "data", "users.json"), "w", encoding="utf-8") as fh:
+        json.dump({"users": {PERSON: {"role": "analyst", "status": "active", "profile": {"full_name": "Ada Example"}}}}, fh)
+    al, was = SA.Alerts(BASE, env={}), W.BELL
+    W.BELL = bell(five_, bad=[OLD], log=People)
+    mine = lambda who, perms: [x for x in al.for_user(who, now=LATER, has_perm=lambda p: p in perms) if x["id"].startswith("sys:signin-")]  # noqa: E731
+    try:
+        seen_by = {r: len(mine("someone", set(A.AUTH["roles"].perms(r)))) for r in lg_inproc.builtin_roles(auth)}
+        ok("only administrators see them, the 'could not be read' one too", seen_by.get("admin") == 2 and len(seen_by) > 4
+           and not any(n for r, n in seen_by.items() if r != "admin"), seen_by)
+        adm = {"users", "audit", "settings"}
+        ok("neither permission alone is enough", not mine("someone", {"users"}) and not mine("someone", {"audit"}))
+        ok("the person is named by full name", any("Ada Example" in x["title"] for x in mine("a", adm)))
+        W.judge = lambda *a: 1 / 0
+        ok("a bell answer neither reads the log nor judges", len(mine("a", adm)) == 2)
+        W.judge = real
+        W.BELL, read_json, SA._read_json = W.Bell(), SA._read_json, lambda _p: 1 / 0
+        try:
+            ok("no finding: no file is read for it", al._signins(time.time()) == [])
+        finally:
+            W.BELL, SA._read_json = bell(five_, bad=[OLD], log=People), read_json
+        real_now, SA.time.time = SA.time.time, lambda: LATER
+        try:
+            al.clear("a", [x["id"] for x in mine("a", adm)])
+            ok("cleared: gone for that administrator, there for another", not mine("a", adm) and len(mine("b", adm)) == 2)
+            W.BELL = W.Bell()                              # a restart: nothing worked out yet
+            al.clear("a", ["sys:something-else"])
+            W.BELL = bell(five_, log=People)
+            ok("... and stays cleared when another alert is cleared right after a restart", not mine("a", adm) and len(mine("b", adm)) == 1)
+        finally:
+            SA.time.time = real_now
+    finally:
+        W.BELL, W.judge = was, real
+
+    # a real log with an archive that cannot be read: no writer waits for the bell
+    import fcntl
+    import audit_chain  # noqa: E402
+    real_log = auth.Audit(os.path.join(BASE, "data", "audit.log"))
+    os.makedirs(real_log.chain.dir, exist_ok=True)
+    with open(os.path.join(real_log.chain.dir, "audit-20200101-000000.log.gz"), "wb") as fh:
+        fh.write(b"not an archive")
+    real_log.add("login", user=PERSON, ip=A1, ua=FF)
+    asked, flock = [], fcntl.flock
+    fcntl.flock = lambda fd, how: (asked.append(how), flock(fd, how))[1]
+    b, t_ = W.Bell(), time.time()
+    try:
+        for i in range(10):
+            b.changed = t_ + i * W.EVERY                          # a sign-in since the last look
+            b.look(real_log, now=t_ + i * W.EVERY)
+    finally:
+        fcntl.flock = flock
+    ok("an archive that cannot be read, ten looks: each reads, none takes the log's lock, and it is said", b.tried == t_ + 9 * W.EVERY
+       and fcntl.LOCK_SH not in asked and b.unread == ["audit-20200101-000000.log.gz"], (b.tried - t_, asked, b.unread, b.failed))
+    read_, reading, looker = audit_chain.Chain._read, threading.Event(), []
+
+    def slowly(self):
+        if threading.get_ident() in looker:
+            reading.set()
+            time.sleep(1.5)
+        return read_(self)
+
+    def look_():
+        looker.append(threading.get_ident())
+        W.Bell().look(real_log)
+    audit_chain.Chain._read = slowly
+    try:
+        th = threading.Thread(target=look_)
+        th.start()
+        reading.wait(10)
+        longest, until = 0.0, time.time() + 2.6                    # over the first read and the second
+        while time.time() < until:
+            s_ = time.time()
+            real_log.add("data_viewed", user=PERSON, ip=A1, ua=FF)
+            longest = max(longest, time.time() - s_)
+            time.sleep(0.1)
+        still = th.is_alive()
+        th.join(10)
+    finally:
+        audit_chain.Chain._read = read_
+    ok("entries written during both 1.5 s reads of a look are not held up", still and longest < 0.7, (still, round(longest, 2)))
+
+    # a look while an entry is being added: the log's last line is half there (the look takes no lock)
+    import types
+    half = os.path.join(BASE, "half", "audit.log")
+    os.makedirs(os.path.dirname(half))
+    chain_ = audit_chain.Chain(half)
+    for r in five_:
+        if os.path.exists(half):
+            with open(chain_.head_path, "rb") as fh:
+                head_before = fh.read()                           # audit.head is written after the line: it still names the fourth
+        chain_.append(dict(r, detail="Zoë"))
+    with open(half, "rb") as fh:
+        whole = fh.read()
+    with open(chain_.head_path, "rb") as fh:
+        head_after = fh.read()
+    last = whole.rindex(b"\n", 0, -1) + 1                          # where the fifth entry starts
+    people_log = types.SimpleNamespace(chain=audit_chain.Chain(half), is_selftest=lambda _r: False)
+    for name, cut, count in (("in the middle of the JSON", whole.index(b'"password_ok"', last) + len(b'"password_ok"'), 4),
+                             ("in the middle of a character", whole.index("ë".encode(), last) + 1, 4),
+                             ("whole, only its line end missing: an entry", len(whole) - 1, 5)):
+        with open(half, "wb") as fh:
+            fh.write(whole[:cut])
+        with open(chain_.head_path, "wb") as fh:
+            fh.write(head_before)
+        b = W.Bell()
+        b.look(people_log, now=LATER)
+        got_ = [f[3] for f in b.found], b.unread, b.failed, [x["title"] for x in shown(b) if x["key"].startswith(("signin-unread", "signin-damaged"))]
+        ok(f"the last line half written, {name}: no 'could not be checked' and no damage told, {count} entries are judged",
+           got_ == ([count], [], False, []), got_)
+        with open(half, "wb") as fh:
+            fh.write(whole)
+        with open(chain_.head_path, "wb") as fh:
+            fh.write(head_after)
+        b.changed = LATER                                         # the entry's own mark (Audit.add)
+        b.look(people_log, now=LATER + W.EVERY)
+        got_ = b.tried == LATER + W.EVERY, [f[3] for f in b.found], b.unread, b.failed
+        ok(f"... {name}: at the next look its line is whole, and it is counted once", got_ == (True, [5], [], False), got_)
+
+    # findings are there, then a file of the log cannot be read: the current file (nothing new to judge by), or an archive
+    b = W.Bell()
+    b.look(people_log, now=LATER)
+    before_ = list(b.found)
+    os.chmod(half, 0)
+    try:
+        b.changed = LATER
+        b.look(people_log, now=LATER + W.EVERY)
+    finally:
+        os.chmod(half, 0o600)
+    got_ = b.tried == LATER + W.EVERY, b.unread, b.found, [x["key"].split(":")[0] for x in shown(b)]
+    end_ = T0 + 160 + W.RECENT                                     # 7 days after their last try
+    aged = [any(x["key"].startswith(W.KEY) for x in shown(b, t)) for t in (end_ - 1, end_)]
+    ok("the current file cannot be read: the findings from before stay in the bell, beside the notice, for their 7 days", len(before_) == 1
+       and got_ == (True, ["audit.log"], before_, ["signin-unread", "signin-first"]) and aged == [True, False], (got_, aged))
+    os.makedirs(chain_.dir, exist_ok=True)
+    with open(os.path.join(chain_.dir, "audit-20200101-000000.log.gz"), "wb") as fh:
+        fh.write(b"not an archive")
+    chain_.append(start(200, "r5", user=PERSON))
+    b = W.Bell()
+    b.found = before_
+    b.look(people_log, now=LATER)
+    got_ = b.unread, [f[3] for f in b.found], [x["key"].split(":")[0] for x in shown(b)]
+    ok("only an archive cannot be read: judged anew from the rest, beside the notice",
+       got_ == (["audit-20200101-000000.log.gz"], [6], ["signin-unread", "signin-first"]), got_)
+
+    # the queue's thread: a look that hangs or fails never holds it
+    import audit_checkpoint as CK  # noqa: E402
+    import audit_queue  # noqa: E402
+    drained, nap = [], time.sleep
+    quick = types.SimpleNamespace(time=time.time, sleep=lambda s: nap(0.02 if s <= 60 else 30))
+    keep = CK.time, W.time, W.BELL, audit_queue.drain
+    CK.time = W.time = quick
+    audit_queue.drain = lambda *a, **k: drained.append(time.time())
+    slow = Log(five)
+    slow.hold = 1.5
+    try:
+        W.BELL = W.Bell()
+        W.judge = lambda *a: 1 / 0
+        threading.Thread(target=CK.loop, args=(types.SimpleNamespace(data=BASE), slow), daemon=True).start()
+        end = time.time() + 10
+        while not slow.reads and time.time() < end:
+            nap(0.01)
+        n0 = len(drained)
+        nap(1)
+        ok("a read of 1.5 s: the update queue is drained meanwhile, every turn", slow.reads == 1 and len(drained) - n0 >= 10, (slow.reads, len(drained) - n0))
+        nap(1.2)
+        n1 = len(drained)
+        nap(0.5)
+        ok("... and after the judge failed: the queue goes on, the bell says it", len(drained) > n1 and W.BELL.failed, (len(drained), n1, W.BELL.failed))
+    finally:
+        CK.time, W.time, W.BELL, audit_queue.drain = keep
+        W.judge = real
+finally:
+    shutil.rmtree(BASE, ignore_errors=True)
+ok("Audit.add marks an accepted password and a sign-in for the bell, nothing else", (lambda b_: (b_.note("data_viewed"), b_.changed)[1] == 0
+   and (b_.note("password_ok"), b_.changed)[1] > 0)(W.Bell()) and "signin_watch.BELL.note(event, decoy)" in src)
+if H.NODE:
+    m = re.search(r"^  const want = \(location\.hash.*?^  show\([^\n]*\n", H.page_src("audit.js"), re.M | re.S)
+    go = re.search(r"^    (go\(url, label\) \{.*?^    \}),\n", H.page_src("loader.js"), re.M | re.S)
+    JS = H.extract(H.page_src("audit.js"), ["$"]) + r"""
+const out = {}, tabs = [{ dataset: { tab: "auth" } }, { dataset: { tab: "system" } }];
+function start(location) {                                       // what the page does at its start
+  $("logOdd").setAttribute("aria-pressed", "false"); $("logAlerts").checked = true;
+  let to; const show = (t) => { to = t; };
+  { """ + (m.group(0) if m else "") + r""" }
+  return [to, $("logOdd").getAttribute("aria-pressed"), $("logAlerts").checked];
+}
+for (const h of ["#suspicious", "#auth", "#nothing"]) out[h] = start({ hash: h });
+{ // the bell's link followed on the Audit portal itself, another tab open: loader.js opens the page again at that place
+  let loads = 0;
+  const location = { origin: "http://localhost", pathname: "/audit", search: "", hash: "#system", href: "http://localhost/audit#system", reload() { loads++; } };
+  const loader = { """ + (go.group(1) if go else "go() {}") + r""" };
+  loader.go("/audit#suspicious");
+  out.here = [loads, ...start(location)];
+}
+console.log(JSON.stringify(out));
+"""
+    o, err = H.run(JS, {})
+    ok("/audit#suspicious opens Authentication with Suspicious on; other places as before", o and o["#suspicious"] == ["auth", "true", False]
+       and o["#auth"] == ["auth", "false", True] and o["#nothing"] == ["overview", "false", True], o or err)
+    ok("... also when the bell's link is followed on the Audit portal itself: opened again, once, with the list", o
+       and o["here"] == [1, "auth", "true", False], o or err)
+else:
+    H.no_node(ok, "the link to the Suspicious list (node)")
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

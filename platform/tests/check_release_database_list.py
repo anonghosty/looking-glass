@@ -74,8 +74,8 @@ finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
 print("2. The modules missing until 2026-12-08")
-need = ["web_settings.py", "shared_files.py", "secrets_gate.py", "env_backups.py", "confirm_purge.sh"]
-ok("web_settings, shared_files, secrets_gate, env_backups and confirm_purge.sh are in DATABASE_FILES",
+need = ["web_settings.py", "shared_files.py", "trusted_place.py", "secrets_gate.py", "env_backups.py", "confirm_purge.sh"]
+ok("web_settings, shared_files, trusted_place, secrets_gate, env_backups and confirm_purge.sh are in DATABASE_FILES",
    all(n in MR.DATABASE_FILES for n in need), [n for n in need if n not in MR.DATABASE_FILES])
 ok("no entry twice", len(MR.DATABASE_FILES) == len(set(MR.DATABASE_FILES)))
 

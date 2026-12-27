@@ -48,6 +48,7 @@
       <button type="button" role="tab" data-tab="live" aria-selected="false">Signed in now</button>
       <button type="button" role="tab" data-tab="sender" aria-selected="false">Sender check</button>
       <button type="button" role="tab" data-tab="signups" aria-selected="false">Sign-up conflicts</button>
+      <button type="button" role="tab" data-tab="visitors" aria-selected="false">Visitors</button>
       <button type="button" role="tab" data-tab="sent" aria-selected="false">Data sent out</button>
       <button type="button" role="tab" data-tab="evidence" aria-selected="false">Integrity and evidence</button>
       <button type="button" role="tab" data-tab="trace" aria-selected="false">Trace a leak</button>
@@ -109,6 +110,23 @@
         by default (SIGNUP_CONFLICT_KEEP_DAYS) and then removed; an entry with no usable time is kept and shown as "time unknown"; your view of this list is recorded in the audit log (how many rows,
         never what was typed). Backups made earlier still hold older entries until those backups are removed. Read only.</p>
       <div id="scaBody"></div>
+    </section>
+
+    {# Visitors (visitors.py, visitors-audit.js): from the log Caddy keeps in front, not the period chosen above #}
+    <section class="st-card adm-pane au-pane" id="pane-visitors" hidden>
+      <h2>Visitors</h2>
+      <p class="st-hint">Who asked for what from outside, from the log Caddy keeps (30 days at most; not the period chosen above), also
+        what never reached Looking Glass. "Worth a look" gives the reason; it blocks nobody. Press an address for its newest requests.
+        Your view is in the audit log. Read only.</p>
+      <div id="visTop"></div>
+      <div id="visList" hidden><div class="table-wrap"><table class="hosts adm-table au-table" id="visTable"><thead><tr>
+        <th>Address</th><th>Worth a look</th><th>Requests</th><th>Refused</th><th>Pages that do not exist</th><th>Connections without a request</th><th>Someone signed in from it</th><th>First</th><th>Last</th></tr></thead><tbody></tbody></table></div></div>
+      <div id="visAsked" hidden>
+        <h3 id="visAskedTitle">What this address asked for</h3>
+        <p class="muted" id="visAskedSaid" role="status"></p>
+        <div class="table-wrap"><table class="hosts adm-table au-table" id="visAskedTable"><thead><tr>
+          <th>Time (UTC)</th><th>Method</th><th>Page</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+      </div>
     </section>
 
     <section class="st-card adm-pane au-pane" id="pane-sent" hidden>
@@ -179,10 +197,12 @@
     </section>
   </main>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/row-cards.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/sender-audit.js') }}"></script>
   <script src="{{ url_for('static', filename='js/leak-trace.js') }}"></script>
   <script src="{{ url_for('static', filename='js/signup-conflicts-audit.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/visitors-audit.js') }}"></script>
   <script src="{{ url_for('static', filename='js/audit.js') }}"></script>
 </body>
 </html>

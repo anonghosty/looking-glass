@@ -269,8 +269,8 @@ def drop_daily(data_dir, audit, state, by="Looking Glass", now=None, log=None):
 
 def record(data_dir, reason, full_name, email, now=None, username="", state="", audit=None, by="Looking Glass",
            ref=""):
-    """One sign-up that used a taken name ("name") or e-mail address ("email"), with the sign-in name typed
-    (`username`), the state of the account it matched (`state`: active, pending, disabled or deleted) and `ref`, the
+    """One sign-up that used a taken name ("name") or e-mail address ("email"), or a decoy name ("decoy", which is then not
+    given here: the entry counts towards the limit of waiting sign-ups like any other), with the sign-in name typed (`username`), the state of the account it matched (`state`: active, pending, disabled or deleted) and `ref`, the
     random key auth.py writes in this sign-up's register_conflict audit entry too (answer 9: the Audit portal joins the
     two by it, never by time alone). Each typed value is cut to a fixed length here (FULL_NAME_MAX, EMAIL_MAX,
     USERNAME_MAX). Entries older than SIGNUP_CONFLICT_KEEP_DAYS, and those beyond the newest KEEP (answer 8), go in the
@@ -280,7 +280,7 @@ def record(data_dir, reason, full_name, email, now=None, username="", state="", 
     cut = {"n": 0}
 
     def change(rows):
-        row = {"at": t, "reason": "email" if reason == "email" else "name",
+        row = {"at": t, "reason": reason if reason in ("email", "decoy") else "name",
                "full_name": str(full_name or "")[:FULL_NAME_MAX], "email": str(email or "")[:EMAIL_MAX],
                "username": str(username or "")[:USERNAME_MAX], "state": state if state in STATES else ""}
         if ref:

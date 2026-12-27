@@ -32,7 +32,7 @@ NOT_HERE = []           # parts that cannot run here: the run then exits 77 (cou
 tmp = tempfile.mkdtemp(prefix="lg-bk-")
 proj = os.path.join(tmp, "platform")
 os.makedirs(os.path.join(proj, "manage")); os.makedirs(os.path.join(proj, "data"))
-for f in ("audit_checkpoint.py", "audit_verifier.py", "audit_chain.py", "filesig.py", "audit_key_place.py"):
+for f in ("audit_checkpoint.py", "audit_verifier.py", "audit_chain.py", "filesig.py", "stored_text.py", "backup_fresh.py", "audit_key_place.py"):
     shutil.copy(os.path.join(HERE, f), proj)
 for f in ("backup.sh", "verify_backup.sh", "restore_check.sh", "backup_crypt.sh"):
     shutil.copy(os.path.join(HERE, "manage", f), os.path.join(proj, "manage", f))
@@ -312,6 +312,13 @@ for f in ("backup.sh", "verify_backup.sh", "restore_check.sh"):
     with open(os.path.join(HERE, "manage", f), encoding="utf-8") as fh:
         readers[f] = 'bc_dir "$project"' in fh.read()
 ok("the three scripts take the backup folder from one function (backup_crypt.sh bc_dir)", all(readers.values()), readers)
+os.remove(os.path.join(proj, "data", "audit.head"))
+backup()                                       # its own entry is the next one: the log is whole now, with a past event...
+time.sleep(1.1)
+rc, out, D = backup()                          # ...and in this archive
+rc, out = run("manage/restore_check.sh", D)
+ok("restore_check.sh, a log with a past event: a WARN row that names it, still restorable", rc == 0 and "WARN  audit log" in out
+   and "Past event at entry" in out, out[-900:])
 shutil.rmtree(tmp, ignore_errors=True)
 for line in gpg_why:                          # at the end: a suite keeps a failed row's last lines only
     print(f"  why: {line}")

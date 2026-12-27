@@ -125,7 +125,7 @@ FIELDS = [
      "A zip that would unpack to more is quarantined, not unpacked (zip bombs).", None),
     ("ZIP_MAX_RATIO", "unzip", "Largest compression ratio", "int", "200", 10, 100000, "Unpacked size divided by packed size.", None),
     ("ZIP_MAX_FILES", "unzip", "Most files in one zip", "int", "100", 1, 1000000, "", None),
-    ("ZIP_KEEP_FREE_MB", "unzip", "Disk space kept free (MB)", "int", "1024", 0, 1048576, "Unpacking stops before the disk gets this full.", None),
+    ("ZIP_KEEP_FREE_MB", "unzip", "Disk space kept free (MB)", "int", "1024", 0, 1048576, "Unpacking and saving attachments stop before the disk gets this full.", None),
 ]
 GROUPS = [("email", "Getting the reports"), ("sender", "Sender check (DKIM, e-mail only)"), ("load", "Loading performance"),
           ("unzip", "Unzip limits")]
@@ -360,7 +360,7 @@ def eff_zip(name, v):
     default, kind = ZIP_DEFAULTS[name]
     try:
         x = kind(str(v or default).strip())
-        return x if x > 0 else kind(default)
+        return x if 0 < x < float("inf") else kind(default)
     except ValueError:
         return kind(default)
 
@@ -716,14 +716,14 @@ def results(platform_data_dir, limit=20):
     return out
 
 
-def find_platform_data(project_dir, env=None):
-    """The platform's data folder: PLATFORM_DIR in the pipeline's .env, else the platform beside the pipeline."""
-    env = env if env is not None else os.environ
-    cands = [env.get("PLATFORM_DIR") or ""] + [str(Path(project_dir).parent / n) for n in ("platform", "threatmap")]
-    for c in cands:
-        if c and (Path(c) / "app.py").exists() and (Path(c) / "data").is_dir():
-            return Path(c).resolve() / "data"
-    return None
+def find_platform_data(project_dir, env=None, say=None):
+    """The platform's data folder, or None. One that a further account could have put there or can change is not taken
+    (shared_files.platform_data): say(why) is told."""
+    import shared_files
+    data, why = shared_files.platform_data(project_dir, env if env is not None else os.environ)
+    if why and say:
+        say(why)
+    return data
 
 
 def apply_requests(platform_data_dir, env_file, base_dir, log):
@@ -922,9 +922,10 @@ def cli(argv=None):
     env_file = here / ".env"
     env = read_env(env_file)
     base = Path(env.get("DATA_DIR") or here).expanduser().resolve()
-    pdata = find_platform_data(here, env)
+    why = []
+    pdata = find_platform_data(here, env, why.append)
     if not pdata:
-        print("The platform's data folder was not found (PLATFORM_DIR in .env).")
+        print(f"The platform's data is not read: {why[0]}." if why else "The platform's data folder was not found (PLATFORM_DIR in .env).")
         return 2
     waiting, malformed = [], []
     try:
@@ -992,4 +993,5 @@ def cli(argv=None):
 
 if __name__ == "__main__":
     import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))    # python -I leaves this folder out; cli() needs shared_files.py
     sys.exit(cli())

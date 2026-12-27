@@ -2,7 +2,7 @@
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Looking Glass · the quarterly reports' card (quarterly.js): on the Executive portal, the advisory portal and
    Settings → Quarterly. Every text wraps in full (no "…"). */
-.q-card { display: grid; gap: 12px; }
+.q-card, .q-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .q-card h2 { margin: 0; }
 .q-hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .q-list { display: grid; gap: 10px; }

@@ -8,7 +8,7 @@ In a temporary folder only, with made-up values:
   web_settings may ever write (KEYS), matches none of PASS, SECRET, KEY, TOKEN, MONGO_USER (and the other words of
   NEVER_RX); the keys of .env.example that name a secret are left out too
 - the copy holds every setting Settings → Workers shows (worker_settings.FIELDS) and whether an API key is saved
-- written atomically, mode 644 (also under the pipeline's umask 077), no temporary file left; a symlink put in its
+- written atomically into a shared/ made 700, mode 600 (644 in an open one), no temporary file left; a symlink put in its
   place is replaced, never followed; the command line (web_settings.py) writes it once, as the update steps do
 Fails on the old code (no web_settings.py). Run: .venv/bin/python tests/test_web_settings.py"""
 import json, os, re, shutil, stat, sys, tempfile
@@ -60,8 +60,8 @@ try:
     raw = p.read_text(encoding="utf-8")
     j = json.loads(raw)
     SH = tmp / "shared"                        # shared/ beside .env: the one folder the platform's services read
-    ok("written into shared/ beside .env as web_settings.json, shared/ made 755", p == SH / "web_settings.json" and p.exists()
-       and stat.S_IMODE(os.stat(SH).st_mode) == 0o755, str(p))
+    ok("written into shared/ beside .env as web_settings.json, shared/ made 700", p == SH / "web_settings.json" and p.exists()
+       and stat.S_IMODE(os.stat(SH).st_mode) == 0o700, str(p))
     ok("no secret's NAME is in the copy", not any(k in raw for k in SECRETS), [k for k in SECRETS if k in raw])
     ok("no secret's VALUE is in the copy", not any(v in raw for v in list(SECRETS.values()) + ["a-second-made-up-pass"]),
        [v for v in SECRETS.values() if v in raw])
@@ -91,10 +91,11 @@ try:
     env.write_text("MAIL_PROVIDER=imap\nSHADOWSERVER_API_KEY=madeupapikey0004\nSHADOWSERVER_API_SECRET=\n", encoding="utf-8")
     ok("a key without its secret is not a saved API key", json.loads(W.write(env).read_text())["api_key_set"] is False)
 
-    print("3. Written atomically, mode 644")
-    st = os.stat(SH / "web_settings.json")
-    ok("mode 644 under the pipeline's umask 077, a regular file", stat.S_IMODE(st.st_mode) == 0o644 and stat.S_ISREG(st.st_mode),
-       oct(st.st_mode))
+    print("3. Written atomically, its mode by its folder")
+    os.chmod(SH, 0o755)
+    st = os.stat(W.write(env))
+    ok("in an open shared/ (755) it is 644 under the pipeline's umask 077, a regular file",
+       stat.S_IMODE(st.st_mode) == 0o644 and stat.S_ISREG(st.st_mode), oct(st.st_mode))
     ok("no temporary file left behind", not [x.name for x in SH.iterdir() if x.name.startswith(".web_settings.")])
     os.chmod(SH, 0o700)
     ok("in a closed shared/ (700) it is 600", stat.S_IMODE(os.stat(W.write(env)).st_mode) == 0o600)
@@ -112,7 +113,10 @@ try:
     sub = tmp / "pipe"
     sub.mkdir()
     (sub / ".env").write_text("MAIL_AUTH=log\nMONGO_PASSWORD=made-up-mongo-pass-6\n", encoding="utf-8")
+    os.umask(0o022)
     rc = W.main(["--env-file", str(sub / ".env")])
+    ok("…the shared/ it makes is 700 under umask 022 too", stat.S_IMODE(os.stat(sub / "shared").st_mode) == 0o700)
+    os.umask(0o077)
     ok("the command line writes it once (the update steps), exit 0", rc == 0 and (sub / "shared" / "web_settings.json").exists()
        and "made-up-mongo-pass-6" not in (sub / "shared" / "web_settings.json").read_text())
     ok("…and refuses other arguments (exit 2)", W.main(["--what"]) == 2)

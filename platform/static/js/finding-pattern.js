@@ -13,6 +13,7 @@
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const count = (v) => (typeof v === "number" ? v.toLocaleString("en-US") : String(v == null ? "" : v));
   let map = {};
+  const panels = {};      // one per finding, moved into the card drawn anew: what was opened stays open
 
   function panel(fid, code) {
     const d = el("details", "fp-pat"); d.dataset.fid = fid;
@@ -61,7 +62,7 @@
       if (!card) continue;
       const k = card.querySelector(".fd-kind");
       if (k && k.textContent !== kindOf(code)) k.textContent = kindOf(code);
-      if (!card.querySelector(":scope > .fp-pat")) card.append(panel(fid, code));
+      if (!card.querySelector(":scope > .fp-pat")) card.append(panels[fid] ||= panel(fid, code));
     }
   }
 
@@ -72,7 +73,7 @@
       if (!Object.keys(map).length) return;
       attach();
       // the list is drawn again on a filter, a refresh or a live update (findings.js): the panels follow it
-      new MutationObserver(attach).observe(list, { childList: true });
+      new MutationObserver(attach).observe(list, { childList: true, subtree: true });      // a sub-finding's card too, deep in its case
     })
     .catch(() => {});
 })();

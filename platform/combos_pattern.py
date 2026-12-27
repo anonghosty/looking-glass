@@ -29,6 +29,7 @@ import re
 
 import across_tally
 import hostpat_detect as hp
+import report_day
 import shares
 
 # an Abnormal issue count's code is LG-AB-<10 hex> (the user: "thats not LG standard it should be LG-AB"; 3d builds it);
@@ -371,7 +372,6 @@ def memory_isos(cx):
 
 
 def report_iso(cx):
-    import report_day
     days = list(cx["store"].days.values()) or list(cx["svc_store"].days.values())
     rd = report_day.select(days, None, cx.get("replay_now"))
     return rd[0].start.date().isoformat() if rd else None
@@ -431,18 +431,21 @@ def what_changed(entry, iso, hosts, cx):
 def run(job, entry, days, scope, cx):
     """The search (a background job, as combos.run): fills job["log"], ["earlier"], ["flags_day"], ["inputs"] and
     returns; combos.run then makes the package. days: datetimes (a history range) or None (report day / memory)."""
-    kept = {r["day"]: r for r in kept_days()}
+    kept, newest = {r["day"]: r for r in kept_days()}, ""
     if days is not None:
         look = [d.date().isoformat() for d in days]
     elif scope == "report":
         rd = report_iso(cx)
         look = [rd] if rd else []
+        newest = report_day.newest_instead(rd, cx.get("replay_now"))
+        if newest:                                            # said above the devices (combos.NEWEST)
+            job.setdefault("_days", {})["newest"] = newest
     else:
         look = memory_isos(cx)
     look = [iso for iso in look if iso not in job.get("_out", ())]      # combos.leave_out: not loaded yet on one platform
     kname = f"{KINDS[entry['pattern_kind']]} {entry['code']}"
     job["log"].append(f"Searching {kname}: " + ("no day in memory yet" if not look else
-                                                 f"the report day, {look[0]}" if days is None and scope == "report" else
+                                                 f"{report_day.day_name(newest)}, {look[0]}" if days is None and scope == "report" else
                                                  f"the {len(look)} days in memory, each day on its own" if days is None else
                                                  f"{len(look)} days of stored history, each day on its own"))
     job["total"] = max(1, len(look))

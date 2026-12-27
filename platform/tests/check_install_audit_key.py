@@ -46,7 +46,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.abspath(os.environ.get("LG_INSTALL_AUDIT_KEY_ROOT") or HERE)
 checks, fails = 0, []
 CLEAN = []
-FILES = ("audit_checkpoint.py", "audit_key_place.py", "audit_chain.py", "audit_queue.py", "audit_verifier.py", "filesig.py",
+FILES = ("audit_checkpoint.py", "audit_key_place.py", "audit_chain.py", "audit_queue.py", "audit_verifier.py", "filesig.py", "stored_text.py", "backup_fresh.py",
          "deploy/service_unit.py", "deploy/stale_files.py")
 # the tools the step and install.sh's own helpers need, for the run without ssh-keygen (ik-4)
 TOOLS = ("python3", "id", "bash", "date", "mktemp", "cat", "head", "tail", "cut", "rm", "rmdir", "sleep", "sed", "tr")

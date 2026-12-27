@@ -4,10 +4,15 @@
 """The security retest (security_testing/security_retest.py) leaves no lg-selftest-* account behind: it removes those
 an earlier run left when it starts, and its own when it ends, also when it is stopped (SIGTERM, SIGHUP). Run against a
 stand-in platform in a temporary folder (its own data/users.json) and a stand-in service that accepts connections and
-never answers, so the retest is stopped while it waits. While another program holds the accounts' lock, its clean-up
-ends within its own limit and names the accounts it left. Nothing of the real installation is read or written.
+never answers, so the retest is stopped while it waits. When an account it just made is signed out, the failed row is
+followed by what the two clocks measured, never as the reason (a session ends by its account's mark), and stays failed.
+While another program holds the accounts' lock, its clean-up ends within its own limit and names the accounts it left.
+Nothing of the real installation is read or written.
 Run: .venv/bin/python tests/check_retest_cleanup.py"""
+import ast
+import contextlib
 import fcntl
+import io
 import json
 import os
 import shutil
@@ -29,6 +34,31 @@ def ok(label, cond, info=""):
         fails.append(label)
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:600]}]" if info != "" and not cond else ""), flush=True)
 
+
+def failed_row(made, signed_in, out=("lg-selftest-res",), rows=2):
+    """What the retest prints for `rows` failed rows about an account made and signed in at these clocks; the failures counted."""
+    with open(os.path.join(HERE, "security_testing", "security_retest.py"), encoding="utf-8") as fh:
+        body = ast.parse(fh.read()).body
+    ns = {"fails": 0, "CLOCKS": {"lg-selftest-res": [made, signed_in]}, "SIGNED_OUT": list(out), "SAID": set()}
+    keep = [n for n in body if isinstance(n, ast.FunctionDef) and n.name in ("ok", "clock_words")]
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "security_retest.py", "exec"), ns)  # nosec B102  # the project's own file
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        for _ in range(rows):
+            ns["ok"]("made up: refused", False, "401")
+        ns["ok"]("made up: fine", True)
+    return said.getvalue(), ns["fails"]
+
+
+BACK, ON = failed_row((1000.0, 50.0), (995.5, 52.0)), failed_row((1000.0, 50.0), (1002.1, 52.0))
+RULE = "A measurement only: since 2026-12-25 the server does not go by the clock here, but by the account's mark"
+ok("a new account signed out (401): what both clocks measured is said once, with a step back in between, and each row still fails",
+   BACK[1] == 2 and BACK[0].count("  FAIL made up") == 2 and BACK[0].count("was signed out (401)") == 1
+   and "-4.50 s by the computer's clock, 2.00 s by the clock that only runs on" in BACK[0] and "was set back by 6.50 s" in BACK[0], BACK)
+ok("...no step back is said where there was none", ON[1] == 2 and "2.10 s by the computer's clock" in ON[0] and "set back" not in ON[0], ON)
+ok("...the clock is never given as the reason: the words say that the account's mark is the server's rule",
+   all(said.count(RULE) == 1 and "reason" not in said for said, _ in (BACK, ON)), (BACK, ON))
+ok("...a row that fails for another reason says nothing of clocks", "clock" not in failed_row((1000.0, 50.0), (995.5, 52.0), out=())[0])
 
 W = tempfile.mkdtemp(prefix="lg-retest-cleanup-")
 srv = socket.socket()

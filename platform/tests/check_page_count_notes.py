@@ -15,10 +15,13 @@ figures, and every line below must be drawn:
                 the Regions map and "... without a network" beside the networks; "A device seen in two regions (or
                 networks of two types) counts in each." under Regions and Sectors (hosts on the services platform)
   combos-enrich.js after management's decision a search over several days still says "on any of these days"
-  intelligence.js  which days the report's records are dated (dated.text)
+  intelligence.js  which days the report's records are dated (dated.text); the figures' names in the plural: "Malware families", never "familys"
+  a CVE of CISA's list without the day it was added (management.js, services.js): said without a day, never "since undefined"
+  the Executive's words with 1 of a thing, and no page script writes "device(s)"; the Regions map's name and figure take one place
 
 Skips (77) where node is not installed. Run: .venv/bin/python tests/check_page_count_notes.py"""
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -265,15 +268,17 @@ if ce_defs is not None:
     JS = r"""window.lgDeviceNote = () => document.createElement("p");
 """ + ce_defs + r"""
 const said = (rv) => { const c = el("section"); try { reviewBox("j1", { review: rv }, null, c); } catch (e) { keep(e); } return lines(c).filter((x) => x.startsWith("In the days in memory")); };
-const [several, one] = JSON.parse(process.argv[1]); console.log(JSON.stringify({ several: said(several), one: said(one), errs: ERRS }));
+const [several, one, old] = JSON.parse(process.argv[1]); console.log(JSON.stringify({ several: said(several), one: said(one), old: said(old), errs: ERRS }));
 """
-    o, raw = H.run(JS, [dict(SENT, any_of=["2026-12-19", "2026-12-20"]), SENT])
+    o, raw = H.run(JS, [dict(SENT, any_of=["2026-12-19", "2026-12-20"]), SENT, dict(SENT, counted="Counted when it was sent, made-up words.")])
     if o is None:
         ok("the analyst's view after the decision runs", False, raw)
     else:
         ok("after management's decision, a search over several days: the days, and 'on any of these days'",
            o["several"] == ["In the days in memory (2026-12-19, 2026-12-20). In two reports means in both on any of these days."], o)
         ok("... one day, or a finding sent before this was kept: the days alone", o["one"] == ["In the days in memory (2026-12-20)."] and not o["errs"], o)
+        ok("... a finding whose number was counted over all days together: how it was counted, after the days",
+           o["old"] == ["In the days in memory (2026-12-20). Counted when it was sent, made-up words."], o)
 
 # ---------------------------------------------------------------- intelligence.js
 IT = H.page_src("intelligence.js")
@@ -282,7 +287,8 @@ it_defs = defs_of(IT, ["el", "fmt", "pl", "dayLabel", "drawView"])
 if it_defs is not None:
     DATED = "The report sent on 2026-11-25 (its file date); its records are dated 2026-11-24 to 2026-11-25; 3 records have no time."
     d = {"title": "Compromised website", "meaning": "m", "days": ["2026-11-25"], "day": "2026-11-25", "total": 10, "hosts": 4, "q": "",
-         "stats": {"records": 10, "hosts": 4, "networks": 1, "regions": 1, "fields": []}, "facets": [],
+         "stats": {"records": 10, "hosts": 4, "networks": 1, "regions": 1,
+                   "fields": [{"label": "Malware family", "values": 3}, {"label": "Tag", "values": 2}, {"label": "Autonomous system key", "values": 4}, {"label": "Status", "values": 2}, {"label": "Malware family", "values": 1}]}, "facets": [],
          "dated": {"basis": "file", "first": "2026-11-24", "last": "2026-11-25", "undated": 3, "text": DATED}}
     JS = r"""const $ = (id) => document.getElementById(id);
 const view = { name: "", day: "", filters: {}, q: "", reveal: false }; const fetchView = () => {}, table = () => el("div"), codeBox = () => el("div"), hostView = () => {};
@@ -296,6 +302,85 @@ console.log(JSON.stringify({ text: lines(pane) }));
         ok("the Abused or Compromised view runs", False, raw)
     else:
         ok("Abused or Compromised: the days the records are dated (dated.text)", DATED in o["text"], o["text"])
+        ok("...the names of its figures in the plural: families, tags, keys, status", all(x in o["text"] for x in ("Malware families", "Tags", "Autonomous system keys", "Status")), o["text"])
+        ok("NEGATIVE: ...one of them stays in the singular", "Malware family" in o["text"], o["text"])
+
+# ---------------------------------------------------------------- a CVE of CISA's list without the day it was added
+print("== a CVE of CISA's list (management.js, services.js)")
+CARDS = {"management.js": (["card"], 'card(x, x.name)', 'const state = { plat: "services" }, link = (u) => el("a", null, u);'),
+         "services.js": (["issueCard"], 'issueCard(x, x.name)', 'const extLink = (u, t) => el("a", null, t), refList = () => {};')}
+for page, (names, call, stand) in CARDS.items():
+    kev_defs = defs_of(H.page_src(page), names)
+    if kev_defs is None:
+        continue
+    JS = r"""const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmt = (n) => Number(n || 0).toLocaleString("en-US"), pct = (x, d = 0) => window.LGShare.pct(x, d);
+""" + stand + kev_defs + r"""
+const said = (kev) => { const x = { kind: "cve", name: "CVE-2026-0001", found: true, exploited: true, kev }; return lines(""" + call + r""").filter((l) => l.includes("Known Exploited Vulnerabilities")); };
+console.log(JSON.stringify({ none: said({ name: "Made up" }), day: said({ name: "Made up", date_added: "2026-01-02" }) }));
+"""
+    o, raw = H.run(JS)
+    ok(f"{page}: no day known, so none is said", bool(o) and len(o["none"]) == 1 and "undefined" not in o["none"][0] and " since " not in o["none"][0], o or raw)
+    ok(f"NEGATIVE: {page}: a day that is known is said", bool(o) and len(o["day"]) == 1 and "catalog since 2026-01-02" in o["day"][0], o or raw)
+
+# ---------------------------------------------------------------- one of a thing
+print("== one of a thing")
+one_defs = defs_of(MG, ["donut", "bars", "steps", "comboList"], optional=("cutNote",))
+if one_defs is not None:
+    JS = r"""const SEV_COLOURS = {}, PALETTE = ["#111"], state = { plat: "comms", filters: { comms: {} } }, setFilter = () => {}, empty = () => {}, requestAnimationFrame = () => {};
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmt = (n) => Number(n || 0).toLocaleString("en-US"), pct = (x, d = 0) => window.LGShare.pct(x, d), cutNote = () => {};
+const sv = (t, a = {}) => { const e = document.createElementNS("", t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+""" + one_defs + r"""
+const titles = (n) => [n, ...n.all()].map((e) => e.title || e.getAttribute("aria-label") || "").filter(Boolean), out = {};
+for (const n of [1, 2]) { const box = () => el("div"), a = box(), b = box(), c = box(), d = box();
+  donut(a, [{ label: "S", value: "s", count: n }], "sector", "events"); bars(b, [{ label: "N", value: "n", hosts: n, share: 1 }], { key: "network", unit: "devices" });
+  steps(c, [{ count: n, label: "2 infections" }], "devices"); comboList(d, [{ label: "a + b", count: n }], n, "devices", "");
+  out[n] = [...titles(a), ...lines(a), ...titles(b), ...titles(c), ...titles(d), ...lines(d)].join(" | "); }
+console.log(JSON.stringify(out));
+"""
+    o, raw = H.run(JS)
+    ok("the Executive's charts with 1: '1 event', '1 device', 'The one combination'", bool(o) and "1 event" in o["1"] and "1 device" in o["1"] and "The one combination" in o["1"]
+       and not re.search(r"\b1 (events|devices|combinations)\b|All 1 ", o["1"]), o or raw)
+    ok("NEGATIVE: ...with 2: the plural", bool(o) and "2 events" in o["2"] and "2 devices" in o["2"] and "All 2 combinations" in o["2"], o or raw)
+# the C2 domains' card, by the page's own insight(): what it hands to bars() is the server's order (management.c2_top puts the most
+# devices first: check_calc_offline.py); numbers out of order here, so a second sort would show
+c2_defs = defs_of(MG, ["insight"])
+if c2_defs is not None:
+    JS = r"""const given = {}, no = () => {}, $ = (id) => document.getElementById(id), pct = String, hero = no, steps = no, comboList = no, devNote = no, donut = no;
+const el = (tag) => document.createElement(tag), bars = (box, rows) => { given[box.id] = rows.map((r) => r.hosts); };
+""" + c2_defs + r"""
+const top = [5, 41, 1, 90, 7, 40, 3, 12].map((hosts) => ({ label: `d${hosts}.example.org`, hosts })), cross = { devices: 0, by_count: [], combos: [] };
+insight({ platform: "comms", multi: cross, cross, beacon: {}, c2: { top, domains: 8, destinations: 2 }, severity: [], kpis: {} });
+console.log(JSON.stringify({ drawn: given.chX4 }));
+"""
+    o, raw = H.run(JS)
+    ok("the C2 domains are drawn in the order the server sent them", bool(o) and o["drawn"] == [5, 41, 1, 90, 7, 40, 3, 12], o or raw)
+    ok("the Executive's line on Intelligence reports says how many of these reports did not arrive (intelligence.py counts reports)",
+       "of these reports did not arrive this week." in MG and "of these groups did not arrive" not in MG)
+CI = H.page_src("code-integrity.js")
+ok("Code check: the buttons for many files at once stand in one row of the page's own kind, so they never touch",
+   'const bulk = el("div", "st-row");' in CI and [f"bulk.append({b});" in CI for b in ("all", "mc", "keepAll")] == [True] * 3)
+JS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "js")
+EITHER = re.compile(r"[\"`}][^\"`]*[a-z]\(s\)(?!\.)[^\"`]*[\"`]")
+both = [f"{f}: {ln.strip()[:120]}" for f in sorted(os.listdir(JS_DIR)) if f.endswith(".js") for ln in H.page_src(f).splitlines()
+        if not ln.strip().startswith(("//", "/*", "*")) and any("http(s)" not in m and re.search(r"(?:\} |[a-z] )[a-z-]+\(s\)(?!\.)", m) for m in EITHER.findall(ln))]
+ok("no page script writes 'device(s)' or the like: LGShare.count says one or many", not both, both)
+ok("NEGATIVE: ...such words are found", bool(EITHER.search("el(\"p\", null, `${n} device(s) on ${day}`)")))
+# the name of a region and its figure take one place, kept free for both: the figure of one never stands under another's name
+RG = H.page_src("regions.js")
+place = defs_of(RG, ["placeLabels"])
+map_src = defs_of(MG, ["regionMap"])
+if place is not None and map_src is not None:
+    ok("the Regions map: the place asked for a name holds its figure too", "lines: [window.LGRegions.shortName(reg.name), ...(r ? [fmt(v)] : [])]" in map_src)
+    JS = place + r"""
+const at = (y, name, n, prio) => ({ x: 100, y, lines: n == null ? [name] : [name, String(n)], size: 10, prio });
+const drawn = (list) => placeLabels(list, { x0: 0, x1: 200, y0: 0, y1: 200 }).map((x) => x.lines[0]);
+console.log(JSON.stringify({ near: drawn([at(60, "Meru", 7, 9), at(78, "Tharaka-Nithi", null, 1)]), far: drawn([at(60, "Meru", 7, 9), at(110, "Tharaka-Nithi", null, 1)]) }));
+"""
+    o, raw = H.run(JS)
+    ok("...so a name that would stand on it is left to the hover", bool(o) and o["near"] == ["Meru"], o or raw)
+    ok("NEGATIVE: ...one with room is drawn", bool(o) and o["far"] == ["Meru", "Tharaka-Nithi"], o or raw)
 
 print()
 print(f"{passed}/{passed + failed} checks passed" + (f"; {failed} FAILED" if failed else ""))

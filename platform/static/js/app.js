@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Threat Map front end: Mapbox satellite + deck.gl 3D arcs, live replay of the previous day. */
-(() => {
+(async () => {
   "use strict";
 
   const CFG = window.TM_CONFIG || {};
@@ -206,7 +206,11 @@
       }
       wrap.append(card); return;
     }
-    if (r.card) { wrap.append(mpCard(r.card, value)); return; }   // one card, every source (name_sources.py)
+    if (r.card) {                                  // one card, every source (name_sources.py)
+      // the note beside it already says what to do about this name: said once
+      const own = kbEntry(value)?.action, said = own && wrap.parentElement?.querySelector(".kb-action")?.textContent.endsWith(own);
+      wrap.append(mpCard(said ? { ...r.card, advice: "" } : r.card, value)); return;
+    }
     const f = r.family;
     if (!f && r.curated) { wrap.append(mpCard(r.curated, value)); return; }
     if (!f && r.actor_card) { wrap.append(mpCard(r.actor_card, value)); return; }
@@ -334,28 +338,67 @@
     if (!d) return [[...a, 0], [...b, 0]];
     const height = Math.min(1600000, d * 6371000 * 0.22);
     const pts = [];
-    let prev = null;
     for (let i = 0; i <= n; i++) {
       const f = i / n, A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
       const x = A * Math.cos(p1) * Math.cos(l1) + B * Math.cos(p2) * Math.cos(l2);
       const y = A * Math.cos(p1) * Math.sin(l1) + B * Math.cos(p2) * Math.sin(l2);
       const z = A * Math.sin(p1) + B * Math.sin(p2);
-      let lon = toDeg(Math.atan2(y, x));
-      if (prev !== null) { while (lon - prev > 180) lon -= 360; while (lon - prev < -180) lon += 360; }
-      prev = lon;
-      pts.push([lon, toDeg(Math.atan2(z, Math.sqrt(x * x + y * y))), Math.sin(Math.PI * f) * height]);
+      const pt = [toDeg(Math.atan2(y, x)), toDeg(Math.atan2(z, Math.sqrt(x * x + y * y))), Math.sin(Math.PI * f) * height];
+      if (i && Math.abs(pt[0] - pts.at(-1)[0]) > 180) cutAtDateLine(pts, pt);
+      pts.push(pt);
     }
     return pts;
+  }
+  // the map draws one world: a path over the date line leaves at one edge and comes back in at the other. Both edge
+  // points are added before `next`, and pts.cut is the index of the first point on the far side. One cut is enough: a path is
+  // the shortest way between its two places, and that meets the date line once at most
+  function cutAtDateLine(pts, next) {
+    const last = pts.at(-1), edge = last[0] > 0 ? 180 : -180;
+    const f = Math.abs(edge - last[0]) / (360 - Math.abs(next[0] - last[0]) || 1);
+    const at = [1, 2].map((k) => last[k] + (next[k] - last[k]) * f);
+    pts.push([edge, ...at]);
+    pts.cut = pts.length;
+    pts.push([-edge, ...at]);
+  }
+  // `line` with the path's points from i up to j, added to a layer's list: two lines when the date line is between them
+  function addLine(list, line, path, i = 0, j = path.length) {
+    const cut = path.cut;
+    if (!cut || cut <= i || cut >= j) { line.path = i || j < path.length ? path.slice(i, j) : path; list.push(line); return; }
+    if (cut - i > 1) list.push({ ...line, path: path.slice(i, cut) });
+    if (j - cut > 1) list.push({ ...line, path: path.slice(cut, j) });
   }
   const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
   // ------------------------------------------------------------------ map + deck
-  if (!window.mapboxgl || !window.deck) { toast("Map libraries failed to load. Check the network connection."); return; }
+  // a map library is missing (blocked, or the line broke off): said where the map would be, with a way to try again. The bar
+  // stays above it, so the other pages are reached; its figures were never read, so none stands there as 0
+  function librariesMissing() {
+    const box = el("div", "unsupported map-missing"), words = el("div"), again = el("button", "pill-btn primary", "Try again");
+    again.type = "button"; again.addEventListener("click", () => location.reload());
+    words.append(el("h1", null, "The map could not be loaded"),
+      el("p", null, "This page needs two libraries from the internet, from api.mapbox.com and unpkg.com, and at least one of them did not arrive. "
+        + "Check the internet connection of this computer, or ask whoever runs the network to allow both addresses. The other pages work without them."), again);
+    box.setAttribute("role", "alert"); box.append(words); document.body.append(box);
+    for (const v of document.querySelectorAll(".kpi-value")) v.textContent = "–";
+    window.LGLoader?.holdArrival(Promise.resolve(), "the map libraries are missing");      // nothing more to wait for: the loading screen goes
+  }
+  if (!window.mapboxgl || !window.deck) { librariesMissing(); return; }
+  // the library's style file (arrive-fade.js): the map is built once it is in or has failed (without it, as ever). Neither
+  // after this long: said on the page, before the loading screen goes by itself (LGLoader.ARRIVE_MAX)
+  const STYLE_MAX = 6000;
+  function styleKnown(link) {
+    return new Promise((done) => {
+      for (const what of ["load", "error"]) link.addEventListener(what, () => done(true), { once: true });
+      setTimeout(done, STYLE_MAX, false);
+    });
+  }
+  const mapStyle = $("mapStyle");
+  if (!mapStyle.dataset.came && !(await styleKnown(mapStyle))) { librariesMissing(); return; }
   mapboxgl.accessToken = CFG.mapboxToken;
   const map = new mapboxgl.Map({
     container: "map",
     style: "mapbox://styles/mapbox/satellite-streets-v12",
-    projection: "mercator",
+    projection: "mercator", renderWorldCopies: false,   // one world: it does not repeat when dragged left or right
     center: [-30, 30], zoom: isPhone() ? 1.1 : 2.1, pitch: LITE ? 0 : isPhone() ? 30 : 48, bearing: LITE ? 0 : -8,
     antialias: P.antialias, attributionControl: true, maxPitch: 70,
     // Lite: draw at 1 pixel per CSS pixel (a 4K TV otherwise renders four times the pixels) and skip fades
@@ -421,11 +464,11 @@
     if (vw - pad.left - pad.right < 160 || vh - pad.top - pad.bottom < 120) { pad.left = pad.right = 10; pad.top = 40; pad.bottom = 40; }
     // the Americas to Europe (where most sinkholes and attackers are), widened to take in the country set in Settings
     // the chosen country together with North America and Europe (where most destinations are), wherever in the world it
-    // is (2026-11-15): its north past 60 degrees (the Nordics, Canada, Russia), east past 32 (Asia, Oceania), east past
-    // 180 for a country across the 180th meridian; a frame that would span nearly the whole globe opens on the world
+    // is (2026-11-15): its north past 60 degrees (the Nordics, Canada, Russia), east past 32 (Asia, Oceania); a frame that
+    // would span nearly the whole globe (every country across the 180th meridian) opens on the one world
     const c = state.countryBox;
     let w = Math.min(-125, c ? c[0] : -125), s = Math.min(-2, c ? c[1] : -2), e = Math.max(32, c ? c[2] : 32), n = Math.max(60, c ? c[3] : 60);
-    if (e - w > 300) { w = -170; e = 190; s = Math.min(s, -50); n = Math.max(n, 72); }
+    if (e - w > 300) { w = -180; e = 180; s = Math.min(s, -50); n = Math.max(n, 72); }
     n = Math.min(n, 84); s = Math.max(s, -80);
     map.fitBounds([[w, s], [e, n]], { padding: pad, pitch: state.lite ? 0 : isPhone() ? 30 : 48, bearing: state.lite ? 0 : -8, duration: animate && !state.lite ? 1800 : 0 });
   }
@@ -528,14 +571,14 @@
         if (age < TRAVEL_MS) { t = ease(age / TRAVEL_MS); fired = false; }
         else { const k = ((age - TRAVEL_MS) / LOOP_MS + a.phase) % 1; t = Math.min(1, k * 1.6); fired = true; }
         const drawn = fired ? n : Math.max(1, Math.round(t * n));
-        arcs.push({ ev: a.ev, path: drawn >= n ? a.path : a.path.slice(0, drawn + 1), color: [...a.rgb, (hot ? 235 : P.glow ? 105 : 150) * alpha], w: hot ? 2.6 : P.glow ? 1.2 : 1.6 });
+        addLine(arcs, { ev: a.ev, color: [...a.rgb, (hot ? 235 : P.glow ? 105 : 150) * alpha], w: hot ? 2.6 : P.glow ? 1.2 : 1.6 }, a.path, 0, drawn + 1);
         if (t < 1 && !P.trails) {
           const hi = Math.max(1, Math.round(t * n));
-          heads.push({ ev: a.ev, path: a.path.slice(Math.max(0, hi - 2), hi + 1), color: [245, 247, 250, 230 * alpha] });
+          addLine(heads, { ev: a.ev, color: [245, 247, 250, 230 * alpha] }, a.path, Math.max(0, hi - 2), hi + 1);
         } else if (t < 1) {
           const hi = Math.max(1, Math.round(t * n));
-          tails.push({ ev: a.ev, path: a.path.slice(Math.max(0, hi - 12), hi + 1), color: [...a.rgb, 210 * alpha] });
-          heads.push({ ev: a.ev, path: a.path.slice(Math.max(0, hi - 2), hi + 1), color: [245, 247, 250, 230 * alpha] });
+          addLine(tails, { ev: a.ev, color: [...a.rgb, 210 * alpha] }, a.path, Math.max(0, hi - 12), hi + 1);
+          addLine(heads, { ev: a.ev, color: [245, 247, 250, 230 * alpha] }, a.path, Math.max(0, hi - 2), hi + 1);
         } else {
           // impact ring right after each arrival
           const since = fired ? (((age - TRAVEL_MS) / LOOP_MS + a.phase) % 1 - 1 / 1.6) / (1 - 1 / 1.6) : 0;
@@ -559,7 +602,7 @@
         const k = 1 - (t - f.fadeAt) / 700;
         if (k <= 0) continue;
         still.push(f);
-        if (f.path) { arcs.push({ ev: f.ev, path: f.path, color: [...f.rgb, 150 * k], w: 1.6 }); dstDots.push({ ev: f.ev, pos: f.ev.dst_coords, color: [...f.rgb, 255 * k], r: 3.5 }); }
+        if (f.path) { addLine(arcs, { ev: f.ev, color: [...f.rgb, 150 * k], w: 1.6 }, f.path); dstDots.push({ ev: f.ev, pos: f.ev.dst_coords, color: [...f.rgb, 255 * k], r: 3.5 }); }
         const sp = f.ev.src_coords || f.ev.dst_coords;
         if (sp) srcDots.push({ ev: f.ev, pos: sp, color: [...f.rgb, 255 * k], r: 3.5 });
       }
@@ -568,7 +611,7 @@
 
     // pinned communications stay drawn
     const pinned = [];
-    if (!state.demo) for (const ev of state.pins.values()) if (ev.src_coords && ev.dst_coords && matchesFilters(ev)) pinned.push({ ev, path: ev._path || (ev._path = arcPath(ev.src_coords, ev.dst_coords)) });
+    if (!state.demo) for (const ev of state.pins.values()) if (ev.src_coords && ev.dst_coords && matchesFilters(ev)) addLine(pinned, { ev }, ev._path || (ev._path = arcPath(ev.src_coords, ev.dst_coords)));
 
     overlay.setProps({ layers: [
       ...geoLayers(),
@@ -601,12 +644,13 @@
     const lw = (c, m) => 0.6 + 2.4 * (Math.log10(c + 1) / Math.log10(m + 1));
     // only the arcs of the connections drawn now are kept (audit 2026-11-27, 9-14: every connection ever drawn stayed in
     // the cache, so it grew all day with each filter and replay step)
-    const kept = new Map();
+    const kept = new Map(), lines = [];
     for (const f of g.flows) {
       const k = `${f.src}>${f.dst}`;
       const p = kept.get(k) || flowPaths.get(k) || arcPath(f.src, f.dst, Math.max(16, Math.round(ARC_POINTS / 2)));
       kept.set(k, p);
-      f.path = p; f.rgb = hexRgb(classColor(f.class)); f.w = lw(f.count, maxF);
+      f.rgb = hexRgb(classColor(f.class)); f.w = lw(f.count, maxF);
+      addLine(lines, f, p);
     }
     flowPaths.clear();
     for (const [k, p] of kept) flowPaths.set(k, p);
@@ -614,7 +658,7 @@
     for (const d of g.destinations) d.r = 2.5 + 8 * Math.sqrt(d.count / maxD);
     const a = state.lite ? 80 : 60;
     geoCache = [
-      new deck.PathLayer({ id: "all-flows", data: g.flows, getPath: (f) => f.path, getColor: (f) => [...f.rgb, a], getWidth: (f) => f.w,
+      new deck.PathLayer({ id: "all-flows", data: lines, getPath: (f) => f.path, getColor: (f) => [...f.rgb, a], getWidth: (f) => f.w,
         widthUnits: "pixels", capRounded: true, pickable: true, autoHighlight: true, highlightColor: [255, 255, 255, 120] }),
       new deck.ScatterplotLayer({ id: "all-dst", data: g.destinations, getPosition: (d) => d.pos, getRadius: (d) => d.r, radiusUnits: "pixels",
         getFillColor: [237, 237, 239, 40], stroked: true, getLineColor: [237, 237, 239, 150], getLineWidth: 1, lineWidthUnits: "pixels",
@@ -1253,7 +1297,7 @@
     const none = !ip && !cc && !place;
     // an IPv6 address with a port is written [address]:port, so the port is not read as one more group of the address
     const shown = none ? "not reported" : `${ip && port && ip.includes(":") ? `[${ip}]` : (ip || "n/a")}${port ? ":" + port : ""}`;
-    const ipEl = el("span", "ip", shown); ipEl.title = shown;          // the whole address when the column cuts it
+    const ipEl = window.lgPort(el("span", "ip", shown)); ipEl.title = shown;          // the whole address when the column cuts it
     const top = el("span", "top"); top.append(flagImg(cc), ipEl);
     if (none) top.title = "This report does not include this side of the connection";
     const pl = el("span", "place", place); pl.title = place;
@@ -1527,7 +1571,7 @@
       // a long code (event4_sinkhole_http) wraps after its underscores, not in the middle of a word (docs screenshots
       // 2026-11-27); text nodes and <wbr> only: a report's value never becomes markup
       const dd = el("dd", v ? null : "empty");
-      if (v) String(v).split(/(?<=_)/).forEach((p, i) => { if (i) dd.append(document.createElement("wbr")); dd.append(document.createTextNode(p)); });
+      if (v) String(v).split(/(_)/).forEach((p, i) => { dd.append(document.createTextNode(p)); if (i % 2) dd.append(document.createElement("wbr")); });
       else dd.textContent = "Not recorded";
       dl.append(dd);
     }
@@ -2023,7 +2067,7 @@
         const tot = rows.reduce((a, [, v]) => a + v, 0);
         const h0 = (state.dayStart || 0) + i * 3600000;
         return [tipLine(`${String(i).padStart(2, "0")}:00 to ${String((i + 1) % 24).padStart(2, "0")}:00 UTC${state.dayStart ? LT().slot(h0, h0 + 3600000) : ""}`), tipLine(null, `${window.LGShare.count(tot, "event")}${i === d.curHour ? " · the replay is in this hour" : ""}`),
-          ...rows.map(([k, v]) => { const dv = el("div"); const sw = el("span", "swatch"); sw.style.cssText = `background:${classColor(k)};margin-right:6px`; dv.append(sw, document.createTextNode(`${k}: ${fmt(v)} (${pct(v, tot)})`)); return dv; }),
+          ...rows.map(([k, v]) => { const dv = el("div"); const sw = el("span", "swatch"); sw.style.background = classColor(k); sw.style.marginRight = "6px"; dv.append(sw, document.createTextNode(`${k}: ${fmt(v)} (${pct(v, tot)})`)); return dv; }),
           ...(tot ? [tipLine(null, "Click to analyse this hour")] : [])];
       });
     }
@@ -2638,13 +2682,14 @@
     for (const n of names) {
       const x = mp?.[n]; if (!x) continue;
       what.push(`${n} = ${mpShort(x)}${x.url ? ` ${x.url}` : ""}`);
-      const d = x.description || x.text || "";
+      const d = [x.description || x.text, window.LGMp.mpAdvice(x)].filter(Boolean).join(" ");
       if (d) descs.push(`${n}: ${d}${x.references?.length ? ` References: ${x.references.join(" ")}` : ""}`);
       srcs.push(`${n}: ${mpSources(x)}${x.licence ? ` (${x.licence})` : x.curated && x.by ? ` (written by ${x.by})` : ""}`);
       if (x.also?.length) also.push(`${n}: ${x.also.map((a) => `${a.source_label} as ${a.name || a.title || n}${a.url ? ` ${a.url}` : ""}${a.licence_short ? ` [${a.licence_short}]` : ""}`).join("; ")}`);
       if (x.attack?.techniques?.length) {
-        const main = x.attack.techniques.filter((t) => t.certainty !== "known"), kn = new Set(x.attack.techniques.filter((t) => t.certainty === "known").map((t) => t.id));
-        att.push(`${n}: ${main.map((t) => `${t.id} ${t.name} (${(t.certainty_label || "").split(" (")[0].toLowerCase()})`).join(", ")}${kn.size ? `${main.length ? "; " : ""}known for this malware: ${[...kn].join(", ")}` : ""} (ATT&CK v${x.attack.version})`);
+        const main = x.attack.techniques.filter((t) => t.certainty !== "known"), kn = new Set(x.attack.techniques.filter((t) => t.certainty === "known" && !main.some((m) => m.id === t.id)).map((t) => t.id)),
+          both = (t) => x.attack.techniques.some((k) => k.certainty === "known" && k.id === t.id) ? ", known for this malware" : "";
+        att.push(`${n}: ${main.map((t) => `${t.id} ${t.name} (${(t.certainty_label || "").split(" (")[0].toLowerCase()}${both(t)})`).join(", ")}${kn.size ? `${main.length ? "; " : ""}known for this malware: ${[...kn].join(", ")}` : ""} (ATT&CK v${x.attack.version})`);
       }
     }
     return { what: what.join("; "), descriptions: descs.join(" | "), sources: srcs.join(" | "), also: also.join(" | "), attack: att.join(" | ") };
@@ -3091,4 +3136,4 @@
     console.error("The page could not finish opening:", err);
     window.LGLoader?.ready(); toast(window.LGLoader.errorText(err)); clearTimeout(toastTimer); toastIsError = false;   // this one stays
   });
-})();
+})().catch((err) => window.reportError(err));      // a fault while the page is built stays an error of the page

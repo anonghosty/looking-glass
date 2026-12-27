@@ -109,7 +109,9 @@ def stopped_probe(sig):
         with open(os.path.join(b, "systemctl"), "w", encoding="utf-8") as fh:
             fh.write("#!/bin/sh\nexit 0\n")
         os.chmod(os.path.join(b, "systemctl"), 0o700)
-        code = ("import os, sys, time\n"
+        code = ("import os, signal, sys, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"       # as a probe is started, also where this runs under nohup
+                "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
                 f"sys.path.insert(0, {HERE!r})\n"
                 "import _system_units as SU\n"
                 f"SU.SYSTEMD_DIR = {sysd!r}\n"
@@ -294,7 +296,7 @@ try:
     rc, so, se = SU.run([os.path.join(plat, ".venv", "bin", "python"), "-I", "-X",
                          "pycache_prefix=/dev/null/looking-glass-no-pycache", os.path.join(plat, "deploy", "service_unit.py"),
                          "render-unit", "--kind", "update", "--part", "service", "--user", inst.user, "--project", plat,
-                         "--root", inst.top, "--name", f"{inst.name}-update", "--out", staged,
+                         "--name", f"{inst.name}-update", "--out", staged,
                          "--as-user", inst.user], 120, cwd=plat)
     if rc == 0 and os.path.exists(staged):
         rc, so2, se2 = SU.run(["install", "-m", "644", staged, path], 60)

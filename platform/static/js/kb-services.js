@@ -141,7 +141,7 @@
       const tr = el("tr"); tr.dataset.report = x.name;
       const name = el("td", "svc-name");
       const t = el("b", null, x.title); name.append(t);
-      const meta = el("small", "mono", x.names.join(" · "));
+      const meta = window.lgBreak(el("small", "mono", x.names.join(" · ")), /(_)/);      // a long name goes on after an underscore, not inside a word
       name.append(meta);
       if (x.new) name.append(pill("New report type", "warn"));
       if (x.pattern_asks?.length && x.hosts) {          // opens the pattern fields straight away
@@ -196,10 +196,10 @@
       const hiddenN = Math.max(0, Math.min(x.issues.length, x.issues_total) - 4) + Math.max(0, infs.length - 4);
       if (hiddenN) iss.append(more(hiddenN));
       const what = el("td", "dz-def svc-def");
-      what.append(el("span", null, x.def || "-"));
+      what.append(window.lgWhole(el("span", null, x.def || "-")));
       const src = el("small", "svc-src");
       if (httpUrl(x.url)) { const a = el("a", null, "Shadowserver's page ↗"); a.href = x.url; a.target = "_blank"; a.rel = "noopener"; src.append(a); }
-      if (x.page?.last_updated) src.append(document.createTextNode(` · updated ${x.page.last_updated}`));
+      if (x.page?.last_updated) src.append(window.lgWhole(el("span", null, ` · updated ${x.page.last_updated}`)));
       if (x.notes) src.append(document.createTextNode(` · ${x.notes} note${x.notes === 1 ? "" : "s"}`));
       what.append(src);
       const act = el("td", "dz-act");
@@ -294,7 +294,7 @@
     else {
       const tbl = el("table", "svc-itab"), tb = el("tbody");
       for (const i of d.issues.slice(0, 25)) {
-        const tr = el("tr"), n = el("td"); const b = el("button", "svc-ilink mono", i.name); b.type = "button";
+        const tr = el("tr"), n = el("td"); const b = window.lgWhole(el("button", "svc-ilink mono", i.name)); b.type = "button";
         b.addEventListener("click", () => { shut(); toIssue(i.name); }); n.append(b);
         const fl = el("td", "dz-pills");
         if (i.exploited) fl.append(pill("Actively exploited", "bad"));

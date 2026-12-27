@@ -218,7 +218,7 @@
         const maybe = g === "cves" && n.has(`Possible ${x}`);
         const text = g === "services" ? (repTitles[x] || x) : g === "issues" && n.get(x) != null ? `${x} · ${count(n.get(x))}`
           : `${x}${kev ? " · KEV" : ""}${maybe ? " · possible" : ""}`;
-        const c = el("span", `dz-pill ${kev ? "bad" : cls} op-kchip`, text);
+        const c = window.lgWhole(el("span", `dz-pill ${kev ? "bad" : cls} op-kchip`, text));
         if (kev) c.title = "In CISA's Known Exploited Vulnerabilities list";
         if (maybe) c.title = `${kev ? "In CISA's Known Exploited Vulnerabilities list. " : ""}Shadowserver: possibly vulnerable (the flaw needs a setting that is not the default)`;
         if (g === "issues" && n.get(x) != null) c.title = `${x}: on ${count(n.get(x))} of this row's hosts`;
@@ -229,10 +229,8 @@
     return w;
   }
   // ticks narrow instantly (the spec 5): the loaded rows only, no request; a row stays when it carries every ticked item
-  // lgolink3d (the lead on live: "Accessible HTTP", "Accessible SSL", "Accessible MikroTik Service" and "Device
-  // Identification" twice on the Cross tab): a report and its IPv6 twin (scan_http / scan6_http, device_id / device_id6,
-  // report_map.sibling) read as one title (services_kb.title_of), so they are ONE chip that matches either key; filt
-  // holds the chips (kind + readable name), chipKeys the keys each stands for
+  // keys that read as one title (services_kb.title_of) are ONE chip that matches each of them; an IPv6 report says so in
+  // its title and has a chip of its own. filt holds the chips (kind + readable name), chipKeys the keys each stands for
   const filt = new Set(), chipKeys = new Map();
   const chipOf = (k) => `${kindRank(k)}|${shortItem(k)}`;
   const passes = (r) => [...filt].every((c) => fkeysOf(r).some((k) => (chipKeys.get(c) || new Set([c])).has(k)));
@@ -490,7 +488,7 @@
     if (analyst) tr.append(tickCell(`${known ? "k" : "a"}|${a.key || i}`, { r, asn: "", why }, name || "this row"));
     const t = el("td", "op-pat");
     if (r && r.code) t.append(codeBtn(r)); else if (a.code) t.append(el("span", "op-code mono", a.code));
-    t.append(a.items ? kindChips({ keys: a.items.map(String) }) : el("span", "op-items", name));
+    t.append(a.items ? kindChips({ keys: a.items.map(String) }) : window.lgWhole(el("span", "op-items", name)));
     // op1217 (the user: KEV CVEs "should show"): a row without items (a researcher's) marks its KEV CVEs as its own
     if (!a.items) for (const c of Array.isArray(a.kev) ? a.kev : []) { const p = el("span", "dz-pill bad op-kchip", `${c} · KEV`); p.title = "In CISA's Known Exploited Vulnerabilities list"; t.append(p); }
     if (a.important) t.append(el("span", "dz-pill bad", "Always important"));
@@ -499,7 +497,7 @@
       t.append(el("span", `dz-pill ${w[1]}`.trim(), w[0]));
     }
     if (a.kind === "indicator") t.append(el("span", "dz-pill info", "Indicator"));
-    tr.append(t, el("td", null, a.reason || ""), el("td", "num", a.kind === "indicator" ? window.LGShare.count(a.records, "record") : count(a.hosts)));
+    tr.append(t, window.lgWhole(el("td", null, a.reason || "")), el("td", "num", a.kind === "indicator" ? window.LGShare.count(a.records, "record") : count(a.hosts)));
     tr.append(openCell(r, name, why));
     rowOpens(tr, r);
     return tr;
@@ -597,7 +595,7 @@
         const ip = el("td", "mono nw", s.ip); ip.append(" ", el("span", "dz-pill warn", "Abnormal issue count"));
         const it = el("td", "op-pat"); it.append(kindChips({ keys, iss }));
         const orgs = el("td", "op-nets"); orgs.append(el("span", "dz-pill op-net", `${netText(s.asn, s.network)} · 1`));
-        tr.append(ip, it, orgs, el("td", "num", fmt(s.hours)), el("td", "num", `${Math.round((s.port_share || 0) * 100)}% of its events`), el("td", "num", f ? fmt((f.days || []).length) : ""));
+        tr.append(ip, it, orgs, el("td", "num", fmt(s.hours)), el("td", "num", `${Math.round((s.port_share || 0) * 100)}% of its events`), el("td", "num", f ? fmt((f.days || []).length) : "–"));
         tr.append(openCell(r, `abnormal issue count ${i + 1}`, ABN_WHY));
         rowOpens(tr, r);
         sb.append(tr);
@@ -742,7 +740,7 @@
       // a spec row's: the row's day and count (the server picks that day's pattern hosts in the organisation)
       // E1: an Organisational row's code is its organisation's hosts with exactly the shown set (asn: the row's own)
       acode: analyst && HOSTS_PAGE ? (own ? () => ({ target: card, day: rowDay, total: r.total, asn: r.org || "" })
-        : (j) => ({ target: card, day: latest(j), total: ((j.days || {})[latest(j)] || []).length })) : null,
+        : (j) => ({ target: card, day: latest(j), total: (j.days || {})[latest(j)] || 0 })) : null,
     });
   }
   const groupOfItem = (k) => ({ inf: "Infections", cve: "CVEs", rep: "Services and reports" })[String(k).slice(0, String(k).indexOf(":"))] || "Services and reports";
@@ -918,7 +916,7 @@
   }
   const netEntries = (j) => Object.entries(j.networks || {}).map(([a, v]) => ({ asn: a, n: typeof v === "object" ? v.hosts : v, server: typeof v === "object" ? v.name : "" }))
     .sort((a, b) => num(b.n) - num(a.n));
-  const perDay = (j) => (analyst ? Object.fromEntries(Object.entries(j.days || {}).map(([d, h]) => [d, Array.isArray(h) ? h.length : h])) : (j.per_day || {}));
+  const perDay = (j) => (analyst ? j.days : j.per_day) || {};       // each day's number of hosts
   function drillCsv(j) {
     const out = [["Kind", "Name", "Hosts"]];
     out.push(["Total", "over every kept day", count(j.total)]);
@@ -970,7 +968,7 @@
         if (r.label) ipc.append(" ", el("span", "dz-pill warn", r.label));
         const iss = el("td", "mono");
         const ownSet = new Set(r.own || []);
-        (r.issues || []).forEach((x, i) => { if (i) iss.append(", "); iss.append(ownSet.has(x) ? el("b", null, labelText(x)) : document.createTextNode(labelText(x))); });
+        (r.issues || []).forEach((x, i) => { if (i) iss.append(", "); iss.append(window.lgWhole(el(ownSet.has(x) ? "b" : "span", null, labelText(x)))); });
         tr.append(ipc, el("td", "num", r.in_memory ? fmt(r.events) : "not in memory"), iss, el("td", null, r.city || ""),
           el("td", null, netText(r.asn, r.network)), el("td", "mono nw", r.first || ""), el("td", "mono nw", r.last || ""));
         tb.append(tr);

@@ -8,10 +8,12 @@ script that has one. No database, no network: node reads each file as a page's <
 1. The page scripts, the held copies when there are some (tests/page_harness.py).
 2. Planted: a real script cut off, with a bracket too many, and with a `return` or an `import` outside a function are
    each found, and named; one that would throw when run is not, so nothing was run.
+3. No script or template looks behind in a pattern, (?<= or (?<!: Safari before 16.4 refuses the whole script.
 Run: tests/check_page_syntax.py   (its own #! line: compiled files kept away from the code)"""
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -62,6 +64,18 @@ if H.NODE:
     ok("planted: each broken script is found and named; one that only throws when run, and the real one, are not", sorted(found) == sorted(PLANTED), found)
 else:
     H.no_node(ok, "node is there to read the page scripts")
+    if not H.MAINTAINER and not fails:
+        print("SKIPPED: no page script was read (no Node here)")
+        sys.exit(77)
+
+FORMS = os.path.join(H.PF, "templates")
+PAGES = {}
+for n in sorted(os.listdir(FORMS)):
+    if n.endswith(".html"):
+        with open(os.path.join(FORMS, n), encoding="utf-8") as fh:
+            PAGES[n] = fh.read()
+behind = [n for n, text in {**JS, **PAGES}.items() if not n.startswith("vendor") and re.search(r"\(\?<[=!]", text)]
+ok(f"no pattern looks behind ({len(JS)} scripts, {len(PAGES)} templates)", len(PAGES) > 10 and not behind, behind)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

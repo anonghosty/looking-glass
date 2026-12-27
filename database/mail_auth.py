@@ -58,12 +58,32 @@ except ImportError:                  # started with python -I or loaded by its p
     _spec.loader.exec_module(switches)
 
 RESULTS = ("pass", "other", "fail", "none", "temperror", "permerror")
-# headers that decide who sent a report and how its parts are read: never more copies than the signature covers
-GUARDED = ("from", "content-type", "content-transfer-encoding", "mime-version")
+# every header the pipeline reads after this check, to use, record or show it (tests/test_dkim_strict.py takes them from
+# the code), and MIME-Version: never more copies than the signature covers, one it does not cover only once
+GUARDED = ("from", "subject", "date", "message-id", "content-type", "content-disposition", "content-transfer-encoding",
+           "mime-version")
 # headers a pass needs signed (in h=): From (RFC 6376 5.4) and Subject (2026-11-30). Content-Type is not among them:
 # Shadowserver's own h= does not list it (date:from:to:subject:list-*), so requiring it would fail every genuine
 # report; an unsigned Content-Type may appear only once (GUARDED)
 MUST_SIGN = ("from", "subject")
+UNSIGNED_NAME = "the file name stands in a header the signature does not cover"
+UNREADABLE = "Python's mail parser cannot read this message"
+
+
+class ParserFailed(Exception):
+    """Python's own mail parser ended with an error on a message."""
+
+
+def _by_parser(read, what):
+    """read(what), a call into Python's mail parser: any error of it is ParserFailed (which one depends on the Python)."""
+    try:
+        return read(what)
+    except Exception as exc:                                # noqa: BLE001
+        raise ParserFailed from exc
+
+
+def _domain(address) -> str:
+    return email.utils.parseaddr(address)[1].rpartition("@")[2].lower()
 
 
 def _fields(head: bytes):
@@ -225,6 +245,14 @@ def _without_b(field: bytes, mode: str) -> bytes:
     return re.sub(rb"(?<=[;:])(\s*b\s*=)[^;]*", rb"\1", _canon_header(field, mode))
 
 
+def _own_name_header(msg) -> str:
+    """The header the e-mail's own file name stands in, "" when it has none: read as shadowserver_pipeline._handle_message
+    reads it. The parts of an e-mail stand in its signed body, their names with them."""
+    if msg.get_content_maintype() == "multipart" or not msg.get("Content-Disposition") or not msg.get_filename():
+        return ""
+    return "content-type" if msg.get_param("filename", None, "content-disposition") is None else "content-disposition"
+
+
 class Checker:
     def __init__(self, expect_domain: str = "shadowserver.org", resolver=None, timeout: float = 5.0):
         self.expect = expect_domain.strip().lower()
@@ -377,7 +405,7 @@ class Checker:
         domain that signed mail From the expected domain, its only valid signature (resigned()), else "". Never raises."""
         out = {"result": "permerror", "signer": "", "selector": "", "from_domain": "", "reason": "", "alg": "", "bits": 0,
                "signers": [], "weak": "", "resigned": ""}
-        self.last_key = ("", 0)
+        self.last_key, named = ("", 0), ""
         try:
             raw = raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             head, sep, body = raw.partition(b"\r\n\r\n")
@@ -385,8 +413,10 @@ class Checker:
                 out["reason"] = f"the headers are larger than {HEAD_MAX // 1024} KB: not checked"
                 return out
             fields = _fields(head)
-            msg = email.message_from_bytes(raw)
-            out["from_domain"] = (email.utils.parseaddr(msg.get("From") or "")[1].rpartition("@")[2]).lower()
+            # only told when the parser fails, and such a mail never passes: else the parser's own reading counts
+            named = _domain(next((" ".join(f[5:].decode("latin-1").split()) for f in fields if f[:5].lower() == b"from:"), ""))
+            msg = _by_parser(email.message_from_bytes, raw)
+            out["from_domain"] = _domain(msg.get("From") or "")
             # one reading of the message: the fields checked here must be exactly the headers the pipeline's parser
             # sees (same names, same order, nothing it read as a broken header), or nothing is vouched for
             problem = _head_problem(head) if sep else "no blank line between the headers and the body"
@@ -410,8 +440,10 @@ class Checker:
                 out["reason"] = f"the message has more than {SIGS_MAX} DKIM signatures: not checked"
                 return out
             canon = {}
-            results = []                     # (result, domain, selector, reason, (alg, bits), From signed, extra copies)
+            # (result, domain, selector, reason, (alg, bits), From signed, extra copies, not in h=, own file name unsigned)
+            results = []
             names = [f.split(b":", 1)[0].strip().lower().decode("latin-1") for f in fields]
+            own = _by_parser(_own_name_header, msg)
             for f in sigs:
                 r = self._verify_one(f, fields, body, canon)
                 h = [x.strip().lower() for x in _tags(f.split(b":", 1)[1].decode("ascii", "replace")).get("h", "").split(":")]
@@ -419,7 +451,8 @@ class Checker:
                 # Content-Type over the signed one, review 2026-11-13) passed while the parser read the attacker's. More
                 # copies than the signature covers are refused; a header it does not cover may appear only once.
                 extra = [g for g in GUARDED if names.count(g) > max(h.count(g), 1)]
-                results.append(r + (self.last_key, "from" in h, extra, [x for x in MUST_SIGN if x not in h]))
+                results.append(r + (self.last_key, "from" in h, extra, [x for x in MUST_SIGN if x not in h],
+                                    bool(own) and own not in h))
             good = [r for r in results if r[0] == "ok"]
             mine = [r for r in good if r[1] == self.expect or r[1].endswith("." + self.expect)]
             # a pass vouches for who SENT it: exactly one From header, signed (in h=), from the signer's domain
@@ -436,9 +469,11 @@ class Checker:
                     why_not = ("its " + ", ".join(h.title() for h in ok_from[0][7]) + " header is not signed (not in "
                                "the signature's h= list)")
                 elif not [r for r in ok_from if not r[7] and not r[6]]:
-                    why_not = ("it has more " + ", ".join(ok_from[0][6]) + " headers than the signature covers "
+                    why_not = ("it has more " + ", ".join(h.title() for h in ok_from[0][6]) + " headers than the signature covers "
                                "(a header added on the way, which the pipeline would read first)")
-                mine = [r for r in ok_from if not r[6] and not r[7]]
+                elif all(r[6] or r[7] or r[8] for r in ok_from):
+                    why_not = UNSIGNED_NAME
+                mine = [r for r in ok_from if not (r[6] or r[7] or r[8])]
             if mine:
                 out.update(result="pass", signer=mine[0][1], selector=mine[0][2], alg=mine[0][4][0], bits=mine[0][4][1])
             elif why_not:
@@ -475,6 +510,8 @@ class Checker:
                         if out["signer"] and not is_expected(out["signer"], self.expect)
                         else f"neither validly signed by {self.expect} nor sent From it")
                 out["reason"] = lead + (f"; {out['reason']}" if out["reason"] else "")
+        except ParserFailed:
+            out.update(result="permerror", reason=UNREADABLE, from_domain=out["from_domain"] or named)
         except Exception as exc:                            # noqa: BLE001  (a check never stops the pipeline)
             out.update(result="permerror", reason=f"could not be checked ({type(exc).__name__})")
         out["resigned"] = resigned(out, self.expect)        # From the expected domain, signed again by another one
@@ -491,7 +528,9 @@ class Log:
                # SHA-256 (JSON), the quarantine folder, and when its files were purged (the record stays)
                ("signers", "TEXT"), ("weak", "TEXT"), ("attachments", "TEXT"), ("quarantine", "TEXT"), ("purged", "TEXT"),
                # the other domain that signed mail From the expected domain again (resigned()), else ""
-               ("resigned", "TEXT"))
+               ("resigned", "TEXT"),
+               # why a quarantined message's files were not kept, and how to have them again; "" when they were
+               ("left_out", "TEXT"))
     SIGNERS_MAX = 100                                     # signing domains kept per message (each at most 253 characters)
 
     def __init__(self, path: Path):
@@ -504,21 +543,23 @@ class Log:
                 self.db.execute(f"ALTER TABLE mail_auth ADD COLUMN {name} {kind}")
         self.db.commit()
 
-    def add(self, key: str, res: dict, subject: str, files, action: str = "kept", attachments=None, quarantine: str = "") -> None:
+    def add(self, key: str, res: dict, subject: str, files, action: str = "kept", attachments=None, quarantine: str = "",
+            left_out: str = "") -> None:
         """action: kept (log only, or passed), quarantined (blocking on, or neither validly signed by the expected
         domain nor sent From it, while the sender check runs), retry (DNS did not answer, blocking on), released (an administrator let a
         quarantined one through). attachments: [{name, size, sha256}] of a quarantined message; quarantine: its
-        folder's name. signers: a JSON list (whole domains, never cut; read with signers_of())."""
+        folder's name. signers: a JSON list (whole domains, never cut; read with signers_of()). left_out: why its files
+        were not kept."""
         now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         self.db.execute("INSERT OR REPLACE INTO mail_auth (key, at, from_domain, signer, result, reason, subject, files, "
-                        "action, alg, bits, selector, signers, weak, attachments, quarantine, purged, resigned) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "action, alg, bits, selector, signers, weak, attachments, quarantine, purged, resigned, left_out) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (key, now, res["from_domain"], res["signer"], res["result"], res["reason"],
                          (subject or "")[:200], ", ".join(files)[:2000], action, res.get("alg", ""), res.get("bits", 0),
                          res.get("selector", ""), json.dumps(signers_of(res.get("signers"))[:self.SIGNERS_MAX]),
                          (res.get("weak") or "")[:300],
                          json.dumps(list(attachments or [])[:500]) if attachments is not None else "", quarantine or "", "",
-                         res.get("resigned") or ""))
+                         res.get("resigned") or "", left_out))
         self.db.commit()
 
     def mark_purged(self, keys, at: str) -> None:
@@ -586,6 +627,18 @@ def hint(result: str, reason: str, signer: str = "", expect: str = "shadowserver
         foreign = bool(_NOT_OURS.match(why)) and not is_expected(from_domain or "", expect)
     if foreign:
         return not_ours_hint(expect=expect)
+    signed = re.match(r"a valid signature by (\S+), but ", why)
+    if signed and is_expected(signed.group(1), expect):   # Shadowserver did sign it, and it is refused all the same
+        if re.search(r"headers than the signature covers|has [1-9]\d* from headers", why):
+            return ("Shadowserver signed this e-mail, but something on the way added a second line of a header (the reason "
+                    "names it). Ask your mail team whether a gateway or a rule adds it. If nobody does, somebody may have "
+                    "tampered with this e-mail: do not release it before that is known.")
+        if UNSIGNED_NAME in why:
+            return ("Shadowserver signed this e-mail, but not the name of its file, so somebody who sent it on may have given it "
+                    "that name. Look at the e-mail and its file, and do not release it before you know that both are genuine.")
+        return ("Shadowserver's signature is valid, but it does not prove the sender or the subject of this e-mail (the reason "
+                "says why). Compare it with the copy on your mail server, and do not release it before you know where it "
+                "came from.")
     if "could not be processed" in why:
         return ("Looking Glass could not read this e-mail, so a copy of it is kept and a report in it may be missing: "
                 "update Looking Glass if a newer release is out, then have it read again (docs/TROUBLESHOOTING.md). If it "
@@ -737,6 +790,23 @@ def files_dir(qdir: Path, meta=None) -> Path:
     return Path(qdir) / FILES_SUBDIR if meta is None or meta.get("layout") == LAYOUT else Path(qdir)
 
 
+def files_bytes(qdir: Path) -> int:
+    """The size of the files kept in one message's folder, its record apart (so small e-mails without end never use up the
+    room of files). One that cannot be read counts as nothing: the purge says so."""
+    def size(p) -> int:
+        try:
+            return os.lstat(p).st_size
+        except OSError:
+            return 0
+    record = os.path.join(qdir, "meta.json")
+    return sum(size(p) for p in (os.path.join(root, n) for root, _, names in os.walk(qdir) for n in names) if p != record)
+
+
+def held_bytes(base: Path) -> int:
+    """The size of the files of every message held now (released/ and purged/ apart: no sender fills those)."""
+    return sum(files_bytes(d) for d in _places(base))
+
+
 def unsafe_names(names) -> list:
     """The attachment names a quarantine folder must not release: a reserved name (RESERVED, any case) or anything
     that is not a plain file name."""
@@ -764,16 +834,18 @@ def attachment_facts(qdir: Path, names) -> list:
     return out
 
 
-def write_meta(qdir: Path, key: str, res: dict, subject: str, files, links, attachments=None, not_ours: bool = False) -> None:
+def write_meta(qdir: Path, key: str, res: dict, subject: str, files, links, attachments=None, not_ours: bool = False,
+               left_out: str = "") -> None:
     """The quarantined message's record beside its files (which are in files_dir(qdir): "layout": "files"). not_ours:
     neither validly signed by the expected domain nor sent From it (not_from_expected; kept apart: never offered for release as a report, its files purged like
-    the others, the record kept). files: the attachments' names as the mail gave them."""
+    the others, the record kept). files: the attachments' names as the mail gave them.
+    left_out: why the files themselves were not kept (zip_limits.Room)."""
     qdir.mkdir(parents=True, exist_ok=True)
     meta = {"key": key, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "subject": (subject or "")[:200],
             "files": list(files), "links": sorted(links), **{k: res.get(k) for k in ("result", "reason", "signer", "selector",
                                                                                        "from_domain", "alg", "bits")},
             "signers": signers_of(res.get("signers")), "weak": res.get("weak") or "", "resigned": res.get("resigned") or "",
-            "attachments": list(attachments or []), "not_ours": bool(not_ours), "layout": LAYOUT}
+            "attachments": list(attachments or []), "not_ours": bool(not_ours), "layout": LAYOUT, "left_out": left_out}
     tmp = qdir / "meta.json.tmp"
     tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8")
     os.replace(tmp, qdir / "meta.json")
@@ -880,6 +952,11 @@ def files_gone(qdir: Path, meta) -> bool:
     bad = unsafe_names(names)
     store = files_dir(qdir, meta)
     return bool(names) and not any(n not in bad and saved_file(store / n) for n in names)
+
+
+def gone_why(meta) -> str:
+    """Why a held report without its files cannot be released: they were never kept (left_out), or are no longer there."""
+    return str(meta.get("left_out") or GONE_WHY)
 
 
 def saved_file(p) -> bool:
@@ -1318,7 +1395,7 @@ def main(argv):
                   f"{meta.get('reason')}  | {(meta.get('subject') or '')[:60]}" + ("  (release asked)" if (qdir / RELEASE_FILE).exists() else "")
                   + ("  (read again asked)" if (qdir / READ_AGAIN).exists() else "")
                   + (f"  (cannot be released: {UNSAFE_WHY})" if meta.get("unsafe") else
-                     f"  (cannot be released: {GONE_WHY})" if meta.get("gone") else ""))
+                     f"  (cannot be released: {gone_why(meta)})" if meta.get("gone") else ""))
         return 0
     if len(argv) > 2 and argv[1] == "release":
         match = [(q, m) for q, m in held(base) if q.name.startswith(argv[2])]
@@ -1330,7 +1407,7 @@ def main(argv):
                   + "); it stays held until it is purged")
             return 1
         if match[0][1].get("gone"):                       # review U1: take_releases would refuse it
-            print(f"{match[0][0].name}: not released: {GONE_WHY} (the mail server still holds the e-mail); it stays "
+            print(f"{match[0][0].name}: not released: {gone_why(match[0][1])} (the mail server still holds the e-mail); it stays "
                   "held until it is purged")
             return 1
         match = [match[0][0]]

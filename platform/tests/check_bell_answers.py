@@ -132,7 +132,7 @@ logging.getLogger("looking-glass.notifications").addHandler(Catch())
 print("A1 the system's state only for people who get system items")
 d, _ = get(("settings",))
 ok("an administrator: system_ok true, the system's alert listed", d.get("system_ok") is True and any(i["id"] == "sys:disk" for i in d["items"]), d)
-for p in ("users", "management", "advisory"):
+for p in ("users", "management", "advisory", "audit"):
     d, _ = get((p,))
     ok(f"'{p}' gets the system's state too", d.get("system_ok") is True and SYS.calls[-1] is True)
 SYS.calls.clear()
@@ -140,8 +140,8 @@ d, _ = get(("findings",))
 ok("an analyst: no system_ok, no system note, the system's alerts not read (current=False)",
    "system_ok" not in d and "system_note" not in d and SYS.calls == [False], (d.keys(), SYS.calls))
 ok("...their finding is still there", any(i["id"] == "1" for i in d["items"]))
-ok("SYSTEM_PERMS names every permission a system alert names (settings, users, management, advisory)",
-   set(N.SYSTEM_PERMS) == {"settings", "users", "management", "advisory"})
+ok("SYSTEM_PERMS names every permission a system alert names (settings, users, management, advisory, audit)",
+   set(N.SYSTEM_PERMS) == {"settings", "users", "management", "advisory", "audit"})
 
 
 def named_perms():
@@ -150,7 +150,7 @@ def named_perms():
     would never get it (the architect's note 2, n18b)."""
     import ast
     out = {}
-    skip = {"tests", ".venv", ".venvs", "node_modules", "__pycache__", "data", "live_edits"}
+    skip = {"tests", "backups", ".venv", ".venvs", "node_modules", "__pycache__", "data", "live_edits"}
     for root, dirs, files in os.walk(PLAT):
         dirs[:] = [d for d in dirs if d not in skip and not d.startswith(".")]
         for f in files:

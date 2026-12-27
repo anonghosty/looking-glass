@@ -16,6 +16,7 @@
     const os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Mac OS/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "";
     return os ? `${b} · ${os}` : b;
   };
+  const pastIn = (v) => (v.past || []).length > 0;      // the log once did not end where audit.head said: recorded, kept for good
   function banner(msg, bad) { const b = $("banner"); b.className = "st-banner" + (bad ? " err" : ""); b.textContent = msg; b.hidden = false; }
   async function getJSON(url) {
     const r = await fetch(url, { cache: "no-store" });
@@ -24,7 +25,7 @@
     return d;
   }
   const HINTS = {
-    auth: "Accepted passwords, sign-ins and sign-outs, failed sign-ins and lockouts, authenticator set-ups, recovery codes and password resets.",
+    auth: "Accepted passwords, sign-ins and sign-outs, failed and refused sign-ins, authenticator set-ups, recovery codes and password resets.",
     accounts: "Registrations, approvals, role changes, revocations, restores, deletions, authenticator resets and changes to what a role may do.",
     sessions: "Sessions ended by an administrator, and session misuse (a session used from another address or browser).",
     config: "Settings (country, constituency), network names and types, definitions, the organisation, and Peace of mind.",
@@ -64,7 +65,7 @@
     }
     return box;
   }
-  function dayChart(days) {                       // sign-ins per day: successful, failed and lockouts stacked
+  function dayChart(days) {                       // sign-ins per day: successful, failed and refused while locked, stacked
     const W = 720, H = 180, P = 24, n = Math.max(1, days.length), bw = (W - P * 2) / n;
     const max = Math.max(1, ...days.map((d) => d.ok + d.failed + d.locked));
     const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "au-chart", role: "img", "aria-label": "Sign-ins per day" });
@@ -73,7 +74,7 @@
       let y = H - P; const x = P + i * bw + bw * 0.15, w = Math.max(1, bw * 0.7);
       for (const [k, cls] of [["ok", "au-c-ok"], ["failed", "au-c-fail"], ["locked", "au-c-lock"]]) {
         const h = ((H - P * 2) * d[k]) / max; if (!h) continue; y -= h;
-        const r = svgEl("rect", { x, y, width: w, height: h, class: cls }); const t = svgEl("title", {}); t.textContent = `${d.day}: ${d.ok} signed in, ${d.failed} failed, ${d.locked} locked out`; r.append(t); s.append(r);
+        const r = svgEl("rect", { x, y, width: w, height: h, class: cls }); const t = svgEl("title", {}); t.textContent = `${d.day}: ${d.ok} signed in, ${d.failed} failed, ${d.locked} refused while locked`; r.append(t); s.append(r);
       }
     });
     const lab = (x, t, a) => { const e = svgEl("text", { x, y: H - 6, class: "au-ax", "text-anchor": a }); e.textContent = t; s.append(e); };
@@ -87,7 +88,7 @@
     s.append(svgEl("rect", { x: P + work[0] * bw, y: P - 6, width: (work[1] - work[0]) * bw, height: H - P * 2 + 6, class: "au-work" }));
     hours.forEach((v, h) => {
       const hh = ((H - P * 2) * v) / max, r = svgEl("rect", { x: P + h * bw + bw * 0.15, y: H - P - hh, width: bw * 0.7, height: hh, class: h >= work[0] && h < work[1] ? "au-c-ok" : "au-c-late" });
-      const t = svgEl("title", {}); t.textContent = `${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00 UTC: ${v} sign-in(s)`; r.append(t); s.append(r);
+      const t = svgEl("title", {}); t.textContent = `${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00 UTC: ${window.LGShare.count(v, "sign-in")}`; r.append(t); s.append(r);
       if (h % 3 === 0) { const e = svgEl("text", { x: P + h * bw, y: H - 6, class: "au-ax" }); e.textContent = String(h).padStart(2, "0"); s.append(e); }
     });
     return s;
@@ -96,7 +97,7 @@
   function eventTable(rows, cols) {
     const t = el("table", "hosts adm-table au-table"); const h = el("tr"); cols.forEach(([n]) => h.append(el("th", null, n)));
     const th = el("thead"); th.append(h); t.append(th); const tb = el("tbody");
-    for (const r of rows) { const tr = el("tr", r.alert ? "adm-alert" : ""); cols.forEach(([, f, cls]) => tr.append(el("td", (typeof cls === "function" ? cls(r) : cls) || null, f(r)))); tb.append(tr); }
+    for (const r of rows) { const tr = el("tr", r.alert ? "adm-alert" : ""); cols.forEach(([, f, cls]) => tr.append(window.lgWhole(el("td", (typeof cls === "function" ? cls(r) : cls) || null, f(r))))); tb.append(tr); }
     t.append(tb); const w = el("div", "table-wrap"); w.append(t); return w;
   }
 
@@ -107,6 +108,7 @@
     const d = await getJSON(`/api/audit/overview?${per()}`);
     if (seq !== ovSeq) return;
     const body = $("ovBody"); body.replaceChildren();
+    if (d.unread) body.append(el("p", "st-banner err", d.unread));
     const k = d.kpis, nistN = new Set(d.checks.flatMap((c) => (c.nist || []).map((x) => x.id))).size;
     // the count says what it counts: safeguards BACKED by a check (Looking Glass's own, conservative reading in
     // control_map.BACKED), and how many more CIS's mapping only relates. Never "evidence for N CIS safeguards".
@@ -115,10 +117,12 @@
     const top = el("div", "au-kpis");
     // the checks carry evidence, not a verdict: the auditor decides
     top.append(kpi("Control checks", fmt(d.checks.length), `evidence for ${nistN} NIST controls · ${cisBacked.size} CIS safeguards backed by a check (${cisAll.size - cisBacked.size} more related by CIS's mapping)`),
-      kpi("Audit log", d.integrity.ok ? "Unbroken" : "Broken", `${window.LGShare.count(d.integrity.entries, "entry", "entries")} kept`, d.integrity.ok ? "good" : "bad"),
+      kpi("Audit log", d.integrity.break ? "Broken" : !d.integrity.ok ? "Damaged" : pastIn(d.integrity) ? "Whole now" : "Unbroken",
+        `${window.LGShare.count(d.integrity.entries, "entry", "entries")} kept${pastIn(d.integrity) ? " · with a past event" : ""}`,
+        !d.integrity.ok ? "bad" : pastIn(d.integrity) ? "warn" : "good"),
       // the share from the counts (LGShare): 1 failure in 43,281 attempts is "<0.1%", never "0.0 %" (2026-11-26)
       kpi("Sign-ins", fmt(k.signins), window.LGShare.count(k.people, "person", "people")), kpi("Failed sign-ins", fmt(k.failed), `${window.LGShare.of(k.failed || 0, (k.signins || 0) + (k.failed || 0), 1)} of attempts`, k.failed ? "warn" : ""),
-      kpi("Lockouts", fmt(k.lockouts), null, k.lockouts ? "warn" : ""), kpi("Privileged changes", fmt(k.privileged), "roles, accounts, settings"),
+      kpi("Refused while locked", fmt(k.lockouts), null, k.lockouts ? "warn" : ""), kpi("Privileged changes", fmt(k.privileged), "roles, accounts, settings"),
       kpi("Exports", fmt(k.exports), "reports, CSV, evidence"), kpi("Outside working hours", fmt(k.after_hours), `sign-ins outside ${String(d.work_hours[0]).padStart(2, "0")}:00–${String(d.work_hours[1]).padStart(2, "0")}:00 UTC`, k.after_hours ? "warn" : ""));
     body.append(el("p", "au-sub", `${d.period.from} to ${d.period.to} (UTC) · ${window.LGShare.count(k.events, "event")}, self-test left out · access mode: ${d.access_mode}`
       + (d.started ? ` · system started ${d.started} (running ${fmt(d.running_days)} day${d.running_days === 1 ? "" : "s"})` : "")), top);
@@ -152,7 +156,7 @@
             if (x.lg) {
               const [txt, col] = BADGE[x.lg.status] || [`LG: ${x.lg.status}`, "#8b8d98"];
               const b = el("i", "au-lg", txt);
-              b.style.cssText = `font-style:normal;font-size:10px;margin:0 8px 0 2px;color:${col}`;
+              Object.assign(b.style, { fontStyle: "normal", fontSize: "10px", margin: "0 8px 0 2px", color: col });
               b.title = `Looking Glass's own reading, not CIS's: ${x.lg.note}`;
               n.append(b);
             }
@@ -175,7 +179,7 @@
     }
     if (d.cis_attribution) cc.append(el("p", "au-attrib", d.cis_attribution));   // CC BY-NC-ND 4.0 notice for the CIS content
     const grid = el("div", "au-grid2");
-    const c1 = card("Sign-ins per day"); c1.append(dayChart(d.per_day), legend([["au-c-ok", "signed in"], ["au-c-fail", "failed"], ["au-c-lock", "locked out"]]));
+    const c1 = card("Sign-ins per day"); c1.append(dayChart(d.per_day), legend([["au-c-ok", "signed in"], ["au-c-fail", "failed"], ["au-c-lock", "refused while locked"]]));
     const c2 = card("Sign-ins by hour of the day (UTC)", "The shaded band is working hours (AUDIT_WORK_HOURS)."); c2.append(hourChart(d.hours, d.work_hours), legend([["au-c-ok", "within working hours"], ["au-c-late", "outside"]]));
     const c3 = card("Events by kind"); c3.append(bars(d.tabs.map((t) => ({ label: t.label, n: t.n })), "n"));
     // the server sends the top 8 addresses and exporters: their full counts (d.totals, audit_portal.py) say when more
@@ -189,11 +193,11 @@
       p.append(`${words}: `, b); return p;
     };
     const withNote = (c, note) => { if (note) c.append(note); return c; };
-    const c4 = card("Failed sign-ins by address", "Failed sign-ins, refusals and lockouts."); c4.append(bars(d.fail_sources.map((s) => ({ label: `${s.ip} · ${s.location}`, n: s.n })), "n"));
+    const c4 = card("Failed sign-ins by address", "Failed and refused sign-ins."); c4.append(bars(d.fail_sources.map((s) => ({ label: `${s.ip} · ${s.location}`, n: s.n })), "n"));
     withNote(c4, cutNote(d.fail_sources.length, tot.fail_sources ?? d.fail_sources.length, "addresses", "auth"));
-    const c5 = card("Exports by person"); c5.append(bars(d.exports_by.map((s) => ({ label: s.who, n: s.n })), "n"));
+    const c5 = card("Exports by person"); c5.classList.add("wide"); c5.append(bars(d.exports_by.map((s) => ({ label: s.who, n: s.n })), "n"));
     withNote(c5, cutNote(d.exports_by.length, tot.exports_by ?? d.exports_by.length, "people", "data"));
-    const c6 = card("Recent privileged changes", "Roles, accounts, settings, Peace of mind, sessions ended.");
+    const c6 = card("Recent privileged changes", "Roles, accounts, settings, Peace of mind, sessions ended."); c6.classList.add("wide");
     c6.append(d.privileged_recent.length ? eventTable(d.privileged_recent, [["Time", (r) => r.when, "mono"], ["Change", (r) => r.label], ["By", (r) => r.user_label || r.user], ["Account", (r) => r.target_label || r.target || "–"], ["Detail", (r) => r.detail, "adm-detail"]]) : el("p", "muted", "None in the period."));
     // the newest few of the period's privileged changes (k.privileged counts them all)
     const privN = tot.privileged_recent ?? Math.max(d.privileged_recent.length, k.privileged || 0);
@@ -207,22 +211,41 @@
 
   // ---------------- one tab of the log
   // only the newest load writes rows and moves logOffset; "Show more" waits while the log loads (review 2026-11-13)
-  let logTab = "auth", logOffset = 0, logSeq = 0;
+  let logTab = "auth", logOffset = 0, logSeq = 0, headed = 0;
   // "Suspicious" (signin_watch.py): on the Authentication tab only, where every such entry is
   const ODD_TITLE = $("logOdd").title;
   const oddOnly = () => logTab === "auth" && $("logOdd").getAttribute("aria-pressed") === "true";
   // an entry's reasons, in words, under its event (the note Admin puts under a status: seen on a phone without scrolling)
   function oddBox(s) {
     const box = el("div", "adm-flag" + (s.level === "first" ? " warn" : ""));
-    box.append(el("b", null, s.level === "first" ? "Suspicious: look at this first" : "Suspicious: worth a look"));
-    for (const w of s.reasons || []) box.append(el("div", null, w));
+    box.append(el("b", null, `Suspicious: ${s.level === "first" ? "look at this first" : s.group === "attack" ? "a sign of an attack" : "worth a look"}`));
+    const why = el("ul"); for (const w of s.reasons || []) why.append(el("li", null, w)); box.append(why);
+    for (const t of s.tried || []) box.append(namesBox(t, s.tried.length > 1));
     return box;
+  }
+  // the names tried from one address (tried_names.py), whole; what could be a password is only counted
+  function namesBox(t, several) {
+    const box = el("div", "au-names"), list = el("ul"), line = (head, text) => { const d = el("li"); d.append(el("b", null, head), ` ${text}`); list.append(d); };
+    box.append(list);
+    line(several ? `Names tried from ${t.ip}:` : "Names tried:", t.names.join(", ") + (t.more ? ` and other names in ${fmt(t.more)} more tries` : ""));
+    if (t.hidden) line("Not shown:", `what was typed as a name in ${fmt(t.hidden)} more tries, because it could be a password`);
+    if (t.tries) line("Weak passwords:", `${fmt(t.weak)} of ${fmt(t.tries)} tries used a password too weak for the rules here`);
+    if (t.shapes) line("Requests:", t.shapes > 1 ? `of ${fmt(t.shapes)} different shapes came from this address` : "all of one shape");
+    if (t.agents > 1) line("Browser names:", `one shape came with ${fmt(t.agents)} different ones. A browser gives one; a tool can give any`);
+    if (document.body.dataset.canEnd === "1") box.append(el("div", null, "Removing a list is on Admin, Locked sign-ins."));
+    return box;
+  }
+  // a heading of the list while Suspicious is pressed, with how many stand under it
+  function groupHead(g) {
+    const tr = el("tr", "au-group"), th = el("th", null, `${g.label} (${fmt(g.n)})`); th.colSpan = 8; th.scope = "rowgroup"; th.setAttribute("role", "rowheader"); tr.append(th);
+    return tr;
   }
   // from when unfinished sign-ins are judged: said beside the count and in the empty list, so an old period is not read as clean
   const sinceText = (d) => (d.judged_from ? `Unfinished sign-ins are judged from ${d.judged_from} on; earlier ones are not.`
     : "Unfinished sign-ins are not judged in this period.");
   // an empty list says whether the period has none, or the search or a filter hides them
   function noneText(d) {
+    if (d.unread) return "Nothing to show in the part of the log that could be read.";
     if (oddOnly() && d.suspicious != null) {
       if (d.suspicious === 1) return "The 1 suspicious sign-in in the period does not match the search.";
       if (d.suspicious) return `None of the ${fmt(d.suspicious)} suspicious sign-ins in the period matches the search.`;
@@ -254,25 +277,31 @@
     $("banner").hidden = true;                             // an earlier failure is over
     for (const [key, n] of Object.entries(d.counts || {})) { const s = document.querySelector(`[data-n="${key}"]`); if (s) s.textContent = fmt(n); }
     document.querySelectorAll("[data-n]").forEach((s) => { if (!(s.dataset.n in (d.counts || {}))) s.textContent = "0"; });
-    // null: the server could not work them out. Said in words, never as (0)
-    $("logOdd").textContent = d.suspicious == null ? "Suspicious" : `Suspicious (${fmt(d.suspicious)})`;
+    // null: the server could not work them out. Said in words, never as (0); nor is 0 said of a log not read in full
+    $("logOdd").textContent = d.suspicious == null || (d.unread && !d.suspicious) ? "Suspicious" : `Suspicious (${fmt(d.suspicious)})`;
     $("logOdd").title = `${ODD_TITLE}. An unfinished sign-in is listed after ${fmt(d.wait_minutes)} minutes`;
     $("logSince").hidden = !(logTab === "auth" && d.suspicious != null && d.not_judged_before);
-    $("logSince").textContent = $("logSince").hidden ? "" : sinceText(d);
-    if (d.suspicious == null && logTab === "auth") banner("Suspicious could not be worked out. The list shows the entries without it.", true);
+    $("logSince").textContent = $("logSince").hidden ? "" : sinceText(d); window.lgWhole($("logSince"));
+    const wrong = [d.unread, d.suspicious == null && logTab === "auth" ? "Suspicious could not be worked out. The list shows the entries without it." : ""].filter(Boolean).join(" ");
+    if (wrong) banner(wrong, true);
     const tb = $("logTable").querySelector("tbody"); if (reset) tb.replaceChildren();
     if (reset && !d.rows.length) logLine("muted", noneText(d));
+    if (reset) headed = 0;
+    const heads = (to) => { while (headed < to) tb.append(groupHead(d.groups[headed++])); };      // an empty group's too
     for (const r of d.rows) {
+      if (d.groups) heads(d.groups.findIndex((x) => x.key === r.suspicious.group) + 1);
       const tr = el("tr", (r.alert ? "adm-alert" : "") + (r.selftest ? " adm-selftest" : "") + (r.privileged ? " au-priv" : ""));
       if (r.selftest) tr.title = "Made by the built-in security self-test or a check on this computer";
       const br = el("td", null, shortUA(r.ua)); br.title = r.ua || "";
       const what = el("td"); what.append(el("span", null, r.label));      // " · self-test" stands beside the name (app.css)
+      const whom = el("td", null, r.target_label || r.target || "–"); if (whom.textContent.startsWith("/")) window.lgBreak(whom, /(\/)/);      // what a confirmation was for: a path goes on after a slash
       tr.append(el("td", "mono", fmtT(r.t)), what, el("td", null, r.user_label || r.user || "–"),
-        el("td", null, r.target_label || r.target || "–"), el("td", "mono", r.ip || "–"), el("td", null, r.location || "–"), br, el("td", "adm-detail", r.detail || ""));
+        whom, el("td", "mono", r.ip || "–"), el("td", null, r.location || "–"), br, window.lgWhole(el("td", "adm-detail", r.detail || "–")));
       if (r.suspicious) tr.children[1].append(oddBox(r.suspicious));
       tb.append(tr);
     }
     logOffset += d.rows.length;
+    if (d.groups && logOffset && logOffset >= d.total) heads(d.groups.length);
     $("logCount").textContent = `${fmt(logOffset)} of ${window.LGShare.count(d.total, "event")}`;
     $("logMore").hidden = logOffset >= d.total;
   }
@@ -298,18 +327,18 @@
       kpi("Dormant", fmt(act.filter((x) => x.flags.some((f) => f.startsWith("no sign-in"))).length), `no sign-in for ${d.thresholds.dormant_days}+ days`),
       kpi("Waiting for approval", fmt(a.filter((x) => x.status === "pending").length)), kpi("Revoked", fmt(a.filter((x) => x.status === "disabled").length)));
     body.append(k);
-    const c1 = card("Accounts", "Sorted by name. Flags: no authenticator, dormant, pending too long, every permission (administrators).");
+    const c1 = card("Accounts", "Sorted by name. Flags: no authenticator, no approval recorded, dormant, pending too long, every permission (administrators).");
     // the access review is audit evidence, like the audit trail: each account by its exact sign-in name, with the full
     // name when there is one (the owner, 2026-11-27: an auditor checking who may do what needs the exact account)
     const who = (name, full) => (full && full.toLowerCase() !== String(name || "").toLowerCase() ? `${full} (${name})` : name || full || "–");
     c1.append(eventTable(a, [["Account", (x) => who(x.name, x.full_name)], ["Organisation", (x) => x.organisation || "–"], ["Role", (x) => x.role],
       ["Status", (x) => ({ active: "Active", pending: "Pending", disabled: "Revoked" }[x.status] || x.status)], ["Authenticator", (x) => (x.mfa ? `yes · ${x.recovery_left} recovery codes` : "NO")],
       ["Last sign-in", (x) => (x.last_login ? `${x.last_login} · ${x.last_login_location}` : "never"), "mono"], ["Approved", (x) => [x.approved_by, x.approved_at].filter(Boolean).join(" · ") || "–"],
-      ["Signed in now", (x) => (x.sessions ? `${x.sessions} session(s)` : "–")], ["Flags", (x) => x.flags.join("; ") || "–", (x) => (x.flags.length ? "au-flags" : "muted")]]));
+      ["Signed in now", (x) => (x.sessions ? window.LGShare.count(x.sessions, "session") : "–")], ["Flags", (x) => x.flags.join("; ") || "–", (x) => (x.flags.length ? "au-flags" : "muted")]]));
     const c2 = card("Roles and what they may do", "Fixed roles cannot be changed by anyone: admin (every permission), management (the Executive portal only), auditor (this portal only, read only).");
     const perms = Object.keys(d.perms);
     const t = el("table", "hosts adm-table au-roles"); const h = el("tr"); h.append(el("th", null, "Permission"));
-    for (const r of d.roles) { const th = el("th"); th.append(el("div", null, r.role), el("small", "muted", `${r.accounts} account(s)${r.fixed ? " · fixed" : ""}`)); h.append(th); }
+    for (const r of d.roles) { const th = el("th"); th.append(el("div", null, r.role), el("small", "muted", `${window.LGShare.count(r.accounts, "account")}${r.fixed ? " · fixed" : ""}`)); h.append(th); }
     const th0 = el("thead"); th0.append(h); t.append(th0); const tb = el("tbody");
     for (const p of perms) {
       const tr = el("tr"); const d0 = el("td"); d0.append(el("b", null, p), el("div", "muted", d.perms[p])); tr.append(d0);
@@ -330,10 +359,10 @@
     const d = await getJSON(`/api/audit/connectors?${per()}`);
     const t = d.totals || {};
     $("snSum").textContent = d.targets.length
-      ? `${fmt(d.targets.length)} target(s). In the period: ${fmt(t.sends)} send(s) covering ${fmt(t.devices)} device-day(s) and ${fmt(t.objects)} object(s)`
-        + `${t.revoked ? `, ${fmt(t.revoked)} object(s) revoked` : ""}, ${fmt(t.failed)} failure(s) or pause(s).`
+      ? `${window.LGShare.count(d.targets.length, "target")}. In the period: ${window.LGShare.count(t.sends, "send")} covering ${window.LGShare.count(t.devices, "device-day")} and ${window.LGShare.count(t.objects, "object")}`
+        + `${t.revoked ? `, ${window.LGShare.count(t.revoked, "object")} revoked` : ""}, ${window.LGShare.count(t.failed, "failure or pause", "failures or pauses")}.`
       : "No connector target is set up: nothing is sent out.";
-    const row = (cells) => { const tr = el("tr"); for (const c of cells) tr.append(el("td", null, c)); return tr; };
+    const row = (cells) => { const tr = el("tr"); for (const c of cells) tr.append(window.lgWhole(el("td", null, c))); return tr; };
     const tb = $("snTargets").querySelector("tbody"); tb.replaceChildren();
     for (const x of d.targets) {
       tb.append(row([x.name, x.kind, x.address, `TLP:${x.tlp}`, x.receives,
@@ -358,26 +387,26 @@
       // the full name, else the person code (audit 2026-11-27, 9-1): never the sign-in name
       const tr = el("tr"); const who = el("td"); who.append(el("b", null, s.user_label || s.person_code || "–")); if (s.current) who.append(el("span", "adm-you", " (this session)"));
       const br = el("td", null, shortUA(s.browser)); br.title = s.browser || "";
-      const type = el("td", "adm-meta"); type.append(el("div", null, s.persist ? "Stay signed in" : "Browser session"), el("div", "muted", `until ${fmtT(s.expires)}`));
-      tr.append(who, el("td", "mono", s.ip), el("td", null, s.location), br, type, el("td", null, fmtT(s.created)), el("td", null, fmtAgo(s.idle_s)));
+      const type = el("td", "adm-meta"); type.append(el("div", null, s.persist ? "Stay signed in" : "Browser session"), window.lgWhole(el("div", "muted", `until ${fmtT(s.expires)}`)));
+      tr.append(who, el("td", "mono", s.ip), el("td", null, s.location), br, type, window.lgWhole(el("td", null, fmtT(s.created))), el("td", null, fmtAgo(s.idle_s)));
       tb.append(tr);
     }
   }
 
   // ---------------- integrity and evidence
-  function showVerify(v) {
+  function showVerify(v) {      // the words beside a whole chain are the verifier's own (audit_verifier.told)
     const b = $("vfBody"); b.replaceChildren(); b.className = "";
-    const st = el("p", `au-vf ${v.ok ? "ok" : "bad"}`, v.ok ? "The chain is whole: no entry was changed, inserted or removed." : `BROKEN at entry ${v.break.entry}${v.break.t ? ` (${fmtT(v.break.t)})` : ""}: ${v.break.what}.`);
+    const st = el("p", `au-vf ${!v.ok ? "bad" : pastIn(v) ? "warn" : "ok"}`, v.ok && !pastIn(v) ? "The chain is whole: no entry was changed, inserted or removed." : v.told);
     const dl = el("dl", "au-dl");
     const row = (k, x, mono) => { dl.append(el("dt", null, k), el("dd", mono ? "mono" : null, x)); };
     row("Entries", `${fmt(v.entries)} kept · ${fmt(v.chained)} chained${v.before_chain ? ` · ${fmt(v.before_chain)} written before the chain started` : ""}`);
     row("From – to", `${v.first || "–"} – ${v.last || "–"}`);
-    row("Archives", `${v.archives} file(s) · ${v.removed_archives} removed by the retention of ${v.retention_days} days · rotated at ${v.rotate_mb} MB`);
+    row("Archives", `${window.LGShare.count(v.archives, "file")} · ${v.removed_archives} removed by the retention of ${v.retention_days} days · rotated at ${v.rotate_mb} MB`);
     row("Head", `${v.head}@${v.head_entry ?? v.entries}`, true);
     if (v.checked) row("Checked", v.checked);
     // archives the retention removed: each must have been old enough, and no unexplained jump in time around it
     const early = (v.removals || []).filter((x) => x.early);
-    if ((v.removals || []).length) row("Removed by the retention", `${v.removals.length} archive(s), each recorded in the chain`
+    if ((v.removals || []).length) row("Removed by the retention", `${window.LGShare.count(v.removals.length, "archive")}, each recorded in the chain`
       + (early.length ? ` · ${early.length} removed BEFORE their retention ended: ${early.map((x) => x.archive).join(", ")}` : " · all old enough"));
     if ((v.retention_history || []).length) row("Retention setting", v.retention_history.map((h) => `${h.days} days from ${fmtT(h.t)}`).join(" · "));
     // signed checkpoints (audit_checkpoint.py): each one's hash found at its entry; the key that signs them
@@ -460,6 +489,7 @@
     : tab === "trace" ? async () => window.LGTrace?.ready()          // leak-trace.js: Trace a leak
     : tab === "sender" ? () => window.LGSender.load(per())          // sender-audit.js: the DKIM sender check
     : tab === "signups" ? () => window.LGSignupConflicts.load()     // signup-conflicts-audit.js: always the last 90 days
+    : tab === "visitors" ? () => window.LGVisitors.load()            // visitors-audit.js: from Caddy's own log
     : tab === "sent" ? loadSent                                      // Data sent out: the connectors
     : () => loadLog(true);
   function show(tab, first) {
@@ -480,8 +510,9 @@
   }
   function reloadCurrent() { show(current); }
   for (const b of tabs) b.addEventListener("click", () => show(b.dataset.tab));
-  const want = (location.hash || "").slice(1);
-  show(tabs.some((b) => b.dataset.tab === want) ? want : "overview", true);
+  const want = (location.hash || "").slice(1), odd = want === "suspicious";      // "#suspicious": the bell's link
+  if (odd) { $("logOdd").setAttribute("aria-pressed", "true"); $("logAlerts").checked = false; }      // a reload may bring the tick back
+  show(odd ? "auth" : tabs.some((b) => b.dataset.tab === want) ? want : "overview", true);
   // the tab counts appear from the start (the overview does not load the log)
   (window.LGLoader?.wait || ((p) => p))(getJSON(`/api/audit/events?tab=none&${per()}&limit=1`).then((d) => {
     document.querySelectorAll("[data-n]").forEach((s) => { s.textContent = fmt((d.counts || {})[s.dataset.n] || 0); });

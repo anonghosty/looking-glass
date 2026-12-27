@@ -193,7 +193,7 @@ rows = {x["name"]: x for x in j["reports"]}
 ok("answers 200 although the day could not be loaded", r.status_code == 200, str(r.status_code))
 ok("the IPv6 twin is folded into its IPv4 report", rows["scan_rdp"]["names"] == ["scan6_rdp", "scan_rdp"] and rows["scan_rdp"]["ipv6"] == ["scan6_rdp"])
 ok("…its counts added: 10 + 3 hosts, 13 records", rows["scan_rdp"]["hosts"] == 13 and rows["scan_rdp"]["records"] == 13, str(rows["scan_rdp"]["hosts"]))
-ok("an IPv6 report without its IPv4 twin stands alone, its title without 'IPv6 '", rows["scan6_ssh"]["title"] == "Accessible SSH")
+ok("an IPv6 report without its IPv4 twin stands alone, its title says IPv6", rows["scan6_ssh"]["title"] == "IPv6 Accessible SSH", rows["scan6_ssh"]["title"])
 ok("the groups in the rules' order (Known vulnerability first)", [x["name"] for x in j["reports"]] == ["scan6_ssh", "scan_rdp"])
 iss = rows["scan_rdp"]["issues"]
 ok("CVEs ranked actively exploited first, a CVE without its card still listed", iss[0]["name"] == "CVE-2019-0708" and iss[0]["exploited"]
@@ -310,9 +310,24 @@ ok("a valid rule is added first, audited, the patterns recounted", r.status_code
 
 print("Titles, kinds and the Intel view")
 ok("the sinkhole and issue parts keep their own names", api["title_of"](SINK) == SINK and api["title_of"](ISSUE) == ISSUE)
-ok("a services report's title, 'IPv6 ' dropped", api["title_of"]("scan6_rdp") == "Accessible RDP" and api["title_of"]("scan6_ssh") == "Accessible SSH")
+ok("an IPv6 report's title says IPv6, as the map has it; its IPv4 twin's does not", [api["title_of"](n) for n in ("scan6_rdp", "scan6_ssh", "scan_rdp")]
+   == ["IPv6 Accessible RDP", "IPv6 Accessible SSH", "Accessible RDP"], api["title_of"]("scan6_rdp"))
+six = REPORTS["scan6_rdp"].pop("title")
+ok("…without a title of its own: its twin's, with (IPv6)", api["title_of"]("scan6_rdp") == "Accessible RDP (IPv6)", api["title_of"]("scan6_rdp"))
+REPORTS["scan6_rdp"]["title"] = six
+REPORTS_WERE = dict(REPORTS)
+with open(os.path.join(os.path.dirname(SK.__file__), "reference", "report_map_snapshot.json"), encoding="utf-8") as fh:
+    REPORTS.update(json.load(fh)["reports"])
+twins = [(n, SK.sibling(n)) for n in REPORTS if SK.sibling(n) != n]
+alike = [n for n, base in twins if "IPv6" not in api["title_of"](n) or api["title_of"](n) == api["title_of"](base)]
+ok(f"every IPv6 report of the shipped map ({len(twins)}) says IPv6 and never reads as its IPv4 twin", len(twins) > 50 and not alike, alike[:5])
+four = {base for _, base in twins if base in REPORTS}
+changed = [n for n in REPORTS if SK.sibling(n) == n and api["title_of"](n) != (REPORTS[n].get("title") or n)]
+ok(f"every other report of the shipped map keeps its name, the {len(four)} with an IPv6 twin too", len(four) > 50 and not changed, changed[:5])
+REPORTS.clear()
+REPORTS.update(REPORTS_WERE)
 ok("a report of another section: its title from the map", api["title_of"]("event4_sinkhole") == "Sinkhole Events")
-ok("…without a title in the map, the name itself", api["title_of"]("event6_sinkhole") == "event6_sinkhole")
+ok("…an IPv6 one without a title in the map: its twin's, with (IPv6)", api["title_of"]("event6_sinkhole") == "Sinkhole Events (IPv6)")
 ok("…an unknown name: itself", api["title_of"]("mystery_report") == "mystery_report")
 ok("kinds: vulnerability, services, another section, other", (api["kind_of"]("scan6_ssh"), api["kind_of"]("scan_rdp"), api["kind_of"]("event4_sinkhole"),
                                                                 api["kind_of"]("nope")) == ("Vulnerability reports", "Services reports", "Infections reports", "Other reports"))

@@ -12,6 +12,7 @@
 - a day's MongoDB signature that cannot be read: none (tried again later)
 - a past day kept in compact form: the fields the portal counts, read like the record; a newer signature loads it
   again; never more records than MGMT_PAST_RECORDS (the oldest day dropped)
+- the 7 days before: a day with only the next day's reports is unknown and left out of the average, never 0
 No database, no server. Run: .venv/bin/python tests/check_cov_mgmt.py"""
 import json, logging, os, shutil, sys, tempfile, types
 from datetime import datetime, timedelta, timezone
@@ -79,14 +80,16 @@ class Store:
 
     def _load(self, start):
         self.loads += 1
-        return types.SimpleNamespace(start=start, events=[{"src_ip": f"192.0.2.{i}", "infection": "examplebot", "source": "event4_sinkhole",
-                                                           "src_asn": 64500, "unused": "x"} for i in range(1, 4)])
+        # the 15th: its count was not filled in; the 16th: only the next day's reports; the 17th: every record outside the constituency
+        raw = {15: 0, 16: 0, 17: 4}.get(start.day, 3)
+        return types.SimpleNamespace(start=start, raw_total=raw, events=[] if start.day in (16, 17) else [
+            {"src_ip": f"192.0.2.{i}", "infection": "examplebot", "source": "event4_sinkhole", "src_asn": 64500, "unused": "x"} for i in range(1, 4)])
 
 
 try:
     os.environ.update(EXEC_BASELINE_WORKERS="many", EXEC_BASELINE_QUEUE="lots", MGMT_PAST_RECORDS="5")
     with open(os.path.join(tmp, "mgmt_baseline.json"), "w") as fh:
-        json.dump({"version": 3, "days": {"comms|2026-11-01|x": {"at": 1}}}, fh)   # version 3: counted before the Shadowserver issue mapping
+        json.dump({"version": 4, "days": {"comms|2026-11-01|x": {"at": 1}}}, fh)   # version 4: a day without its own reports counted as 0
     store = Store()
     logged = []
     app = Flask(__name__)
@@ -112,7 +115,7 @@ try:
     print("What the run's settings and files give")
     ok("worker numbers in .env that are not numbers: the defaults (2 builders, 20 waiting)", ("mgmt-baseline", 2, 20) in made_jobs, made_jobs)
     bl = closed_over(list(I.values()) + list(app.view_functions.values()), "bl")
-    ok("a baseline file from the version before (3, issues counted before the Shadowserver mapping): not used (no summary read from it)", isinstance(bl, dict) and bl.get("mem") == {},
+    ok("a baseline file from the version before (4, a day without its own reports counted as 0): not used (no summary read from it)", isinstance(bl, dict) and bl.get("mem") == {},
        None if bl is None else sorted(bl.get("mem") or {}))
 
     print("Who may use it")
@@ -161,6 +164,25 @@ try:
     ok("days too old for a baseline are dropped", all(k[1] >= d10 + timedelta(days=30) - timedelta(days=7 + 1) for k in I["past"]))
     comp = I["compact"]("services", types.SimpleNamespace(start=d10, events=[{"ip": "198.51.100.1", "issues": ["openssl"], "x": 1}]))
     ok("the compact form of a services day", comp.events[0]["ip"] == "198.51.100.1" and comp.events[0].get("issues") == ["openssl"])
+
+    print("The 7 days before the 20th")
+    within = list(I.values()) + list(app.view_functions.values())
+    baseline, compute = closed_over(within, "baseline"), closed_over(within, "compute_day")
+    cell = compute.__closure__[compute.__code__.co_freevars.index("comms")]
+    # the figures are not asked here: a day's devices are its records of the selected infection, or all of them
+    cell.cell_contents = lambda args, d_mask, combos_n, day: {"kpis": {"devices": sum(args.get("infection") in (None, e["infection"]) for e in day.events)}}
+    ask = lambda **sel: baseline("comms", {"day": "2026-11-20", "kpis": {"devices": 3}}, sel, False, wait=True)
+    b = ask()
+    got = b["kpis"]["devices"]
+    ok("a day with only the next day's reports: unknown, 6 of 7 days with reports", got[3] is None and b["available"] == 6, (got, b["available"]))
+    ok("…and left out of the average (2.5 of six days)", b["assess"]["kpis"]["devices"]["avg"] == 2.5, b["assess"]["kpis"]["devices"])
+    ok("a day with records whose own count reads 0: counted, never unknown", got[2] == 3, got)
+    ok("a day whose records are all outside the constituency: 0, and counted", got[4] == 0 and got[:3] + got[5:] == [3] * 5, got)
+    other = ask(infection="anotherbot")
+    ok("a selection none of the days holds: 0 on every day with reports, and counted; unknown on the one without",
+       other["kpis"]["devices"] == [0, 0, 0, None, 0, 0, 0] and other["available"] == 6, (other["kpis"]["devices"], other["available"]))
+    loads = store.loads
+    ok("asked again: no day is loaded again, the unknown one neither", ask()["kpis"]["devices"] == got and store.loads == loads, store.loads - loads)
     s = I["summarise"]("comms", {"kpis": {"devices": 5}, "item_counts": {"examplebot": 5}})
     ok("a day's summary: every item, marked complete, missing figures 0", s["all"] is True and s["items"] == {"examplebot": 5}
        and s["kpis"]["devices"] == 5 and all(v == 0 for k, v in s["kpis"].items() if k != "devices"))

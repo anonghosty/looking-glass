@@ -95,6 +95,31 @@
    "advisor"
   ]
  },
+ "GET /api/account/browsers": {
+  "open_to_any_signed_in": true,
+  "opened_by": [
+   "advisory",
+   "audit",
+   "definitions",
+   "export",
+   "malpedia",
+   "management",
+   "networks",
+   "settings",
+   "unmasked",
+   "users",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "auditor",
+   "external",
+   "management",
+   "researcher"
+  ]
+ },
  "GET /api/admin/audit": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -119,6 +144,13 @@
   "opened_by": [
    "settings"
   ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "GET /api/admin/decoys": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
   "roles": [
    "admin"
   ]
@@ -238,6 +270,13 @@
   "opened_by": [
    "users"
   ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "GET /api/admin/tried-names": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
   "roles": [
    "admin"
   ]
@@ -484,6 +523,22 @@
   ]
  },
  "GET /api/audit/verify": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "GET /api/audit/visitors": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "GET /api/audit/visitors/requests": {
   "open_to_any_signed_in": false,
   "opened_by": [],
   "roles": [
@@ -1984,6 +2039,31 @@
    "researcher"
   ]
  },
+ "POST /api/account/browsers": {
+  "open_to_any_signed_in": true,
+  "opened_by": [
+   "advisory",
+   "audit",
+   "definitions",
+   "export",
+   "malpedia",
+   "management",
+   "networks",
+   "settings",
+   "unmasked",
+   "users",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "auditor",
+   "external",
+   "management",
+   "researcher"
+  ]
+ },
  "POST /api/account/password": {
   "open_to_any_signed_in": true,
   "opened_by": [
@@ -2086,6 +2166,20 @@
   "opened_by": [
    "settings"
   ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/decoys/add": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/decoys/remove": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
   "roles": [
    "admin"
   ]
@@ -2194,6 +2288,13 @@
   "opened_by": [
    "settings"
   ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/tried-names/remove": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
   "roles": [
    "admin"
   ]
@@ -3077,6 +3178,7 @@
    "auth.CHECK_PREFIX",
    "auth.DEFAULT_ROLES",
    "auth.DEFINITIONS_PATHS",
+   "auth.ENTRY_PATHS",
    "auth.EXCLUSIVE_PERMS",
    "auth.EXPORT_PATHS",
    "auth.FIXED_ROLES",
@@ -3104,6 +3206,6 @@
    "external_access.PAGES",
    "external_access.SERVICES_API"
   ],
-  "sha256": "f061063ce7cb9cfd6d11ff62d13ed15f4e255425026b59856cbeedffc730cf20"
+  "sha256": "f3aba52f5a674f2d9cd7e6e91c07fc1bf1b043a2746af1edb083793c2fa8b035"
  }
 }

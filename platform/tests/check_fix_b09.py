@@ -10,8 +10,8 @@ $LG_HELD_DIR/<name>.new when LG_HELD_DIR is set and holds it, else static/js/<na
   9-3  app.js: one wait at a time for the Beacon filter; an answer for older filters is dropped;
   9-4  advisory.js: a dropped connection while opening an organisation keeps the page, with what went wrong;
   9-5  app.js: one Escape closes one layer (the Glossary, the intro, the insight, the details, the drawer);
-  9-6  admin.js: the 30-second refresh does not redraw the users table while the admin uses it, and goes on when only the
-       first administrator's role box is disabled (this one also runs under node, tests/page_harness.py);
+  9-6  admin.js: the 30-second refresh does not redraw the users, the locks or the tried names while the admin uses that table,
+       and goes on when only the first administrator's role box is disabled (also run under node, tests/page_harness.py);
   9-7  beacon-handover.js: the people list belongs to the role picked last, and a refused answer is said;
   9-8  advisory.js, attack-map.js, beacon-unknown.js, code-integrity.js: the keyboard focus is kept on redraws;
   9-9  account.js: a passkey list that cannot be read stops its loading animation;
@@ -116,9 +116,10 @@ ok("the Glossary's second Escape listener is gone",
 ok("the intro's own Escape listener left with it (no second listener on the map page)", '!$("intro").hidden' not in APP)
 
 print("9-6 admin.js: the refresh waits while the admin works")
-ok("the 30-second refresh asks usersBusy() before redrawing the users table",
-   bool(re.search(r'if \(t === "users" && !usersBusy\(\)\) window\.LGLoader\.later\(loadUsers\(\)\);', ADM)))
-ub = body(ADM, "  const usersBusy = () => {", "\n  };\n")
+ok("the 30-second refresh asks inUse() before redrawing the users table, and hands it on to the locks and the tried names",
+   bool(re.search(r'if \(t === "users" && !inUse\("usersTable"\)\) window\.LGLoader\.later\(loadUsers\(\)\);', ADM))
+   and 'if ($("locksBadge")) window.LGLoader.later(loadLocks(true, true));' in ADM)
+ub = body(ADM, "  const inUse = (id) => {", "\n  };\n")
 ok("...busy while the focus or the pointer is in the table, a request runs, a role list is open or the page is hidden",
    all(s in ub for s in ("t.contains(document.activeElement)", 't.matches(":hover")', "button:disabled", ".lgs-pop", "document.hidden")))
 # the stand-in page has no :disabled, no :hover and no contains(): given here
@@ -130,7 +131,7 @@ N.prototype.matches = function (s) { return s === ":hover" ? false : s.endsWith(
   };
 const add = (to, tag, cls, off) => { const n = new N(tag); n.className = cls; n.disabled = off; to.append(n); return n; };
 const table = (role, action) => { const t = $("usersTable"); t.replaceChildren(); const tr = add(t, "tr", "");
-  add(add(add(tr, "td", ""), "span", "lgs"), "button", "lgs-btn", role); add(add(tr, "td", ""), "div", "adm-actions").append(add(tr, "button", "pill-btn", action)); return usersBusy(); };
+  add(add(add(tr, "td", ""), "span", "lgs"), "button", "lgs-btn", role); add(add(tr, "td", ""), "div", "adm-actions").append(add(tr, "button", "pill-btn", action)); return inUse("usersTable"); };
 console.log(JSON.stringify({ role: table(true, false), action: table(false, true), both: table(true, true), none: table(false, false) }));
 """
 if H.NODE:
@@ -138,8 +139,34 @@ if H.NODE:
     ok("...a disabled role box alone (the first administrator's) is not busy: the table goes on refreshing", (o or {}).get("role") is False, raw)
     ok("...an action button disabled while its request runs is busy, beside such a role box too; nothing disabled is not",
        o and o["action"] is True and o["both"] is True and o["none"] is False, raw)
+    # Tab to "Unlock" and to "Remove", then the refresh: the same button is still there, and the badge has the new number
+    o, raw = H.run(BUSY.split("const add = ")[0] + r"""
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let n = 1; const post = async () => ({}), banner = () => {}, getJSON = async (u) => u.endsWith("tried-names")
+  ? { lists: Array.from({ length: n }, (_, i) => ({ id: i, ip: `192.0.2.${i}`, last: 1, names: ["made.up"], more: 0 })) }
+  : { locked: Array.from({ length: n }, (_, i) => ({ kind: "address", ip: `192.0.2.${i}`, failures: 9, minutes_left: 5 })), limits: {} };
+for (const id of ["locksTable", "triedTable"]) $(id).append(el("tbody"));
+""" + H.extract(ADM, ["loadLocks", "loadTried", "drawLocks"]) + r"""
+const buttons = (id) => $(id).all().filter((x) => x.tagName === "BUTTON"), out = {};
+(async () => {
+  await loadLocks(true, true); out.first = ["locksTable", "triedTable"].map((id) => buttons(id).length);
+  for (const id of ["locksTable", "triedTable"]) {
+    const b = buttons(id)[0]; document.activeElement = b; n++; await loadLocks(true, true);
+    out[id] = [buttons(id)[0] === b, buttons(id === "locksTable" ? "triedTable" : "locksTable").length === n, $("locksBadge").textContent == n];
+  }
+  document.activeElement = null; for (const id of ["locksTable", "triedTable"]) { const b = buttons(id)[0]; b.disabled = true; n++; await loadLocks(true, true);
+    out[id].push(buttons(id)[0] === b); b.disabled = false; }
+  n++; await loadLocks(true, true); out.after = ["locksTable", "triedTable"].map((id) => buttons(id).length === n);
+  document.activeElement = buttons("locksTable")[0]; n++; await loadLocks(true); out.asked = buttons("locksTable").length === n;
+  console.log(JSON.stringify(out));
+})();
+""")
+    ok("...the locks and the tried names: with the keyboard on Unlock or Remove, or its request running, that table waits, the other one and the badge do not",
+       bool(o) and o["first"] == [1, 1] and o["locksTable"] == [True] * 4 and o["triedTable"] == [True] * 4, o or raw)
+    ok("NEGATIVE: ...both are drawn again once nobody is in them, and at once when the page asks after a click",
+       bool(o) and o["after"] == [True, True] and o["asked"] is True, o or raw)
 else:
-    H.no_node(ok, "node is installed (the users table's refresh runs under it)")
+    H.no_node(ok, "node is installed (the tables' refresh runs under it)")
 
 print("9-7 beacon-handover.js: the people list")
 pp = body(BH, "      const people = async () => {", "\n      };\n")

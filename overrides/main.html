@@ -38,3 +38,11 @@
   <meta name="twitter:description" content="{{ lg_desc }}">
   <meta name="twitter:image" content="{{ lg_site }}assets/social-card.png">
 {% endblock %}
+
+{#- the diagram library, only on a page with a diagram: one fixed version, refused by the browser if it is changed -#}
+{% block scripts %}
+  {% if page and page.content and 'class="mermaid"' in page.content %}
+    <script src="https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js" integrity="sha256-WB7X10vZBI0OOpE2OSfXLvIpQtdyJUayf3zCnjU5Drg=" crossorigin="anonymous"></script>
+  {% endif %}
+  {{ super() }}
+{% endblock %}

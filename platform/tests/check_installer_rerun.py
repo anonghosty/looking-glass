@@ -83,7 +83,7 @@ def run(script, files, *args):
 
 ENV_GET = cut(inst, r"(?m)^env_get\(\) \{.*\}$", "env_get")
 LIB = ('log() { :; }\nrun() { shift; "$@"; }\nsudo() { echo "ROOT $*"; }\nfail() { echo "STOPPED $1"; exit 1; }\n' + ENV_GET
-       + "".join(fn(n) for n in ("fw_access", "caddy_ours", "caddy_unread", "caddy_stop", "kept_local", "trust_kept")).replace("local f=/etc/caddy/Caddyfile", 'local f="$T/Caddyfile"'))
+       + "".join(fn(n) for n in ("fw_access", "caddy_ours", "caddy_unread", "caddy_stop", "caddy_port", "kept_local", "trust_kept")).replace("local f=/etc/caddy/Caddyfile", 'local f="$T/Caddyfile"'))
 ANSWERS = "KEPT_LOCAL=; TRUST_NOTE=; ACCESS_MODE=private; VIEWER_NETWORKS=internal; HTTPS=selfsigned; TLS_DOMAIN=; PUBLIC_PORT=8443; LG_PORT=5000\n"
 SHOW = 'echo "PORT ${PUBLIC_PORT:-none} $LG_PORT $HTTPS"; echo "SAID $KEPT_LOCAL$TRUST_NOTE"\n'
 
@@ -104,7 +104,7 @@ for says, keep in (("private", "yes"), ("public", "yes"), ("unknown", "yes"), ("
        and "not put in front" not in out, (rc, out))
 out, rc, _ = rerun("local", late="late")
 ok("read only after the libraries are there: no Caddy then either, on the port the service was given", rc == 0 and "PORT none 5000 none" in out, (rc, out))
-a, b, c, d = (inst.find(x) for x in ("then kept_local; fi", '\nS="Install:', "\n  kept_local late\n", 'cfargs=(setup --project'))
+a, b, c, d = (inst.find(x) for x in ("then kept_local; caddy_port; fi", '\nS="Install:', "\n  kept_local late\n", 'cfargs=(setup --project'))
 ok("install.sh asks it before the summary, and again before Caddy", 0 < a < b < c < d, (a, b, c, d))
 
 print("Only this computer, while Caddy stands in front")
@@ -144,6 +144,26 @@ out, rc, _ = run(KEPT + "kept_local late\n" + SHOW, {"platform/.env": "LG_PORT=5
 ok("found only later: no new Caddy, and the closing words name the earlier one and its command", rc == 0 and "PORT none" in out
    and "still stands in front" in out and "caddy_front.sh remove" in out, (rc, out))
 ok("install.sh asks it as soon as the answer is given", '[[ "$REPLY" != local ]] || caddy_stop\n  ACCESS_MODE="$REPLY"' in inst)
+
+print("Another port for people, while our Caddy stands in front on the earlier one")
+PORT = LIB + "declare -A MEM=()\nPUBLIC_PORT=\"$1\"\ntrap 'echo \"NEXT ${MEM[LG_PORT]:-none}\"' EXIT\ncaddy_port\necho WENT ON\n"
+HERE_ENV = {"platform/.env": "LG_PORT=5000\n"}
+DOMAIN = (OURS % 5000).replace("https://:8443 {", "https://lg.example.org:8443 {")
+for label, conf in (("an internal one", OURS % 5000), ("a domain's", DOMAIN)):
+    out, rc, _ = run(PORT, {**HERE_ENV, "Caddyfile": conf}, "443")
+    ok(f"{label}: stopped before anything of Looking Glass is changed, with both ports and the way out; the next run offers the earlier port",
+       rc == 1 and "STOPPED Nothing of Looking Glass was changed" in out and "on port 8443, and you chose port 443" in out and "LG_PORT=8443 in an answers file" in out
+       and "caddy_front.sh remove" in out and "NEXT 8443" in out and "WENT ON" not in out and "ROOT" not in out, (rc, out))
+for label, port, files in (("the same port", "8443", {**HERE_ENV, "Caddyfile": OURS % 5000}), ("no Caddy in front", "443", HERE_ENV), ("no port for others", "", {**HERE_ENV, "Caddyfile": OURS % 5000}),
+                           ("another installation's Caddy (caddy_front.sh refuses it itself)", "443", {**HERE_ENV, "Caddyfile": OURS % 5007})):
+    out, rc, _ = run(PORT, files, port)
+    ok(f"{label}: it goes on", rc == 0 and out == "WENT ON\nNEXT none\n", (rc, out))
+out, rc, _ = run(UNREAD + PORT.replace("' EXIT\n", "; chmod 600 \"$T/Caddyfile\"' EXIT\n"), {**HERE_ENV, "Caddyfile": OURS % 5000}, "443")
+ok("a Caddyfile that cannot be read: it goes on, and caddy_front.sh decides", rc == 0 and out == "WENT ON\nNEXT none\n", (rc, out))
+out, rc, _ = run(LIB + "fw_kept() { printf 'local\\nnetworks \\n'; }\ncaddy_stop() { :; }\nKEEP_PF_ENV=yes\n" + ANSWERS + "PUBLIC_PORT=443\nkept_local; caddy_port\n" + SHOW,
+                 {**HERE_ENV, "Caddyfile": OURS % 5000})
+ok("a kept platform/.env that says only this computer, and another port: the port for others is gone first, so it goes on", rc == 0 and "PORT none 443 none" in out, (rc, out))
+ok("install.sh asks it before the summary, once the kept settings have had their say", inst.count("then kept_local; caddy_port; fi\n") == 1)
 
 print("platform/.env kept, and Caddy comes in front")
 CALL = LIB + "KEPT_LOCAL=; TRUST_NOTE=; PUBLIC_PORT=8443; LG_PORT=5000; HTTPS=selfsigned\ntrust_kept\n" + SHOW
@@ -300,7 +320,7 @@ exec(compile(code, "asked", "exec"), {"__name__": "__main__"})
 '''
 WATCHED = ('mkdir -p "$PF_DIR/.venv/bin"; export WATCHED="$T/watched"\n'
            "printf '#!/bin/sh\\nexec \"%s\" -I -X pycache_prefix=/dev/null/looking-glass-no-pycache \"%s\" \"$@\"\\n' \"$1\" \"$T/watch.py\" > \"$PF_DIR/.venv/bin/python\"\n"
-           'chmod 700 "$PF_DIR/.venv/bin/python"; for m in security reqjson switches; do ln -s "$2/$m.py" "$PF_DIR/$m.py"; done\n'
+           'chmod 700 "$PF_DIR/.venv/bin/python"; for m in security reqjson stored_text switches; do ln -s "$2/$m.py" "$PF_DIR/$m.py"; done\n'
            'before="$(find "$PF_DIR" | sort)"\nleft() { [ "$(find "$PF_DIR" | sort)" = "$before" ] && echo "SAME FILES"; }\n')
 OWN_LOOKUPS = {f"LOOKUP {os.uname().nodename}", "PROGRAM hostname -I"}   # security._own_names: this computer's own names
 for label, kept, stops in (("it goes on", "ALLOWED_HOSTS=old.example.org,new.example.org\n", False), ("it stops", "ALLOWED_HOSTS=old.example.org\n", True)):
@@ -321,7 +341,7 @@ TLS = ('mkdir -p "$PF_DIR/data/tls" "$T/bin"; cp "$1" "$PF_DIR/net_drift.py"; cd
        'signed() { openssl req -x509 $EC -days 9 -keyout ca.key -out ca.pem -subj "/CN=Made-up CA" 2>/dev/null\n'
        '  openssl req $EC -keyout key.pem -out req.pem -subj /CN=lg -addext "subjectAltName=$1" 2>/dev/null\n'
        '  openssl x509 -req -in req.pem -CA ca.pem -CAkey ca.key -CAcreateserial -days 9 -copy_extensions copy -out cert.pem 2>/dev/null; }\n')
-PLAN = (LIB + "gauge() { :; }\n" + "".join(fn(n) for n in ("tls_names", "tls_self", "tls_good", "tls_bought", "tls_plan")) + "HTTPS=selfsigned; PUBLIC_PORT=8443\n")
+PLAN = (LIB + 'gauge() { :; }\nINTERACTIVE="${INTERACTIVE:-1}"; ASSUME_YES="${ASSUME_YES:-0}"; declare -p ANS >/dev/null 2>&1 || declare -A ANS=()\n' + "".join(fn(n) for n in ("tls_names", "tls_self", "tls_good", "tls_bought", "tls_plan")) + "HTTPS=selfsigned; PUBLIC_PORT=8443\n")
 STEP74 = cut(inst, r'(?ms)^  if \[\[ "\$HTTPS" = selfsigned \]\].*?^  fi$', "the certificate's step")
 END = 'tls_plan\n' + STEP74 + 'echo "KEEP $TLS_KEEP SAY $TLS_SAY"; tls_self "$PF_DIR/data/tls/cert.pem" && echo "BY ITSELF"; echo "THE END"\n'
 MINE, NAME = "DNS:localhost,IP:127.0.0.1,DNS:lg-host,IP:192.0.2.10,DNS:lookingglass.example.internal", "lookingglass.example.internal"
@@ -350,6 +370,8 @@ COPY = 'cmp -s "$T/cert.pem" "$PF_DIR"/data/tls/previous-*/cert.pem && echo "COP
 MAKE = {"platform/deploy/make_tls_cert.sh": read("deploy/make_tls_cert.sh").replace("/etc/caddy/", "no-caddy/")}
 for label, then, keep in (
         ("bought, and installed by install_cert.py", "", False),
+        ("bought, with nobody asked (--yes)", "ASSUME_YES=1\n", True), ("bought, with nobody asked (no terminal)", "INTERACTIVE=0\n", True),
+        ("bought, with nobody asked (the answer from a file)", "declare -A ANS=([HTTPS]=selfsigned)\n", True),
         ("copied in by hand over a bought one, whose note is still there", f'signed "DNS:{NAME}"\n', True),
         ("the note is no JSON", "echo nonsense > meta.json\n", True),
         ("the note is JSON, but no note", "echo '[\"fingerprint\"]' > meta.json\n", True),
@@ -360,7 +382,8 @@ for label, then, keep in (
     said = (re.findall(r"(?m)^KEEP (.*)$", out) or [""])[0]
     if keep:
         ok(f"a CA's certificate, {label}: it stays, and the summary says so", rc == 0 and "NOTED" in out and "ALL READ" in out and said.startswith("yes SAY ")
-           and "is kept (for " in said and "BY ITSELF" not in out and "COPY THERE" not in out, (rc, out))
+           and "is kept (for " in said and "BY ITSELF" not in out and "COPY THERE" not in out
+           and ("as nobody was asked" in said) == ("nobody asked" in label), (rc, out))
     else:
         ok(f"a CA's certificate, {label}: a self-signed one is made, the summary says replaced and where the copy is, and it is there", rc == 0 and "NOTED" in out
            and "ALL READ" in out and said.startswith("no SAY replaced: ") and "platform/data/tls/previous-" in said and "BY ITSELF" in out and "COPY THERE" in out, (rc, out))
@@ -428,6 +451,15 @@ said = [shlex.split(ln.strip().strip("()")) for ln in out.splitlines() if ln.sta
 ok("a unit name with a backslash: a shell reads the printed commands as exactly those units", rc == 1 and len(said) == 2
    and [x[x.index("--") + 1:] for x in said] == [[f"{ODD}-backup.timer", f"{ODD}.service"]] * 2, (rc, out))
 ok("install.sh offers the name the service has, and asks this as soon as it is answered", '"$(lg_service)" v_service; SERVICE_NAME="$REPLY"\n  one_service "$SERVICE_NAME"\n' in inst)
+
+# OpenSSH 8.1 or later, read from what ssh -V says (a stand-in ssh; the numbers are compared as numbers)
+SSH = fn("openssh_ok").replace("/usr/bin/", "$T/")
+for said, version, good in (("OpenSSH_7.9p1 Debian-10", "7.9", 1), ("OpenSSH_8.0p1", "8.0", 1), ("OpenSSH_8.1p1", "8.1", 0),
+                            ("OpenSSH_8.09p1", "8.09", 0), ("OpenSSH_8.10p1", "8.10", 0), ("OpenSSH_9.0p1", "9.0", 0),
+                            ("OpenSSH_10.2p1 Ubuntu-2", "10.2", 0), ("no such program", "none", 1)):
+    out, rc, _ = run('chmod 700 "$T/ssh" "$T/ssh-keygen"\n' + SSH + "openssh_ok || exit 1\n",      # as install.sh asks: never bare
+                     {"ssh": f"#!/bin/sh\necho '{said}, OpenSSL' >&2\n", "ssh-keygen": "#!/bin/sh\n"})
+    ok(f"ssh says {said}: {'good' if good == 0 else 'refused'}, version {version}", (out, rc) == (version, good), (rc, out))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed")
 sys.exit(1 if fails else 0)

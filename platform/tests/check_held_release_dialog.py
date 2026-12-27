@@ -64,7 +64,7 @@ const names = (h) => (h.names || []).map((n) => n.file).join(", ") || `${h.files
 const api = async (url, body) => { sent = { url, body }; return { note: "" }; };
 globalThis.confirm = () => { confirmed++; return true; };
 let answer = false;
-globalThis.window = { LGConfirmList: { open: async (o) => { asked.push(o); return answer; } }, LGLoader: { errorText: (e) => String(e) } };
+globalThis.window = { LGConfirmList: { open: async (o) => { asked.push(o); return answer; } }, LGLoader: { errorText: (e) => String(e) }, LGShare: { count: (n, one) => `${n} ${one}${n === 1 ? "" : "s"}` } };
 """ % json.dumps(held_rows) + h.group(0) + r"""
 (async () => {
   await handler(); const cancelSent = sent;
@@ -87,6 +87,7 @@ globalThis.window = { LGConfirmList: { open: async (o) => { asked.push(o); retur
             ok("the title gives the count of reports", "these 2 held-back reports" in o.get("title", ""), o.get("title"))
             rows = o.get("rows") or []
             ok("one row per file name (3: two files and one report without a named file)", len(rows) == 3, [x.get("title", "")[:40] for x in rows])
+            ok("a report without a named file: '1 file', never 'file(s)'", rows[-1:] and rows[-1]["title"] == "1 file", rows[-1:])
             ok("every name is cut to 120 characters, saying how many more", all(len(x["title"]) <= 120 + 30 for x in rows)
                and any(x["title"].endswith(f"[{len(LONG) - 120} more characters]") for x in rows), [len(x["title"]) for x in rows])
             ok("the file that is not a Shadowserver report name is marked in its row", any(x["sub"].startswith("NOT a Shadowserver report name") for x in rows), rows)

@@ -167,6 +167,89 @@ def _downloads():
 
 attempt("7-2 the report routes with format=pdf", _downloads)
 
+def _words():
+    """What the two routes give the PDF for a made-up selection (2026-12-24)."""
+    import report_downloads as RD
+    ips = [{"ip": f"192.0.2.{i}", "issues": iss, "followup": fu, "services": ["R"], "events": 5} for i, iss, fu in (
+        (1, ["A", "B", "C"], ["3 issues", "critical"]), (2, ["CVE-2099-0001", "A"], ["2 issues"]), (3, ["A"], ["issue", "critical"]))]
+    named = [{"name": "Only listed", "events": 4, "hosts": 3}, {"name": "Possible CVE-2099-0002", "events": 1, "hosts": 1}]
+    click = "Every issue in this selection; click one to analyse it."
+    drill = {"ip": {"rows": ips, "row_kind": "ip", "columns": [["ip", "Host IP"], ["followup", "Follow-up"]], "title": "T", "metric": "multi",
+                    "intro": "Two hosts. Filter the view shows these hosts with all their reports."},
+             "issue": {"rows": named, "row_kind": "issue", "columns": [["name", "Issue"]], "title": "T", "metric": "issues", "intro": click}}
+    views = {"svc_insight": {"breakdowns": {"region": [{"value": "Unknown region", "count": 1}, {"value": "A", "count": 2}]}, "regions": 1, "day": "2026-12-23"},
+             "api_insight": {"breakdowns": {}, "as_of": "2026-12-23T10:00:00Z"}, "svc_glossary": {"reports": []},
+             "api_insight_drill": {"rows": [{"ip": "192.0.2.1", "infections": ["x"]}], "row_kind": "src_ip", "columns": [["ip", "Host IP"]], "title": "T", "metric": "hosts"}}
+    specs = []
+    fake = types.SimpleNamespace(
+        AUTH={"has_perm": lambda p: True, "audit": types.SimpleNamespace(add=lambda *a, **k: None)}, malpedia=types.SimpleNamespace(enabled=False),
+        request=types.SimpleNamespace(args={"all": "1"}), jsonify=lambda **k: k, _view_json=lambda n: (views[n], None), _short=lambda x: "s",
+        _bd_rows=RD._bd_rows, _pdf_rows=RD._pdf_rows, _pdf_label=lambda: "Selection", _file_base=RD._file_base, attack_map=types.SimpleNamespace(ids_text=str),
+        g=types.SimpleNamespace(user={"user": "someone"}), _scope_text=lambda: "Test", is_demo=lambda: False, SOURCES_TEXT=RD.SOURCES_TEXT,
+        _report_response=lambda *a: a, _enrich_names=lambda o: ({"x": {"title": "No source knows this name", "nosource": True}}, {}, ""),
+        issues_resolve=lambda names, budget=0: {n: {"kind": "cve", "exploited": True} if n.startswith("CVE-") else {"kind": "issue"} for n in names},
+        Counter=__import__("collections").Counter, registry=types.SimpleNamespace(get=lambda: []), _report_def=lambda n: {})
+    keep = RD._A, RP.build, RD._people
+    try:
+        RD._A, RP.build = fake, lambda spec: specs.append(spec) or b"%PDF-1.4"
+        RD._people = types.SimpleNamespace(signed_by=lambda u: "Person")
+        for kind in ("ip", "issue"):
+            views["svc_drill"] = drill[kind]
+            RD.api_svc_report_pdf()
+        RD.api_insight_report_pdf()
+    finally:
+        RD._A, RP.build, RD._people = keep
+    by_ip, by_issue, comms = specs
+    ok("Priorities: a host with an actively exploited CVE comes before one with more issues, and the PDF says so",
+       [r[0] for r in by_ip["priorities"][1]] == ["192.0.2.2", "192.0.2.1", "192.0.2.3"] and "actively exploited CVEs first" in (by_ip.get("priorities_intro") or ""),
+       [r[0] for r in by_ip["priorities"][1]])
+    ok("follow-up marks in words: '1 issue', 'critical records', in Priorities and in the list",
+       by_ip["priorities"][1][2][1] == "1 issue; critical records" == by_ip["rows"][2]["followup"], (by_ip["priorities"][1][2][1], by_ip["rows"][2]["followup"]))
+    ok("the introduction names no button or row to click", by_ip["intro"] == "Two hosts." and by_issue["intro"] == "Every issue in this selection.",
+       (by_ip["intro"], by_issue["intro"]))
+    tiles = [w for _v, w in by_ip["kpis"] + comms["kpis"]]
+    ok("tiles counted over the whole day say so; the regions tile names what it leaves out",
+       tiles.count("hosts in several reports (whole day)") == 2 and "hosts with several issues (whole day)" in tiles
+       and "hosts with several infections (whole day)" in tiles and "regions (without Unknown region)" in tiles, tiles)
+    ok("the Issues report: an issue outside the top list with its own records and hosts, never 'on 1 listed entry'",
+       by_issue["enrichment_stats"]["Only listed"] == "4 records on 3 hosts", by_issue["enrichment_stats"])
+    ok("a 'Possible CVE' was not looked up, and the note says so", by_issue["enrichment_note"].endswith(" with their references. An issue named Possible CVE-... is one of these.")
+       and "Possible CVE" not in by_ip["enrichment_note"], by_issue["enrichment_note"])
+    ok("where Malpedia is not set up, nothing says it was asked", not any("Malpedia (Fraunhofer" in s for s in comms["sources"])
+       and not any("in Malpedia" in s for s in comms["summary_points"]), (comms["sources"], comms["summary_points"]))
+    told = " ".join(RD.SOURCES_TEXT)
+    ok("the sources promise a researcher's name only where it is known, and speak of the report day", "where it is known, the name of the researcher" in told and "replay" not in told, told)
+
+
+attempt("the words of the downloads (2026-12-24)", _words)
+
+ORDER = """
+import sys, types, collections
+sys.path.insert(0, sys.argv[1])
+import report_downloads as RD
+class Told(Exception): pass
+def ask(names, budget=0): raise Told(names)
+rows = [{"ip": "192.0.2.1", "issues": ["issue %d" % i for i in range(120)]}]
+views = {"svc_insight": {"breakdowns": {}}, "svc_drill": {"rows": rows, "row_kind": "ip"}, "svc_glossary": {}}
+RD._A = types.SimpleNamespace(AUTH={"has_perm": lambda p: True}, request=types.SimpleNamespace(args={"all": "1"}), _view_json=lambda n: (views[n], None),
+                              issues_resolve=ask, Counter=collections.Counter, _bd_rows=RD._bd_rows)
+try:
+    RD.api_svc_report_pdf()
+except Told as e:
+    print("|".join(e.args[0]))
+"""
+
+
+def _order():
+    import subprocess
+    got = [subprocess.run([sys.executable, "-c", ORDER, ROOT], env={**os.environ, "PYTHONHASHSEED": s}, capture_output=True, text=True, timeout=60) for s in ("1", "2")]
+    lists = [r.stdout.strip() for r in got]
+    ok("80 of 120 issues with equal counts: the same ones, in the same order, in every process", lists[0].count("|") == 79 and lists[0] == lists[1],
+       [s[:120] for s in lists] + [r.stderr[-200:] for r in got])
+
+
+attempt("the order of issues with equal counts (2026-12-24)", _order)
+
 # ------------------------------------------------------------------------------------------------------- 7-4, 7-12
 print("7-4 / 7-12: the services day (services.py)")
 import services as SV  # noqa: E402
@@ -285,7 +368,7 @@ def _retest_exit(fails_, skips_):
     tree = ast.parse(open(path, encoding="utf-8").read())
     body = tree.body
     last_try = max(i for i, s in enumerate(body) if isinstance(s, ast.Try))
-    keep = [s for s in body if isinstance(s, ast.FunctionDef) and s.name == "verdict"] + body[last_try + 1:]
+    keep = [s for s in body if isinstance(s, ast.FunctionDef) and s.name in ("verdict", "only_waiting")] + body[last_try + 1:]
     out, code = [], [None]
 
     class _Exit(Exception):
@@ -294,7 +377,7 @@ def _retest_exit(fails_, skips_):
     def _exit(c=0):
         code[0] = c
         raise _Exit()
-    ns = {"fails": fails_, "SKIPS": list(skips_), "sys": types.SimpleNamespace(exit=_exit), "print": lambda *a, **k: out.append(" ".join(map(str, a)))}
+    ns = {"fails": fails_, "SKIPS": list(skips_), "WAITING": list(skips_), "no_reports": lambda: True, "sys": types.SimpleNamespace(exit=_exit), "print": lambda *a, **k: out.append(" ".join(map(str, a)))}
     try:
         exec(compile(ast.Module(body=keep, type_ignores=[]), path, "exec"), ns)  # nosec B102  # the project's own file
     except _Exit:

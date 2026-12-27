@@ -9,6 +9,7 @@ never sent in clear over the network.
 
 The bind address stays on the command line of the service (deploy/looking-glass.service.template); see docs/INSTALLATION.md.
 """
+import logging
 import os
 
 _d = os.path.dirname(os.path.abspath(__file__))
@@ -24,8 +25,7 @@ try:
     import config_page as _config_page
     _config_page.apply(_d)
 except Exception as _e:                  # noqa: BLE001
-    import logging as _logging
-    _logging.getLogger("looking-glass").error(
+    logging.getLogger("looking-glass").error(
         "ERROR: Settings → Configuration NOT applied at start (%s: %s). The service runs on .env and the defaults; the "
         "values kept on that page (data/config.json) are NOT in use. Fix the cause and restart (docs/CONFIGURATION.md).",
         type(_e).__name__, _e)
@@ -88,7 +88,7 @@ def _neutral_bad_request():
         def write_error(sock, status_int, reason, mesg):
             words = " ".join(str(reason or "Bad Request").split())[:40] or "Bad Request"
             body = (f"<!doctype html><meta charset=\"utf-8\"><title>{words}</title>"
-                    f"<p style=\"font-family:sans-serif\">{words}.</p>").encode("utf-8")
+                    f"<p><font face=\"sans-serif\">{words}.</font></p>").encode("utf-8")
             head = (f"HTTP/1.1 {int(status_int)} {words}\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\n"
                     f"Content-Length: {len(body)}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
                     "Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\nCache-Control: no-store\r\n\r\n")
@@ -100,6 +100,16 @@ def _neutral_bad_request():
 
 
 _neutral_bad_request()
+
+
+# A log file set by hand (--error-logfile) lost every line that names a file whose name is not text. The name is written in
+# plain characters, as in the journal, also after the file is opened again.
+def _keep_every_line(handlers):
+    for h in handlers:
+        if isinstance(h, logging.FileHandler):
+            h.errors = "backslashreplace"
+            if h.stream:
+                h.stream.reconfigure(errors=h.errors)
 
 
 # One worker process, always (review 2026-11-15). Sessions, the failed-sign-in counters, the sign-in steps and the days
@@ -122,3 +132,4 @@ def on_starting(server):
                "requests would clear the sign-in limits, and anyone can send requests. Leave it unset (gunicorn.conf.py).")
         server.log.error(msg)
         raise SystemExit(msg)
+    _keep_every_line(getattr(getattr(server.log, "error_log", None), "handlers", ()))

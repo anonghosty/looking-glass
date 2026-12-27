@@ -61,7 +61,7 @@ BUNDLED = (
      "served": "inlined into the two-step set-up page, never served as a file before sign-in",
      "licence_file": "static/js/vendor/qrcode-generator-1.4.4.LICENSE.txt"},
 )
-HEAD_RX = re.compile(r"^## (.+?)\s*$", re.M)
+HEAD_RX = re.compile(r"^## (.*\S|.)", re.M)          # the heading up to its last letter
 DATED_RX = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?: \((\d+)\))?$")
 REQ_RX = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)")
 HASH_RX = re.compile(r"--hash=sha256:([0-9a-fA-F]{64})\b")
@@ -166,6 +166,12 @@ def parse_actions(paths):
     return found
 
 
+def unread_versions(actions):
+    """parse_actions' actions whose version its comment does not give: said, never left out in silence."""
+    return [f"{what}@{commit}: no version read from its comment, listed by its commit (write the tag alone: # v1.2.3)"
+            for (what, commit), tag in sorted(actions.items()) if tag is None]
+
+
 def release_of(changelog, version=None, date=None):
     """(version, YYYY-MM-DD) from the first heading of the changelog: '2026-11-21 (3)' -> ('2026.11.21.3', '2026-11-21').
     An 'Unreleased' heading gives 'unreleased' and the date of the newest dated heading."""
@@ -255,7 +261,7 @@ def build(inp, version=None, date=None):
     for b in bundled:
         bid = spdx_id("File", "platform", b["name"], b["version"])
         packages.append(_package(bid, b["name"], b["version"], "FILE",
-                                 f"Shipped as platform/{b['file']} ({b['from']}); {b.get('served', 'served to signed-in users only')}. "
+                                 f"Shipped as platform/{b['file']} ({b['from']}); {b.get('served', 'served by the platform to signed-in users only, and by the documentation site')}. "
                                  f"The checksum is the sha256 of the shipped file; "
                                  f"{b.get('licence_file', 'static/fonts/LICENSES.txt')} holds the licence.",
                                  purl=b["purl"], download=b["download"], checksums=[b["sha256"]],
@@ -328,6 +334,8 @@ def main():
     ap.add_argument("--date", default=None)
     a = ap.parse_args()
     try:
+        for said in unread_versions(parse_actions(inputs(a.root, a.pipeline)["workflows"])):
+            print(f"make_sbom: {said}", file=sys.stderr)
         if a.out:
             doc = write(a.root, a.out, a.version, a.date, a.pipeline)
             comp, actions = summary(doc)

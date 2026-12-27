@@ -112,11 +112,16 @@ try:
     print("Moving it on")
     st, d = call("/api/findings/1/status", MGMT, "POST", {"status": "analyst", "comment": "x"}, role="management", user=f"{RUN}-management")
     ok("a hand-over without the analyst it goes to is refused", st == 400)
-    st, d = call("/api/findings/1/status", MGMT, "POST", {"status": "analyst", "comment": "Rising in the north: pull the devices.", "to": f"{RUN}-analyst"},
+    seen = call("/api/findings", MGMT, role="management", user=f"{RUN}-management")[1]["findings"][0].get("rev")
+    st, d = call("/api/findings/1/status", MGMT, "POST", {"status": "analyst", "comment": "Rising in the north: pull the devices.", "to": f"{RUN}-analyst", "rev": seen},
                  role="management", user=f"{RUN}-management")
     ok("management moves it to the analyst they name, with a comment", st == 200 and d["finding"]["status"] == "analyst"
        and d["finding"]["history"][-1]["comment"].startswith("Rising")
        and d["finding"]["history"][-1]["to"] == __import__("people").person_label(f"{RUN}-analyst"))
+    for old_view in (seen, "1", True):
+        st, d = call("/api/findings/1/status", MGMT, "POST", {"status": "closed", "comment": "from an old view", "rev": old_view}, role="management", user=f"{RUN}-management")
+        ok(f"a change made on what was seen before that ({old_view!r}) is refused (409), nothing is written", st == 409 and "changed meanwhile" in d.get("error", "")
+           and A.FINDINGS.get("1")["status"] == "analyst" and len(A.FINDINGS.get("1")["history"]) == 2, f"{st} {d.get('error', '')}")
     st, d = call("/api/findings", ANALYST, role="analyst", user=f"{RUN}-analyst")
     ok("…who now sees it, with its whole trail", st == 200 and d["findings"] and len(d["findings"][0]["history"]) == 2 and len(d["findings"][0]["channel"]) == 3)
     # moving by hand is management's (finding_rules.py, external review 2026-11-11)

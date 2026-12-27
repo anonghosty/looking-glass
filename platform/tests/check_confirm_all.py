@@ -34,6 +34,7 @@ FIX = os.path.join(HERE, "fixtures", "attack_map")
 
 import advisory_attack as AA  # noqa: E402
 import attack_map as AM  # noqa: E402
+import much_viewed  # noqa: E402
 import offline_names as ON  # noqa: E402
 
 fails, checks = [], 0
@@ -179,8 +180,12 @@ try:
         try:
             # the organisation the finding's kept devices are in, as the advisory page offers it
             NET = organisation(A)
+            counted = set()
+            much_viewed.saw_ips = lambda ips, masked: counted.update(ips)         # what the count of viewed hosts is given
             st, j = call("/api/advisory/1/net", ADVP, "POST", {"network": NET, "subject": "Fixture", "description": "d", "actions": "a",
                                                                "recipients": ["Team A"]}, user=f"{RUN}-advisor", role="advisor")
+            ok("every device of the advisory's answer is counted as viewed", bool(counted)
+               and counted == {d["ip"] for d in j["advisory"].get("devices") or []}, counted)
             att = j["advisory"]["attack"]
             pend = [t["key"] for t in att["pending"]]
             ok("the advisory has suggested techniques waiting", st == 200 and len(pend) >= 3, pend)

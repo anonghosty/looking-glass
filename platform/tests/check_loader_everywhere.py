@@ -61,6 +61,28 @@ ok("LGLoader.go to a place on this page opens the page again there, never showin
 ok("…Back to a page the browser kept: the leaving logo is taken down (pageshow, persisted)",
    'addEventListener("pageshow"' in loader and "e.persisted" in loader and 'classList.remove("on", "leaving", "lg-quick")' in loader)
 
+# window.lgWhole (whole dates and CVE numbers) is loader.js's: a page whose scripts call it, its own or through a part it takes in, loads loader.js
+pages = {f: read(os.path.join(TDIR, f)) for f in sorted(os.listdir(TDIR)) if f.endswith(".html")}
+whole = [f for f in sorted(os.listdir(JDIR)) if f.endswith(".js") and f != "loader.js" and "window.lgWhole(" in read(os.path.join(JDIR, f))]
+
+
+def calls_whole(name):
+    return any(f"js/{f}'" in pages[name] for f in whole) or any(calls_whole(p) for p in re.findall(r'include "([\w.]+)"', pages[name]))
+
+
+callers = [p for p in pages if p[0] != "_" and calls_whole(p)]
+ok(f"the {len(callers)} pages whose scripts call lgWhole ({len(whole)} scripts) load loader.js", len(callers) > 2 and all("js/loader.js'" in pages[p] for p in callers), [p for p in callers if "js/loader.js'" not in pages[p]])
+# window.lgPort (an address and its port) too: the event lists call it while a row is built, so loader.js comes first on their pages
+rows = {"app.js": '= window.lgPort(el("span", "ip", shown));', "services.js": '= window.lgPort(el("span", "ip", ipTxt));'}
+ok("both event lists write an address through lgPort", "window.lgPort = " in loader and all(read(os.path.join(JDIR, f)).count(line) == 1 for f, line in rows.items()))
+# window.lgBreak (places to break a mail or IPv6 address) too
+breaks = [f for f in sorted(os.listdir(JDIR)) if f.endswith(".js") and f != "loader.js" and "window.lgBreak(" in read(os.path.join(JDIR, f))]
+on = {f: [p for p in pages if f"js/{f}'" in pages[p]] for f in breaks}
+ok(f"the scripts that call lgBreak ({len(breaks)}) stand after loader.js on every page that has them", "window.lgBreak = " in loader and len(breaks) > 1
+   and all(on.values()) and all(-1 < pages[p].find("js/loader.js'") < pages[p].find(f"js/{f}'") for f in breaks for p in on[f]), on)
+lists = [(p, f) for p in pages for f in rows if f"js/{f}'" in pages[p]]
+ok("…and loader.js comes before them on their pages", {f for _, f in lists} == set(rows) and all(-1 < pages[p].find("js/loader.js') }}\"></script>") < pages[p].find(f"js/{f}'") for p, f in lists), lists)
+
 print("2. No page script switches pages without the loader")
 FALLBACK = re.compile(r"if \(window\.LGLoader\)")
 SWITCH = re.compile(r"location\.(?:href\s*=(?!=)|(?:assign|replace)\s*\()")

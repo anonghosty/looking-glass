@@ -391,6 +391,12 @@ try:
        and j.get("total") == 6 and j.get("hosts") == 2 and j.get("regular_beacons", 0) >= 1 and j.get("peak_hour") is not None, j.get("total"))
     ok("…plain-language findings, the other reports of its hosts among them",
        any("1 of these hosts also appears in other reports" in s for s in j.get("insights", [])), j.get("insights"))
+    said = {k: " ".join((c.get("/api/insight", query_string={"kind": k, "value": v}, headers=R).json or {}).get("insights", []))
+            for k, v in (("src_asn", "64500"), ("source", SRC_A["name"]))}
+    ok("…a network's own reports are not \"other\" reports: a host in two of them is in more than one report", "other reports" not in said["src_asn"]
+       and "1 of these hosts appears in more than one report on the same day, most often in" in said["src_asn"], said["src_asn"])
+    ok("…NEGATIVE: a report's host that is in another report too, and only that other one is named",
+       "1 of these hosts also appears in other reports on the same day, most often in Honeypot brute force (1)." in said["source"], said["source"])
     # both reports of one class: what is said of hosts whose reports are all of one kind, for one host and for two
     was = ENTRIES[1]["class"], A.store.get
     try:
@@ -406,6 +412,19 @@ try:
                and f"{start_} in reports of one kind of activity only (for example two sinkhole reports), which can mean several infections on the same device." in said, said)
     finally:
         ENTRIES[1]["class"], A.store.get = was
+    # an event without an address, in both reports: no host, and no answer that fails for it
+    noip = [dict(next(e for e in EVENTS if e["source"] == s["name"]), id=f"cov-no-ip-{s['name']}", src_ip="") for s in (SRC_A, SRC_B)]
+    try:
+        with_empty = A.Day(START, sorted([*EVENTS, *noip], key=lambda e: e["_t"]))
+        with_empty.per_source, with_empty.by_src, with_empty.raw_total = DAY.per_source, {}, len(EVENTS) + 2
+        with_empty.gen, with_empty.settings_version = DAY.gen, DAY.settings_version
+        A.store.get = lambda dt=None: with_empty
+        r = [c.get("/api/insight", query_string={"kind": k, "value": v}, headers=R) for k, v in (("source", SRC_A["name"]), ("src_asn", "64500"))]
+    finally:
+        A.store.get = was[1]
+    ok("…events without an address in two reports: answered, and none of them is counted as a host in other reports", [x.status_code for x in r] == [200, 200]
+       and "1 of these hosts also appears in other reports" in " ".join(r[0].json["insights"]) and "1 of these hosts appears in more than one report" in " ".join(r[1].json["insights"]),
+       [x.status_code for x in r])
     ok("an unknown kind: 400", c.get("/api/insight?kind=nope", headers=R).status_code == 400)
     for kind, value, want in (("source", SRC_A["name"], 9), ("src_ip", "192.0.2.1", 5), ("dst_port", "22", 2),
                               ("route", "KUMASI|GH>ASHBURN|US", None), ("dst_place", "ASHBURN|US", 11),
@@ -474,6 +493,28 @@ try:
         r = c.get("/api/svc/report", query_string={"metric": metric, "all": "1", "format": "pdf"}, headers=R)
         ok(f"services report ({metric}): a PDF with the issues explained", r.status_code == 200 and r.data[:5] == b"%PDF-",
            f"{r.status_code} {r.get_data(as_text=True)[:200] if r.status_code != 200 else ''}")
+    import reports_pdf
+    drawn, build = [], reports_pdf.build
+    reports_pdf.build = lambda spec: drawn.append(spec) or build(spec)
+    try:
+        for more in ({}, {"severity": "critical"}, {"label": "Made-up selection"}):
+            c.get("/api/svc/report", query_string={"metric": "hosts", "all": "1", "format": "pdf", **more}, headers=R)
+        c.get("/api/insight/report", query_string={"kind": "src_asn", "value": "64500", "metric": "hosts", "all": "1", "format": "pdf"}, headers=R)
+        names = A._enrich_names
+        A._enrich_names = lambda ordered: ({"examplebot": {"found": True, "name": "ExampleBot"}}, {}, "")
+        try:
+            c.get("/api/insight/report", query_string={"kind": "src_asn", "value": "64500", "metric": "hosts", "all": "1", "format": "pdf"}, headers=R)
+        finally:
+            A._enrich_names = names
+    finally:
+        reports_pdf.build = build
+    ok("services report asked for without its label: the selection in words, never \"Selection: Selection\"",
+       [s["selection"] for s in drawn[:3]] == ["The whole day", "A part of the day's records", "Made-up selection"], [s["selection"] for s in drawn])
+    points = " ".join(drawn[3]["summary_points"])
+    ok("a network's PDF says of its hosts what its page says: in more than one report", "1 of these hosts appears in more than one report" in points
+       and "other reports" not in points, points)
+    ok("one name explained, a malware family: said in the singular", "Of the 1 infection / category explained in this report, 1 is a malware family in Malpedia" in " ".join(drawn[4]["summary_points"]),
+       [p for p in drawn[4]["summary_points"] if "explained in this report" in p])
     ok("…needs export, and all=1", pa.get("/api/svc/report?all=1", headers=pr).status_code == 403
        and c.get("/api/svc/report", headers=R).status_code == 400)
     r = c.get("/api/svc/report", query_string={"metric": "nope", "all": "1"}, headers=R)

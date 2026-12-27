@@ -169,7 +169,7 @@ G = lg_inproc.guard(tmp, "check_every_route")
 rules = sorted((r for r in A.app.url_map.iter_rules() if r.endpoint != "static"), key=lambda r: r.rule)
 PARAM_RX = re.compile(r"<(?:[^:>]+:)?([^>]+)>")
 fails, seen_fail, stats, slow = [], set(), {"requests": 0, "db": 0, "write stop": 0, "pairs": 0}, []
-STOPPED = set()                                      # routes that reached a refused write (not followed past it)
+STOPPED = {}                                         # {route: the steps refused there}: not followed past them
 LAST = {"type": ""}                                  # the content type of the last answer
 
 
@@ -188,6 +188,16 @@ def call(c, m, url, csrf, body):
     return c.open(url, method=m, headers=h, **body)
 
 
+def step(what):
+    """A refused step in words: a write by its file, from the platform folder."""
+    return "write " + os.path.relpath(what[6:], PLAT) if what.startswith("write /") else what
+
+
+def stopped(m, rule, n_ref):
+    """This route reached a refused write: the steps the guard refused since n_ref."""
+    STOPPED.setdefault(f"{m} {rule}", set()).update(map(step, G.refused[n_ref:]))
+
+
 def check(m, rule, who, label, c, csrf, url, body, sent_xss):
     del CAUGHT[:]
     n_ref = len(G.refused)
@@ -199,7 +209,7 @@ def check(m, rule, who, label, c, csrf, url, body, sent_xss):
     except BaseException as e:                       # noqa: BLE001 (propagated out of the app: always a failure)
         if from_guard(e):
             stats["write stop"] += 1
-            STOPPED.add(f"{m} {rule}")
+            stopped(m, rule, n_ref)
             return
         fail(m, rule, who, label, "raised", "raised out of the app: " + site(e))
         return
@@ -222,7 +232,7 @@ def check(m, rule, who, label, c, csrf, url, body, sent_xss):
             stats["not set up"] = stats.get("not set up", 0) + 1
         elif (exc is not None and from_guard(exc)) or (exc is None and len(G.refused) > n_ref):
             stats["write stop"] += 1
-            STOPPED.add(f"{m} {rule}")
+            stopped(m, rule, n_ref)
         else:
             fail(m, rule, who, label, r.status_code, site(exc) if exc else f"a {r.status_code} without an exception: {text[:100]!r}")
         return
@@ -322,8 +332,10 @@ print(f"\n{len(rules)} routes, {stats['pairs']} route/method/role pairs, {inputs
       f"({stats['requests']} answers; {stats['db']} answered 'no database', {stats.get('not set up', 0)} answered 'not set up', "
       f"{stats['write stop']} stopped at a refused write; "
       f"{len(set(G.refused))} distinct refused steps)")
-print(f"stopped at a refused write (checked up to that step only), {len(STOPPED)} route(s): {', '.join(sorted(STOPPED))}")
-print("refused steps: " + "; ".join(sorted({os.path.relpath(w[6:], PLAT) if w.startswith("write /") else w for w in G.refused})))
+print(f"stopped at a refused write (checked up to that step only), {len(STOPPED)} route(s):")
+for route, steps in sorted(STOPPED.items()):
+    print(f"  {route}: {'; '.join(sorted(steps)) or 'a step refused earlier'}")
+print("refused steps: " + "; ".join(sorted(set(map(step, G.refused)))))
 print("slowest: " + "; ".join(f"{d:.2f}s {w}" for d, w in slow[:5]))
 print(f"{len(fails)} failures ({len(seen_fail)} distinct) in {time.time() - T0:.0f}s" + ("" if fails else "; every route checks passed"))
 sys.stdout.flush(); sys.stderr.flush()

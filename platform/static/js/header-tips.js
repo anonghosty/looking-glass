@@ -12,7 +12,7 @@
     const a = (b.getAttribute("aria-label") || "").trim();
     if (a) return a;
     const t = (b.getAttribute("title") || b.dataset.lgTitle || "").trim();
-    if (t) return t.split(/(?<=[.:])\s/)[0].replace(/[.:]$/, "");
+    if (t) return t.split(/[.:]\s/)[0].replace(/[.:]$/, "");
     return (b.textContent || "").replace(/\s+/g, " ").trim();
   };
   function show(b) {

@@ -112,12 +112,14 @@ os.chmod(ENV_PATH, 0o600)
 print(".env now uses the read-only account. Reload: bash deploy/reload.sh")
 # the copy holds the administrator password: move it where only root can read it (the database pipeline's
 # store_mongo_admin.sh, next to the platform), or say what to do with it
-store = next((p for p in (os.path.join(ROOT, "..", d, "store_mongo_admin.sh") for d in ("database", "shadowserver"))
-              if os.path.isfile(p)), None)
+import service_unit  # noqa: E402  (deploy/service_unit.py: may the pipeline's code be started)
+store, why = service_unit.pipeline_code(os.path.abspath(ROOT), "store_mongo_admin.sh")
 if store and "--keep-copy" not in sys.argv[1:]:
     import subprocess
     if subprocess.run([store, COPY]).returncode == 0:
         sys.exit(0)
+if why:
+    print(f"The pipeline's store_mongo_admin.sh was not started: {why}.")
 print("The old copy env_backups/.env.before-readonly holds the administrator password. Move it off this server, or where")
 print("only root can read it (database/store_mongo_admin.sh .../platform/env_backups/.env.before-readonly), once "
       "everything works.")

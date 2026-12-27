@@ -17,20 +17,21 @@ KEEP = 200
 _LOCK = threading.Lock()
 
 
-def _rows(data_dir):
+def _rows(data_dir, file=FILE):
     try:
-        with open(os.path.join(data_dir, FILE), encoding="utf-8") as f:
+        with open(os.path.join(data_dir, file), encoding="utf-8") as f:
             return [{**r, "at": float(r["at"])} for r in json.load(f)["lifts"]]
     except (OSError, ValueError, KeyError, TypeError):
         return []
 
 
-def _recent(data_dir, now):
-    return [r for r in _rows(data_dir) if now - r["at"] < SHOW_S]
+def kept(data_dir, file, now):
+    """The rows of this file from the last 7 days (much_viewed.py keeps its own the same way)."""
+    return [r for r in _rows(data_dir, file) if now - r["at"] < SHOW_S]
 
 
-def _write(data_dir, rows):
-    path = os.path.join(data_dir, FILE)
+def _write(data_dir, rows, file=FILE):
+    path = os.path.join(data_dir, file)
     try:
         fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -40,20 +41,25 @@ def _write(data_dir, rows):
         pass
 
 
-def prune(data_dir, now=None):
-    """Take the lifts older than 7 days off the disk; nothing old: nothing written."""
+def prune(data_dir, now=None, file=FILE):
+    """Take the rows older than 7 days off the disk; nothing old: nothing written."""
     now = now or time.time()
     with _LOCK:
-        kept = _recent(data_dir, now)
-        if len(kept) < len(_rows(data_dir)):
-            _write(data_dir, kept)
+        rows = kept(data_dir, file, now)
+        if len(rows) < len(_rows(data_dir, file)):
+            _write(data_dir, rows, file)
+
+
+def keep(data_dir, file, row, now):
+    """One more row. A disk that cannot be written loses the bell only: the audit entry is made before this."""
+    with _LOCK:
+        _write(data_dir, [*kept(data_dir, file, now), row][-KEEP:], file)
 
 
 def note(data_dir, user, what, place, now=None):
-    """One lift. A disk that cannot be written loses the bell only: the audit entry is made before this."""
+    """One lift."""
     now = now or time.time()
-    with _LOCK:
-        _write(data_dir, [*_recent(data_dir, now), {"user": user, "what": what, "place": place, "at": now}][-KEEP:])
+    keep(data_dir, FILE, {"user": user, "what": what, "place": place, "at": now}, now)
 
 
 def _way_out(user, first, command):
@@ -72,4 +78,4 @@ def bell(data_dir, who, when, now, first, command):
              "text": (f"{who(r.get('user'))} lifted {r.get('what')} at {when(r['at'])}, from an address that was locked itself "
                       f"({r.get('place')}). If this was not them, someone else is using their open session: "
                       + _way_out(r.get("user"), first, command)),
-             "at": r["at"], "link": "/admin#locks", "perms": ("users",)} for r in _recent(data_dir, now)]
+             "at": r["at"], "link": "/admin#locks", "perms": ("users",)} for r in kept(data_dir, FILE, now)]

@@ -18,7 +18,8 @@ Fails on the old code. No server, no database, no network. Run: .venv/bin/python
 import builtins, importlib.util, io, json, logging, os, re, shutil, sys, tempfile, types
 from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(BASE))
+sys.path[:0] = [str(BASE), str(BASE / "tests")]
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 os.environ.setdefault("LG_QUIET", "1")
 from flask import Flask, g  # noqa: E402
 import auth  # noqa: E402
@@ -54,7 +55,7 @@ REDIRECTED = set()
 bad, via_read_env, scanned = [], set(), 0
 for p in sorted(BASE.rglob("*.py")):
     rel = p.relative_to(BASE).as_posix()
-    if rel.startswith(("tests/", ".venv/")) or "/site-packages/" in rel:
+    if rel.startswith(("tests/", ".venv/", "backups/")) or "/site-packages/" in rel:
         continue
     scanned += 1
     for n, ln in enumerate(p.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
@@ -93,7 +94,7 @@ tmp = Path(tempfile.mkdtemp(prefix="lg-secret-free-"))
 PIPE = tmp / "database"
 PIPE.mkdir()
 os.chmod(PIPE, 0o755)                             # open whatever the umask, as with two accounts: the copy's mode follows its folder
-for f in ("mail_auth.py", "worker_settings.py", "web_settings.py", "shared_files.py"):
+for f in ("mail_auth.py", "worker_settings.py", "web_settings.py", "shared_files.py", "trusted_place.py"):
     shutil.copy(src_dir / f, PIPE / f)
 (PIPE / "shadowserver_pipeline.py").write_text("# stand-in\n")
 DATA = tmp / "pipeline-data"                      # DATA_DIR: only the copy says where it is
@@ -271,6 +272,22 @@ try:
        and not list((PLAT / "pipeline_requests").glob("*.json")), f"{unl.status_code} {r_.status_code} {r_.json}")
     ok("pipeline_link: no copy is {} and has_settings False; data_dir falls back to the pipeline's folder",
        pipeline_link.settings(PIPE) == {} and not pipeline_link.has_settings(PIPE) and pipeline_link.data_dir(PIPE) == PIPE)
+    # shared/ there and closed to this account (the pipeline under another one); as root nothing is closed: no such row
+    if os.geteuid() != 0:
+        (PIPE / "shared").mkdir()
+        os.chmod(PIPE / "shared", 0)
+        try:
+            got = calls()
+            rel = c.post("/api/pipeline/release", json={"id": "x"})
+        finally:
+            os.chmod(PIPE / "shared", 0o700)
+            (PIPE / "shared").rmdir()
+        said = {n: str((x.json or {}).get("message") or (x.json or {}).get("error") or "") for n, x in got}
+        ok("shared/ closed to this account: every page says that it cannot be read, none fails",
+           all(x.status_code < 500 for _, x in got) and all("cannot read the pipeline's shared/ folder" in t for t in said.values()),
+           str([(n, x.status_code, said[n][:60]) for n, x in got]))
+        ok("…its list names no held report, so there is none to release: refused, no request made", rel.status_code == 404
+           and not list((PLAT / "pipeline_requests").glob("*.json")), f"{rel.status_code} {rel.json}")
     ENV.write_text(COPY_ENV)
     rc = WEB.main(["--env-file", str(ENV)])          # the update step writes it once (into shared/)
     # this check reads the pipeline without shared/ (pipeline_link's other way): the copy back beside .env

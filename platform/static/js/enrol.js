@@ -29,6 +29,15 @@
     const text = [...document.querySelectorAll(".auth-codes li")].map((li) => li.textContent).join("\n");
     try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; } catch { btn.textContent = "Select and copy the codes"; }
   });
+  // the set-up page opens at its heading: a digit typed or a code pasted there goes to the code's field, no click needed
+  const field = (e) => (e.target.matches?.("input, textarea, select") ? null : document.getElementById("e-code"));
+  document.addEventListener("keydown", (e) => {
+    if (/^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) field(e)?.focus();      // the digit then lands in it
+  });
+  document.addEventListener("paste", (e) => {
+    const to = field(e), code = (e.clipboardData?.getData("text") || "").replace(/\s/g, "");
+    if (to && /^\d{6}$/.test(code)) { e.preventDefault(); to.value = code; to.focus(); }
+  });
   addEventListener("pagehide", () => {
     for (const x of document.querySelectorAll(".auth-codes, .auth-key, #qr")) x.remove();
   });

@@ -106,7 +106,8 @@ def _at_rest(data_dir, pipeline_dir):
             # the pipeline's folder is out of the service's sight: the row the pipeline worked out (shared/storage.json)
             copies_row = pipeline_link.storage_row(pipeline_dir) or {
                 "what": "Report copies (the pipeline)", "path": "", "state": "unknown",
-                "detail": "the pipeline has not written it yet (shared/storage.json, after its next run)"}
+                "detail": pipeline_link.CANNOT_READ if pipeline_link.unreadable(pipeline_dir)
+                else "the pipeline has not written it yet (shared/storage.json, after its next run)"}
         elif pipeline_dir:                                # where the pipeline keeps its report copies (its DATA_DIR)
             penv = pipeline_link.settings(pipeline_dir)
             copies = os.path.join(os.path.expanduser(penv.get("DATA_DIR") or str(pipeline_dir)), "sorting_backup")

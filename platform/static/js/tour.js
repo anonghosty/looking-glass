@@ -109,8 +109,9 @@
     "/audit": [
       [".au-period", "Period", "7, 30 or 90 days, 12 months or chosen dates (UTC); every tab uses it."],
       ["#logOdd", "Suspicious", "On the Authentication tab: only what may need a look, each with its reasons. A right password whose sign-in has no recorded finish, many wrong tries on one account, or tries with names that do not exist. It only shows: nobody is blocked."],
-      [".au-tabs", "Tabs", "The overview, the audit log by kind, access review, who is signed in, the sender check, sign-up conflicts, data sent out, integrity and evidence, Trace a leak."],
+      [".au-tabs", "Tabs", "The overview, the audit log by kind (Data access also says who was shown unusually many hosts), access review, who is signed in, the sender check, sign-up conflicts, visitors, data sent out, integrity and evidence, Trace a leak."],
       ["#pane-signups", "Sign-up conflicts", "Sign-ups that made no account because the name or e-mail address already had one, from the audit log over the keeping time (SIGNUP_CONFLICT_KEEP_DAYS, 90 days by default): per day, the most in one hour, and each one with the account whose name was used and what was typed (full name, e-mail address, sign-in name). What was typed is kept that long and then removed; backups made earlier still hold older entries until those backups are removed. Your view of this list is in the audit log."],
+      ["#pane-visitors", "Visitors", "Who asked for what from outside, from Caddy's own log, and which addresses are worth a look, with the reason. It blocks nobody."],
       ["#pane-sender .sn-q-bar", "Not from Shadowserver", "E-mails not signed by Shadowserver are quarantined whatever the blocking setting and counted apart, with each sending domain; no report is taken from them. Quarantined e-mail (PDF or CSV) lists every quarantined e-mail of the period with its attachments' SHA-256 and a weak algorithm where it applies; each download is recorded."],
       ["#pane-sent", "Data sent out", "What went to the CSIRT's own OpenCTI and MISP in the period: each target as set up, then every send, retry, revocation and failure. Never raw rows, findings, notes, names or keys."],
       ["#ovBody", "Overview", "The figures and the control checks, mapped to NIST and CIS."],
@@ -122,6 +123,7 @@
       ["#usersFilter", "Show by status", "All, Active, Pending approval or Disabled, with how many of each."],
       ["#usersTable", "Users", "The accounts and their roles; approve people who signed up; Disable stops an account signing in (its data stays), Enable gives back the status it had; Reset passkeys when someone lost their devices."],
       ["#invBox", "Add a person", "A one-time sign-up link with a role, for a limited time."],
+      ["#decoys", "Decoy names", "On the Locked sign-ins tab: sign-in names that belong to nobody. One try at such a name is a sign of an attack and rings your bell. Every change asks you to confirm it."],
       ["[data-tab=\"signup-conflicts\"]", "Sign-up conflicts", "Its own tab, with the count of the last 7 days on it. Sign-ups of the last 7 days that used a sign-in name or e-mail address that already has an account: the time, what was typed, why no account was made and the state of the account it matched. If one is a real person, give them a sign-up link."],
     ],
     "/unusual": [

@@ -73,6 +73,8 @@ try:
     st = retention.status(base, True, {"email_error": "left over"}, 0.001)
     ok("...and no reason when the mailbox was read", st["email_error"] == "")
     ok("DISK_MIN_FREE_GB defaults to 5", retention.min_free_gb(lambda k, d="": d) == 5.0)
+    odd = [v for v in ("x", "nan", "inf") if retention.min_free_gb(lambda k, d="", v=v: v) != 5.0]
+    ok("...also when it is no number", not odd, odd)
     ok("the status file is private (600)", oct(os.stat(os.path.join(base, "pipeline_status.json")).st_mode & 0o777) == "0o600")
 finally:
     shutil.rmtree(base, ignore_errors=True)

@@ -744,6 +744,12 @@ def s_hard_lines():
        "".join(out) == word and all(pdfmetrics.stringWidth(x, "Helvetica", 8) <= 200 for x in out))
     ok("…with a few hundred width measures, not tens of thousands (was: one per character tried)", n < 3000, f"{n} measures")
     ok("…the same lines as before", out == before(FakeDoc(), [word], "Helvetica", 8, 200))
+    names = ("Made-up Region", "Made-up  Province", "State of Made-up", "Made-up", "Region")
+    ok("a region's name on the map: without the word for its kind, as before", [X.region_name(n) for n in names]
+       == ["Made-up", "Made-up", "State of Made-up", "Made-up", "Region"], [X.region_name(n) for n in names])
+    t0 = time.monotonic()
+    X.region_name("a" + " " * 100_000 + "b")
+    ok("…a name with 100,000 blanks inside: answered at once", time.monotonic() - t0 < 1, time.monotonic() - t0)
 
 
 section("r1-1/r1-3", s_acodes)

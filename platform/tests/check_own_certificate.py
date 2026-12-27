@@ -72,14 +72,15 @@ def installed(*names):
 
 class Service:
     """A listener on this computer presenting a certificate (none: plain http); to: the address it redirects every request
-    to; got: every request it was sent; met: every connection."""
+    to; got: the headers of every request it was sent, lines: its first line; met: every connection."""
 
     def __init__(self, name=None, host="127.0.0.1", to=""):
-        got, met = self.got, self.met = [], []
+        got, met, lines = self.got, self.met, self.lines = [], [], []
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 got.append(str(self.headers))
+                lines.append(self.requestline)
                 self.send_response(302 if to else 200)
                 if to:
                     self.send_header("Location", to)
@@ -187,8 +188,7 @@ try:
         ok("https: the same", a == "ok" and len(got) == 1 and KEY in got[0] and proxy.met == [], (a, len(got), len(proxy.met)))
         with LS.own_opener().open("http://lg.example.org/", timeout=10) as r:
             r.read()
-        ok("any other address is still asked through the proxy", len(proxy.met) == len(proxy.got) == 1
-           and "lg.example.org" in proxy.got[0], proxy.got)
+        ok("any other address is still asked through the proxy", len(proxy.met) == 1 and proxy.lines == ["GET http://lg.example.org/ HTTP/1.1"], (len(proxy.met), proxy.lines))
         lan = Service(host="127.0.0.2")            # stands for this server's address on the network
         with LS.own_opener(key=KEY, own=["127.0.0.2"]).open(f"http://127.0.0.2:{lan.srv.server_address[1]}/", timeout=10) as r:
             r.read()

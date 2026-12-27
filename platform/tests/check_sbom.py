@@ -4,18 +4,23 @@
 """The release's software bill of materials (r91): looking-glass-sbom.spdx.json, made by tools/make_sbom.py from the lock
 files, is exact and valid. Regenerated from the locks and compared with the shipped file (in a release, or in the folder
 given as the first argument); every locked library is in it with its exact version, its purl and all its sha256 values,
-and nothing else is; every part's requirements.txt library is marked direct; every pinned GitHub Action is listed; every
-file the platform ships from elsewhere (make_sbom.BUNDLED, the typefaces) is listed with its source, licence and the
+and nothing else is; every part's requirements.txt library is marked direct; every pinned GitHub Action is listed, and
+one whose version cannot be read from its comment is said; every file the platform ships from elsewhere (make_sbom.BUNDLED, the typefaces) is listed with its source, licence and the
 sha256 of the shipped file, and no other file is; the
 SPDX 2.3 shape holds (required fields, unique identifiers, relationships that point at existing elements); two runs give
 the same file; and the checks below catch a tampered SBOM. Reads files only: no database, no network.
 Run: .venv/bin/python tests/check_sbom.py [RELEASE_FOLDER]"""
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tempfile
+import time
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "tools"))
@@ -220,6 +225,17 @@ ok("make_sbom.py imports only offline standard modules", imports <= {"argparse",
 # ---- deterministic
 a, b = make_sbom.render(make_sbom.build(inp)), make_sbom.render(make_sbom.build(inp))
 ok("two runs give the same file", a == b)
+now, make_sbom.HEAD_RX = make_sbom.HEAD_RX, re.compile(r"^## (.+?)\s*$", re.M)          # the headings as they were read before 2026-12-24
+try:
+    b = make_sbom.render(make_sbom.build(inp))
+finally:
+    make_sbom.HEAD_RX = now
+ok("the same file, byte for byte, as with the headings read the older way", a == b)
+heads = "# Top\n\n## 2026-01-02 (3)  \n\n\n##   Un  released\t\ntext ## no\n## \n##    \n### no\n## x"
+ok("headings with blanks behind or inside them read as before", now.findall(heads) == re.findall(r"^## (.+?)\s*$", heads, re.M), now.findall(heads))
+t0 = time.monotonic()
+now.findall("## a" + " " * 100_000 + "b")
+ok("a heading with 100,000 blanks inside: read at once", time.monotonic() - t0 < 1, time.monotonic() - t0)
 doc = json.loads(a)
 ok("the output is valid JSON and reads back the same", make_sbom.render(doc) == a)
 ok("no wall-clock time: created is the release date at 00:00:00Z", doc["creationInfo"]["created"].endswith("T00:00:00Z"))
@@ -233,6 +249,24 @@ probs = coverage_problems(doc, inp)
 ok("every locked library with its exact version, purl and all its sha256 values; nothing unlocked; direct marked", not probs, "; ".join(probs[:5]))
 probs = action_problems(doc, inp)
 ok("every pinned GitHub Action is listed with its commit", not probs, "; ".join(probs[:5]))
+for said in make_sbom.unread_versions(make_sbom.parse_actions(inp["workflows"])):
+    print(f"NOTE: {said}")
+with tempfile.TemporaryDirectory(prefix="lg-test-sbom-") as folder:          # a made-up workflow: two comments with a version alone, one with more
+    flow = os.path.join(folder, "made-up.yml")
+    with open(flow, "w", encoding="utf-8") as fh:
+        fh.write("".join(f"      - uses: example/{n}@{str(i) * 40}  # {c}\n" for i, (n, c) in enumerate((("one", "v1.2.3"), ("two", "v4.5.6, Node 24"), ("three", "2.0")))))
+    real, told = make_sbom.inputs, io.StringIO()
+    make_sbom.inputs = lambda *a: dict(inp, workflows=[flow])
+    try:
+        with mock.patch.object(sys, "argv", ["make_sbom.py", "--out", os.path.join(folder, "sbom.json")]), contextlib.redirect_stderr(told), contextlib.redirect_stdout(io.StringIO()):
+            make_sbom.main()
+    finally:
+        make_sbom.inputs = real
+    with open(os.path.join(folder, "sbom.json"), encoding="utf-8") as fh:
+        given = {p["name"]: p["versionInfo"] for p in json.load(fh)["packages"] if p["name"].startswith("example/")}
+ok("an action whose version cannot be read from its comment is said by make_sbom.py, the others are not", told.getvalue().count("\n") == 1
+   and f"example/two@{'1' * 40}: no version read" in told.getvalue(), told.getvalue())
+ok("...and is listed by its commit, the others by their version", given == {"example/one": "v1.2.3", "example/two": "1" * 40, "example/three": "2.0"}, given)
 probs = bundled_problems(doc, inp)
 ok(f"the {len(make_sbom.BUNDLED)} shipped files from elsewhere (two typefaces, OFL-1.1; the QR code library, MIT): source, "
    "licence and the sha256 of the shipped file; no other file", len(make_sbom.BUNDLED) == 3 and not probs, "; ".join(probs[:5]))

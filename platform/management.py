@@ -72,6 +72,16 @@ SCALE = [
      "meaning": "Check before reading it as good news: a takedown, a sinkhole change or a report that did not arrive."},
 ]
 
+
+def exposed_text(n_hosts, vuln, day):
+    """The services figures' first sentence: how many hosts were reported and how many have a concrete issue."""
+    if n_hosts == 1:
+        return (f"{count_text(1, 'internet-facing host')} in the constituency was reported on {day}; "
+                f"it {'has' if vuln else 'does not have'} a concrete issue.")
+    return (f"{count_text(n_hosts, 'internet-facing host')} in the constituency were reported on {day}; "
+            f"{vuln:,} of them ({share_text(vuln / max(1, n_hosts))}) {'has' if vuln == 1 else 'have'} a concrete issue.")
+
+
 def assess(today, vals, unit="devices"):
     seen = [v for v in vals if v is not None]
     if len(seen) < 3:
@@ -95,10 +105,10 @@ def assess(today, vals, unit="devices"):
         return r("watch", "Went quiet", "Seen every day this week but not today: a takedown, a sinkhole change or a report "
                                         "that did not arrive? Check before reading it as good news.")
     if abs(ch) >= .10 and (max(today, a) < 20 or abs(today - a) < 10):
-        return r("normal", f"Normal {sign}{p} (small numbers)", f"Only {abs(today - a):,.0f} {unit} apart: too few to read "
-                                                               f"anything into, nothing to do.")
+        return r("normal", f"Normal {sign}{p} (small numbers)", f"Only {int(abs(today - a) * 10) / 10:,g} {unit} apart: too few to read "       # cut, not rounded, as the share
+                                                               "anything into.")
     if abs(ch) < .10:
-        return r("normal", f"Normal {sign}{p}", "Nothing to do.")
+        return r("normal", f"Normal {sign}{p}", "The usual day-to-day change.")
     if ch > 0:
         if ch >= .5:
             return r("high", f"Danger +{p}", f"Investigate now: a new campaign, newly affected {unit} or a network "
@@ -201,6 +211,11 @@ def banner_text(text):
         return text
     import privacy
     return " · ".join(privacy.free_text(p, "device_vendor", PORTAL_VIEWER) for p in text.split(" · "))
+
+
+def c2_top(events, hosts_of, n=8):
+    """The domains most devices contacted, in the order of the figure the lists show (devices, then events, then name)."""
+    return sorted(events.items(), key=lambda kv: (-len(hosts_of[kv[0]]), -kv[1], kv[0]))[:n]
 
 
 def c2_rows(most_common, hosts_of, n_ev):
@@ -726,7 +741,7 @@ def register(app, ctx):
                    # a C2 / sinkhole domain is shown by its name, so the executive can tell what the devices call (the
                    # user, 2026-11-13: "Domain 1, 2" made no sense to them); one that is, or holds, an IP address is
                    # never shown: it is "IP address 1, 2…" (the one address finder every masker uses, ip_find.py)
-                   "top": c2_rows(c2.most_common(8), c2_h, n_ev)},
+                   "top": c2_rows(c2_top(c2, c2_h), c2_h, n_ev)},
         }
         return out
 
@@ -756,12 +771,14 @@ def register(app, ctx):
         iss_h, reg_h, net_h, sec_h, svc_h, vend_h = (defaultdict(set) for _ in range(6))
         rd_city, rd_top, rd_net, rd_svc = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
         cpts = {}
+        report_of = {}                                 # each name's report key: the PDF looks its page up by it
         rd_ch = defaultdict(lambda: defaultdict(set))
         hours = [0] * 24
         t0 = day.start.timestamp()
         for e in ev:
             ip = e["ip"]
             svc[e["service"]] += 1; fam[e["family"]] += 1; sev[e["severity"] or "unrated"] += 1
+            report_of[e["service"]] = e.get("report")
             r = region_of(e["region"]); reg[r] += 1
             n = net_of(e["asn"], d_mask) or "Unknown network"; net[n] += 1
             if e.get("city"):
@@ -847,8 +864,7 @@ def register(app, ctx):
         peak = max(range(24), key=lambda x: hours[x]) if n_ev else None
         findings = []
         if n_ev:
-            findings.append(f"{count_text(n_hosts, 'internet-facing host')} in the constituency {'was' if n_hosts == 1 else 'were'} reported on {day.start.date()}; "
-                            f"{vuln:,} of them ({share_text(vuln / max(1, n_hosts))}) have a concrete issue.")
+            findings.append(exposed_text(n_hosts, vuln, day.start.date()))
             if kev_hosts:
                 findings.append(f"{count_text(kev_hosts, 'host')} {'runs' if kev_hosts == 1 else 'run'} software with vulnerabilities that attackers are actively exploiting "
                                 f"(CISA KEV: {len(kev_list)} CVE{'s' if len(kev_list) != 1 else ''}). These come first.")
@@ -887,7 +903,7 @@ def register(app, ctx):
             "item_counts": {k: len(v) for k, v in iss_h.items()},       # hosts per issue (all of them: the baseline)
             "services": top(svc, svc_h, 12, n_ev), "families": top(fam, None, None, n_ev),
             # every report of the selection (on this platform a record's service is its report), ranked by hosts
-            "reports": top(svc, svc_h, None, n_ev),
+            "reports": [{**r, "report": report_of.get(r["value"])} for r in top(svc, svc_h, None, n_ev)],
             "regions": top(reg, reg_h, None, n_ev), "networks": top(net, net_h, 12, n_ev), "sectors": top(sec, sec_h, None, n_ev),
             "industries": top(ind, None, 10, n_ev), "vendors": top(vend, None, 10, n_ev),
             "severity": sorted(top(sev, None, None, n_ev), key=lambda r: SEV_ORDER.get(r["value"], 9)),
@@ -944,8 +960,9 @@ def register(app, ctx):
     # ones (2: "Unknown network" no longer counts as a network, review 2026-11-13; 3: regions by the one spelling rule,
     # counting_keys.region_key, 2026-11-27: live's days counted before it held one region more, and were compared as equal;
     # 4: issues by the Shadowserver mapping, end of life included (op1217m, the user 2026-12-17: "Yes, one rule"): a day
-    # counted before holds fewer vulnerable hosts and issues, and would read as a jump)
-    BASE_VERSION = 4
+    # counted before holds fewer vulnerable hosts and issues, and would read as a jump; 5: a day whose own reports are
+    # missing is left out, 2026-12-25: with only the next day's there it was kept as a day with 0 of everything)
+    BASE_VERSION = 5
 
     def _base_load():
         try:
@@ -1018,8 +1035,8 @@ def register(app, ctx):
     # review 2026-11-27: past days had none of them, so those devices were Unknown on past days and new today)
     PAST_FIELDS = {"comms": ("src_ip", "infection", "attack_class", "source", "severity", "src_region", "src_city", "src_coords",
                              "src_asn", "dst_geo", "http_host", "dst_ip", "dst_asn", "dst_region", "dst_city", "dst_coords", "_t"),
-                   "services": ("ip", "service", "family", "severity", "region", "city", "geo", "asn", "issues", "sector",
-                                "vendor", "device_type", "_t")}
+                   "services": ("ip", "service", "report", "family", "severity", "region", "city", "geo", "asn", "issues",
+                                "sector", "vendor", "device_type", "_t")}
     PAST_LIMIT = int(os.environ.get("MGMT_PAST_RECORDS", "3000000"))
     past, past_lock = {}, threading.Lock()
 
@@ -1045,8 +1062,9 @@ def register(app, ctx):
     REC = {p: _rec_class(f) for p, f in PAST_FIELDS.items()}
 
     class PastDay:
-        def __init__(self, start, events):
+        def __init__(self, start, events, raw=None):
             self.start, self.events = start, events
+            self.raw = len(events) if raw is None else raw      # the day's records before the constituency
 
     def past_key(platform, start):
         return (platform, start, ctx["scope_text"]())
@@ -1072,7 +1090,7 @@ def register(app, ctx):
             try:
                 F, R, it = PAST_FIELDS[platform], REC[platform], sys.intern
                 day = PastDay(full.start, [R(tuple(it(v) if type(v) is str else v for v in (e.get(f) for f in F)))
-                                           for e in full.events])
+                                           for e in full.events], getattr(full, "raw_total", None))
             finally:
                 del full
                 gc.collect()
@@ -1087,11 +1105,12 @@ def register(app, ctx):
             return day
 
     def compute_day(platform, start, args, d_mask):
-        """Analyse one past day with the selection's filters; None when Shadowserver sent nothing for it."""
+        """Analyse one past day with the selection's filters; "none" when it has no record at all. The signature counts the
+        next day's reports too, so it alone does not say so; records that are all outside the constituency are a real 0."""
         sig = sig_of(platform, start)
-        if not sig:
+        day = past_day(platform, start, sig) if sig else None
+        if day is None or not (day.raw or day.events):       # events: a day with records is never left out for want of a count
             return {"sig": sig or {}, "none": True, "at": time.time()}
-        day = past_day(platform, start, sig)
         d = (comms if platform == "comms" else services)(args, d_mask, combos_n=1, day=day)
         return {"sig": sig, "at": time.time(), **summarise(platform, d)}
 

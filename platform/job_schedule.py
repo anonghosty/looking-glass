@@ -38,10 +38,6 @@ PIPELINE_CHOICES = ("*/5 * * * *", "*/10 * * * *", "*/15 * * * *", "*/20 * * * *
                     "30 6 * * *")
 PIPELINE_TYPICAL_MAX_MIN = 15                     # 683 runs (live, 6-21 Nov 2026): median 3 s, longest 8 min
 NAMES_CRON = "17 4 * * 1"                         # manage/fetch_offline_names.py --schedule (Mondays 04:17)
-# the daily code-integrity check (the r91 tripwire): its time is set here, in a quiet slot between two pipeline runs
-# and outside working hours; the tripwire's own module reads TRIPWIRE_CRON (or TRIPWIRE_TIME) from here
-TRIPWIRE_CRON = "45 3 * * *"
-TRIPWIRE_TIME = "03:45"
 # the daily backup (deploy/looking-glass-backup.timer.template: OnCalendar this time, RandomizedDelaySec=20min)
 BACKUP_CRON = "40 4 * * *"
 BACKUP_TIME = "04:40"
@@ -51,6 +47,8 @@ QUARTERLY_CHECK_EVERY_S = 600                     # quarterly.CHECK_EVERY: its b
 WORK_HOURS_DEFAULT = "07-19"                      # AUDIT_WORK_HOURS (Settings → Configuration): the team's working hours
 
 BUSY_TEXT = "The database pipeline is loading reports now: try again in a few minutes."
+UNREADABLE_TEXT = ("Looking Glass cannot read the pipeline's run lock, so it cannot tell whether a run is on. If this stays "
+                   "after the pipeline's next run, that run's output or log says why.")
 
 
 def _job(name, label, where, when, rule, max_min, heavy, locks=None, part_of=None, quiet=False, notes=""):
@@ -75,8 +73,9 @@ JOBS = [
     _job("day_switch", "Replay day switch (the next day loaded in full)", "platform service",
          "when the next day's reports have settled (about 31 hours after that day began; live: about 07:45 UTC)",
          {"anytime": True}, 10, True, notes="driven by the reports' arrival, not by the clock"),
-    _job("tripwire", "Code-integrity check (r91 tripwire)", "platform", f"daily at {TRIPWIRE_TIME} UTC",
-         {"cron": TRIPWIRE_CRON}, 10, False, quiet=True, notes="reads the code files only; time kept here"),
+    _job("tripwire", "Code-integrity check (r91 tripwire)", "platform service",
+         "about 3 minutes after start, once more after the pipeline's next run, then every 24 hours",
+         {"every_s": 86400, "after_start_s": 180}, 10, False, notes="reads the code files only (code_integrity.daily)"),
     _job("names_refresh", "Offline name sources and ATT&CK refresh", "platform (user crontab)", "Mondays 04:17",
          {"cron": NAMES_CRON}, 10, False, quiet=True, notes="downloads and small JSON files; no database (a full one: 23 s)"),
     _job("day_reload", "Days in memory checked / reloaded", "platform service",
@@ -132,7 +131,7 @@ JOBS = [
          {"cron": BACKUP_CRON}, BACKUP_MAX_MIN, False,
          notes=("writes encrypted archives to BACKUP_DIR and prunes its older ones; reads the platform folder and the "
                 "whole report database (mongodump), so it runs beside a pipeline run (heavy False until the "
-                "dump is timed on a test copy); after the tripwire and the Monday names refresh; a "
+                "dump is timed on a test copy); after the Monday names refresh; a "
                 "run missed while the server was off starts at boot (Persistent), which can be in working hours; "
                 "stopped at max_min (TimeoutStartSec); a busy run makes the next wait")),
     _job("library_update", "Library update (deploy/update_libraries.sh)", "manual", "with an update (no schedule)",
@@ -248,6 +247,10 @@ class PipelineBusy(Exception):
     """A pipeline run holds its lock now."""
 
 
+class PipelineLockUnreadable(PipelineBusy):
+    """The lock is there and cannot be opened: whether a run holds it is not known, so it counts as one that does."""
+
+
 def pipeline_lock_path(base_dir):
     """The pipeline's run lock beside this platform, or None (no pipeline found: it runs on another computer)."""
     import pipeline_link
@@ -259,35 +262,43 @@ def pipeline_lock_path(base_dir):
 @contextlib.contextmanager
 def pipeline_paused(base_dir, path=None):
     """Hold the pipeline's run lock SHARED for the block: no pipeline run can start meanwhile (run.sh's flock -n exits
-    at once, and cron tries again 30 minutes later). Raises PipelineBusy at once when a run holds it. The file is only
-    opened for reading (the platform never writes the pipeline's folder). Yields True when held; None when it cannot
-    be held (no pipeline beside the platform, it never ran, or the file cannot be read): the caller goes on and says so."""
+    at once, and cron tries again 30 minutes later). Raises PipelineBusy at once when a run holds it, PipelineLockUnreadable
+    when that cannot be told. The file is only opened for reading (the platform never writes the pipeline's folder). Yields
+    True when held; None when there is none (no pipeline beside the platform, or it never ran): the caller goes on and says so."""
     p = path or pipeline_lock_path(base_dir)
     fd = None
     if p:
         try:
             fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
-        except OSError:
+        except FileNotFoundError:
             fd = None
+        except OSError:
+            raise PipelineLockUnreadable(UNREADABLE_TEXT) from None
     if fd is None:
         yield None
         return
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            now = os.stat(p, follow_symlinks=False)
         except OSError:
             raise PipelineBusy(BUSY_TEXT) from None
+        if not os.path.samestat(os.fstat(fd), now):      # a run has just put a new lock file there, and holds that
+            raise PipelineBusy(BUSY_TEXT)
         yield True
     finally:
         os.close(fd)                                # closing the only descriptor releases the lock
 
 
 def pipeline_running(base_dir, path=None):
-    """True while a pipeline run holds its lock (a quick look: taken and let go at once)."""
+    """True while a pipeline run holds its lock (a quick look: taken and let go at once). PipelineLockUnreadable is
+    passed on: "no run" is never said of a lock that could not be read."""
     try:
         with pipeline_paused(base_dir, path):
             return False
-    except PipelineBusy:
+    except PipelineBusy as why:
+        if isinstance(why, PipelineLockUnreadable):
+            raise
         return True
 
 

@@ -63,6 +63,16 @@
   window.LGLogo = { svg, cover };
   window.LGLogo.phase = phase;
 
+  // the map library's style file (index.html), which holds up no paint: switched on once it is in. Heard from here, before
+  // the <link> exists, so neither of the two is ever missed; app.js reads data-came
+  for (const what of ["load", "error"]) {
+    document.addEventListener(what, ({ target }) => {
+      if (target.id !== "mapStyle" || target.dataset.came) return;
+      target.dataset.came = what;
+      if (what === "load") target.media = "all";
+    }, true);
+  }
+
   let mark = null;
   try { mark = sessionStorage.getItem("lg.arrive"); } catch { /* private mode: the cover as on a reload */ }
   // a page that is its own animation (welcome.html): no cover of either kind; its script clears the mark
@@ -70,13 +80,7 @@
   const root = document.documentElement;
   if (mark === "fade") {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const s = document.createElement("style");
-    // the cover also fades away on its own after ~6 s (the architect, 2026-12-02): should loader.js not run on this
-    // load, the page never stays black; loader.js normally takes it down long before
-    s.textContent = "html.lg-fadein body::before{content:\"\";position:fixed;inset:0;background:#000;z-index:2147483000;"
-      + "pointer-events:none;opacity:1;transition:opacity .7s ease;animation:lgFadeinSafety .7s ease 6s forwards}"
-      + "html.lg-fadein.lg-fadein-go body::before{opacity:0}@keyframes lgFadeinSafety{to{opacity:0}}";
-    document.head.append(s);
+    // the black itself is in app.css (html.lg-fadein), which is in the <head> too: nothing is painted before it
     root.classList.add("lg-fadein");
     return;
   }
@@ -97,13 +101,34 @@
   };
   if (document.body) put();
   else new MutationObserver((_, mo) => { if (document.body) { mo.disconnect(); put(); } }).observe(root, { childList: true });
-  // should loader.js not run on this load, or fail, the cover never stays: it goes after SAFETY, whatever loader.js
-  // did. r26 (the Architect, 2026-12-09): SAFETY = 10000 ms = loader.js's ARRIVE_MAX (8000 ms, the longest a page may
+  // should loader.js not run on this load, or fail, the cover goes after SAFETY all the same, whatever loader.js did.
+  // r26 (the Architect, 2026-12-09): SAFETY = 10000 ms = loader.js's ARRIVE_MAX (8000 ms, the longest a page may
   // hold the cover for its first content) + 2000, so it never cuts that wait short
   const SAFETY = 10000;
-  setTimeout(() => {
-    if (!root.classList.contains("lg-arriving")) return;
-    root.classList.remove("lg-arriving");
-    document.getElementById("lgTransition")?.classList.remove("on");
-  }, SAFETY);
+  let safety = 0, out = null;
+  const arm = () => {
+    clearTimeout(safety);
+    safety = setTimeout(() => {
+      if (!root.classList.contains("lg-arriving")) return;
+      // a script of the page is still on its way (the map's libraries on a slow line): the page has nothing to show yet, so
+      // the cover stays, for as long as it takes. It lies over the page's own links: a way out stands on it
+      if (document.readyState === "loading") {
+        const label = document.querySelector("#lgTransition .lg-transition-label");
+        if (!label) { arm(); return; }                        // no <body> yet, so no cover: look again
+        label.textContent = "Still loading";
+        // on the Overview itself: the person's own account, which every role opens and which waits for no script (account.html)
+        const [to, words] = document.body.classList.contains("ov-page") ? ["/account", "Go to Your account"] : ["/", "Go to the Overview"];
+        out = document.createElement("a"); out.className = "pill-btn"; out.href = to; out.textContent = words;
+        label.parentElement.append(out);
+        return;
+      }
+      root.classList.remove("lg-arriving");
+      document.getElementById("lgTransition")?.classList.remove("on");
+    }, SAFETY);
+  };
+  arm();
+  // loader.js begins its wait of ARRIVE_MAX before this moment at the latest. Later than the 2 s kept above it, the count
+  // starts again here, so a page whose scripts came late has its full wait too
+  const began = performance.now();
+  document.addEventListener("DOMContentLoaded", () => { out?.remove(); if (performance.now() - began > 2000) arm(); });
 })();

@@ -21,6 +21,9 @@
 4. tests/run_all_checks.sh refuses an unknown LG_SUITE; tests/maintainer_checks.sh runs LG_SUITE=all.
    Every row names its test file, also one started with bash -c, so LG_ROWS_ONLY finds it; a planted one without a
    name is said to be NOT PLACED and counts as not run (a failure with LG_NO_SKIP=1).
+5. Every browser test that reads the size of something drawn, or takes a picture, first asks whether the browser draws the
+   app's fonts at all (sees_letters.py): one that cannot makes such a test green without having seen anything. Known limit:
+   the test's own file is read; one that measured only through a script kept in another file would not be seen (none does).
 No database, no network. Run: .venv/bin/python tests/check_suite_split.py"""
 import ast
 import io
@@ -351,7 +354,7 @@ ok(f"planted ({len(MAINT_PLANTED)}): a maintainer's part not run and not counted
    "counted one is not", got == MAINT_PLANTED, {k[:60]: v for k, v in got.items() if v != MAINT_PLANTED[k]})
 # the files still in that form on 2026-12-22, by name: a new one fails here, and so does a name whose file is put right
 STILL_OPEN = {f"check_{x}.py" for x in (
-    "across_tally config_page csp_sources findings_live fix_b09 fix_b10 fix_q_scroll intel_link page_questions page_syntax report_day "
+    "across_tally config_page csp_sources findings_live fix_b09 fix_b10 fix_q_scroll intel_link page_questions report_day "
     "reports_not_loaded shadowserver_fields signin_watch workflow_fixes masked_detail_intel_signout pipeline_problems_shown "
     "region_matches share_words comment_strip "                                             # their page-script part (Node)
     "cut_lists_data exec_complete exec_trend_note_once nothing_missing_api output_lint sender_quarantine "     # pypdfium2
@@ -404,6 +407,19 @@ for no_skip, want in (("", "COUNTS pass=1 fail=0 skip=1 failed= skipped=no name,
        "without a name is NOT PLACED and counts as not run", want in said and ran == ["ran-listed"]
        and sum("NOT RUN: NOT PLACED" in x for x in said) == 1 and not any("not on the list" in x for x in said),
        (ran, r.stdout[-500:], r.stderr[-300:]))
+
+print("5. a browser that draws no letters is not trusted with sizes or pictures")
+SIZE = re.compile(r"getBoundingClientRect|getClientRects|(?:scroll|client|offset)(?:Width|Height)|bounding_box\(|measureText|screenshot\(|startScreencast")
+
+
+def unasked(src):
+    return "chromium.launch(" in src and SIZE.search(src) and not re.search(r"(?<!def )\bletters\((?:await )?[\w.]+\.new_page\(\)\)", src)
+
+
+tests = {f: open(os.path.join(HERE, f), encoding="utf-8").read() for f in sorted(os.listdir(HERE)) if f.endswith(".py") and f != os.path.basename(__file__)}
+sized = [f for f, s in tests.items() if "chromium.launch(" in s and SIZE.search(s)]
+ok(f"each of the {len(sized)} browser tests that read a size or take a picture asks for the app's fonts first; a planted one that does not is found",
+   len(sized) > 9 and not any(map(unasked, tests.values())) and unasked("b = p.chromium.launch()\nx.scrollWidth"), [f for f in sized if unasked(tests[f])])
 
 print(f"\n{checks - len(fails)} of {checks} passed")
 sys.exit(1 if fails else 0)

@@ -12,10 +12,11 @@ audit log and Shadowserver are never touched (the audit log and the API call are
 - held-back reports are listed, and released only when unlocked
 - the Sender check page: figures, per day, keys, standards, reports that did not pass; auditors read it, others not
 Run: .venv/bin/python tests/check_pipeline_settings.py"""
-import hashlib, hmac, json, os, shutil, sys, tempfile
+import hashlib, hmac, json, os, shutil, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
 PLAT_COPY = lg_inproc.platform_copy("lg-test-pipeline-settings")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
@@ -63,6 +64,8 @@ lg_web_copy.write(PIPE)                              # as the pipeline writes it
 sys.path.insert(0, str(PIPE))
 import mail_auth as MA  # noqa: E402
 import worker_settings as WS  # noqa: E402
+# which platform's data may be read has its own rows (database/tests/test_shared_files.py, part 8)
+WS.find_platform_data = lambda *_a, **_k: FAKEPLAT / "data"
 import logging  # noqa: E402
 A.PIPELINE_SETTINGS["ctx"]["data_dir"] = str(PLAT)
 
@@ -589,6 +592,14 @@ try:
             if r.status_code != 409 or FP in c.get("/api/pipeline/settings", headers=H).get_data(as_text=True):
                 wrong[st_] = r.status_code
         ok("nothing to accept in any other state, and no whole fingerprint in the answer then", not wrong and not cert_asked(), str(wrong))
+        # FAILS on the old code: good, whatever its age
+        got = {}
+        for what_, ago_ in (("now", 0), ("27 hours", 27 * 3600), ("tomorrow", -86400), ("no time", None)):
+            cert_file(state="good", seen="" if ago_ is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago_)))
+            m_ = (c.get("/api/pipeline/settings", headers=H).json or {}).get("mail_cert") or {}
+            got[what_] = (m_.get("state"), bool(m_.get("seen")))
+        ok("good only when seen lately, else not checked, with its time", got == {"now": ("good", True), "27 hours": ("unchecked", True),
+                                                                              "tomorrow": ("unchecked", True), "no time": ("unchecked", False)}, str(got))
         cert_file()
         n0 = len(logged)
         r = c.post(URL, json={"sha256": FP, "serial": "0A:1B:2C:3D"}, headers=H)
@@ -651,6 +662,14 @@ try:
        r.status_code == 400 and "cannot be released: none of its files is in quarantine" in (r.json or {}).get("error", "")
        and len(WS.pending(PLAT)) == pend0 and sum(1 for e, *rest in logged if e == "sender_release") == n_rel,
        f"{r.status_code} {r.json}")
+    # never kept, for want of room: the pipeline's own words, which say how to have them again
+    m5, why5 = json.loads((q5 / "meta.json").read_text()), "its files were not kept: made up. To get them, made up"
+    (q5 / "meta.json").write_text(json.dumps({**m5, "left_out": why5}))
+    h5 = {x["id"]: x for x in c.get("/api/pipeline/held", headers=H).json["held"]}
+    r = c.post("/api/pipeline/release", json={"ids": [q5.name]}, headers=H)
+    ok("held without its files for want of room: the list and the refusal say so, and how to have them again",
+       h5.get(q5.name, {}).get("cannot_release") == f"cannot be released: {why5}" and r.status_code == 400 and why5 in r.json["error"],
+       f"{h5.get(q5.name, {}).get('cannot_release')} {r.status_code} {r.json}")
     c.post("/api/pipeline/lock", json={}, headers=H)
     shutil.rmtree(q5, ignore_errors=True)
 

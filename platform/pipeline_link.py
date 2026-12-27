@@ -12,14 +12,16 @@ the only part of the pipeline's folder the web service and the workers can see.
 The pipeline's settings come from shared/web_settings.json, which the pipeline writes without any password,
 API key or secret, or database account (database/web_settings.py). The platform never opens the pipeline's .env, so
 the web service's unit can keep .env out of its reach. Before the pipeline's first run after an update there is no
-copy yet: settings() is then {} and has_settings() False, and the pages say NOT_WRITTEN.
+copy yet: settings() is then {} and has_settings() False, and the pages say why (not_written()).
 """
+import calendar
 import importlib.util
 import json
 import os
 import re
 import stat
 import sys
+import time
 from pathlib import Path
 
 COPY_NAME = "web_settings.json"
@@ -30,6 +32,15 @@ SHARED_MAX_BYTES = 64 * 1024 * 1024
 NOT_WRITTEN = ("The pipeline has not written its shared files yet (shared/ in its folder: the settings for the web "
                "app, its last run, the sender check); they appear after its next run (or run, in the pipeline's "
                "folder: .venv/bin/python -I shared_files.py).")
+CANNOT_READ = ("Looking Glass's account cannot read the pipeline's shared/ folder, so nothing of the pipeline can be shown "
+               "(its settings, its last run, the sender check). On the server, write PLATFORM_DIR=<the platform's folder> "
+               "into the pipeline's .env: its next run then opens shared/ (docs/TROUBLESHOOTING.md, \"cannot read the "
+               "pipeline's shared/ folder\").")
+NOT_USED = ("It is not certain that only root, the platform's account and the pipeline's can change the database pipeline's folder, so "
+            "its settings, its held-back reports and its sender check are not shown. On the server, in the platform's folder, "
+            "deploy/service_unit.py pipeline-code shadowserver_pipeline.py names the place (docs/TROUBLESHOOTING.md, \"The "
+            "pipeline's folder is not used\").")
+PLACE = ("pipeline", "platform", "PIPELINE_DIR")     # what deploy/trusted_place.py why_not_sure speaks of
 # never taken from the copy, whatever it holds (the same rule as the pipeline's web_settings.NEVER_RX)
 NEVER_RX = re.compile(r"PASS|SECRET|KEY|TOKEN|CREDENTIAL|PRIVATE|_USER$|^MONGO_USER")
 
@@ -40,13 +51,15 @@ NEVER_RX = re.compile(r"PASS|SECRET|KEY|TOKEN|CREDENTIAL|PRIVATE|_USER$|^MONGO_U
 # pipeline's folder itself, as before. tests/check_pipeline_shared_reads.py holds every platform module to this.
 
 
+def _dirs(base_dir):
+    beside = Path(base_dir).parent
+    return [Path(c).resolve() for c in (os.environ.get("PIPELINE_DIR") or "", beside / "database", beside / "shadowserver")
+            if c and is_pipeline_dir(c)]
+
+
 def find_dir(base_dir):
     """The pipeline's folder, or None. Inside the units only its shared/ folder is visible: that is enough."""
-    cands = [os.environ.get("PIPELINE_DIR") or ""] + [str(Path(base_dir).parent / n) for n in ("database", "shadowserver")]
-    for c in cands:
-        if c and is_pipeline_dir(c):
-            return Path(c).resolve()
-    return None
+    return next(iter(_dirs(base_dir)), None)
 
 
 def is_pipeline_dir(p):
@@ -66,6 +79,57 @@ def shared_mode(pdir):
 
 def shared_path(pdir, name):
     return Path(pdir) / SHARED / name
+
+
+def unreadable(pdir):
+    """True when shared/ is there and this account may not read it, its lib/ or the settings in it. Never raises."""
+    return shared_mode(pdir) and any(
+        os.path.exists(p) and not os.access(p, need)
+        for p, need in ((shared_path(pdir, ""), os.R_OK | os.X_OK), (shared_path(pdir, "lib"), os.R_OK | os.X_OK),
+                        (shared_path(pdir, COPY_NAME), os.R_OK)))
+
+
+def _trusted_place():
+    """deploy/trusted_place.py by its path, once: how a place is looked at, the same file in the pipeline."""
+    if "trusted_place" not in _mods:
+        where = Path(__file__).resolve().parent / "deploy" / "trusted_place.py"
+        spec = importlib.util.spec_from_file_location("lg_trusted_place", where)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _mods["trusted_place"] = mod
+    return _mods["trusted_place"]
+
+
+def code_why(pdir):
+    """Why the pipeline's modules are not loaded here: "" when nobody but root, the platform's account (the owner of its folder)
+    and the pipeline's can change them, their folders and the way there. With shared/ the pipeline's account is the owner
+    of shared/, and lib/ is where they are: the units show nothing else (deploy/service_unit.py asks the same before it
+    shows shared/ to them)."""
+    pdir = Path(pdir).resolve()
+
+    def owner(d):
+        return os.stat(shared_path(d, "") if shared_mode(d) else d).st_uid
+    base = Path(__file__).resolve().parent
+    try:
+        tp = _trusted_place()
+        accounts = os.stat(base).st_uid, owner(pdir), map(owner, _dirs(base))
+        why = tp.why_not_sure(PLACE, pdir, os.environ.get("PIPELINE_DIR") or "", base.parent, accounts)
+        tops = (pdir / SHARED, pdir / SHARED / "lib") if shared_mode(pdir) else (pdir,)
+        return why or tp.strange_code(tops, {0, *accounts[:2]})
+    except OSError as e:
+        return f"the pipeline's folder cannot be looked at ({e.strerror})"
+
+
+def not_used(pdir):
+    """True when nothing of the pipeline is shown: closed to this account (unreadable), or not its own (code_why)."""
+    return bool(pdir) and (unreadable(pdir) or bool(code_why(pdir)))
+
+
+def not_written(pdir):
+    """Why nothing of the pipeline can be shown: closed to this account, not written yet, or not used (code_why)."""
+    if unreadable(pdir):
+        return CANNOT_READ
+    return NOT_USED if code_why(pdir) else NOT_WRITTEN
 
 
 def _read_bytes(path, limit):
@@ -130,6 +194,23 @@ def purge_status(pdir):
     return _json_at(data_dir(pdir) / "quarterly_purge_status.json") or {}
 
 
+def stale_hours(env):
+    """PIPELINE_STALE_HOURS: how long the bell waits for a report run. 26 when it is no number (nan and inf too), at least 1."""
+    from backup_fresh import finite                # here: this module is also loaded by its path alone
+    return max(1.0, finite(env.get("PIPELINE_STALE_HOURS", 26), 26.0))
+
+
+def cert_fresh(state, now, env):
+    """Whether shared/mail_cert_state.json (state) is of a certificate seen lately: not longer ago than the bell waits for a
+    run (PIPELINE_STALE_HOURS), and not later than now. Without that a "good" in it is no longer said to be good."""
+    from backup_fresh import FUTURE_SLACK_S       # here: as in stale_hours
+    try:
+        seen = calendar.timegm(time.strptime(str(state.get("seen")), "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return False
+    return now - stale_hours(env) * 3600 <= seen <= now + FUTURE_SLACK_S
+
+
 def mail_state_path(pdir):
     """The sender check's results (SQLite): shared/mail_state.sqlite (a copy the pipeline makes after each run), else
     <data folder>/.mail_state.sqlite."""
@@ -175,13 +256,13 @@ def storage_row(pdir):
 def code_check(pdir):
     """The pipeline's own code check (shared/code_check.json, written at each of its runs by shared_files.code_check,
     in the form of code_integrity.scan's part "database": {at, checked, why, files, findings}), or None without shared/
-    (the daily code check then looks at the folder itself) and {"checked": False, "why": NOT_WRITTEN} before the
-    pipeline wrote it."""
+    (the daily code check then looks at the folder itself) and {"checked": False, "why": not_written()} before the
+    pipeline wrote it or when this account may not read it."""
     if not shared_mode(pdir):
         return None
     d = shared_json(pdir, "code_check.json")
     if not isinstance(d, dict):
-        return {"checked": False, "why": NOT_WRITTEN, "files": 0, "findings": []}
+        return {"checked": False, "why": not_written(pdir), "files": 0, "findings": []}
     d["findings"] = [f for f in d.get("findings") or [] if isinstance(f, dict) and str(f.get("key") or "").startswith("database/")]
     return d
 
@@ -235,7 +316,7 @@ def settings(pdir):
 
 
 def has_settings(pdir):
-    return copy(pdir) is not None
+    return copy(pdir) is not None and not code_why(pdir)
 
 
 def api_key_set(pdir):
@@ -290,11 +371,13 @@ _mods = {}
 def module(pdir, name):
     """One of the pipeline's own modules (one copy of its rules: the platform never re-implements them), or None.
     Only read, never written by the platform. With shared/: the pipeline's copy in shared/lib/ (the only one visible
-    inside the units), else the module in the pipeline's folder."""
+    inside the units), else the module in the pipeline's folder. None too when this account may not read it: os.access
+    answers False there, where Path.exists() raises PermissionError on Python 3.12 and 3.13. And None when a further account
+    could change it (code_why), asked each time."""
     if not pdir:
         return None
     p = shared_path(pdir, f"lib/{name}.py") if shared_mode(pdir) else Path(pdir) / f"{name}.py"
-    if not p or not p.exists():
+    if not os.access(p, os.R_OK) or code_why(pdir):
         return None
     key = (name, str(p), p.stat().st_mtime)
     if key not in _mods:

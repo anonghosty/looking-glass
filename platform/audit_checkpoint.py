@@ -42,6 +42,10 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if __name__ == "__main__":                   # run as `python3 -I audit_checkpoint.py` (install.sh): -I leaves its folder off the path
+    sys.path.insert(0, HERE)
+import backup_fresh  # noqa: E402
+
 CHECKPOINT_NS = "looking-glass-audit"
 BACKUP_NS = "looking-glass-backup"
 NAMESPACES = (CHECKPOINT_NS, BACKUP_NS)
@@ -51,10 +55,7 @@ CHECKPOINT_EVENT = "audit_checkpoint"
 
 
 def _env_num(name, default):
-    try:
-        return float(os.environ.get(name, "") or default)
-    except ValueError:
-        return float(default)
+    return float(backup_fresh.finite(os.environ.get(name), default))
 
 
 def _num(x):
@@ -250,7 +251,7 @@ class Signer:
         state = ("signed" if sig else "NOT signed (ssh-keygen not found)") + (f", copied to {copied}" if copied == "the copy folder"
                                                                               else f", copy FAILED: {copied}" if copied else "")
         audit.add(CHECKPOINT_EVENT, user="Looking Glass", target=os.path.basename(path),
-                  detail=f"entry {ck['entry']}: {ck['head']} · chain {'whole' if ck['chain_whole'] else 'BROKEN'} · {state}"
+                  detail=f"entry {ck['entry']}: {ck['head']} · chain {audit_verifier.word(r)} · {state}"
                          + (f" · key {fp}" if fp else ""))
         return dict(ck, file=os.path.basename(path), signed=bool(sig), copied=copied)
 
@@ -328,7 +329,7 @@ def loop(signer, audit, logger=None):
     made when the last one is older than AUDIT_CHECKPOINT_HOURS (default 24; 0 = off). Every worker process may run it:
     the checkpoint folder's lock and the age check make it one checkpoint per period.
     The update helper's queued audit entries (data/update/audit_queue.jsonl, audit_queue.py) are added to the chain
-    at the start and every minute."""
+    at the start and every minute; beside it the bell's look at unfinished sign-ins (signin_watch.BELL)."""
     queue_on = audit is not None and getattr(audit, "chain", None) is not None and bool(getattr(signer, "data", None))
 
     def drain():
@@ -345,8 +346,11 @@ def loop(signer, audit, logger=None):
             drain()
     if queue_on:
         drain()                                        # entries queued while the service was down
+        import signin_watch
         import threading
         threading.Thread(target=drain_every_minute, daemon=True, name="audit-queue").start()
+        # a thread of its own: reading a long log never holds the queue
+        threading.Thread(target=signin_watch.BELL.watch, args=(audit, logger), daemon=True, name="signin-bell").start()
     time.sleep(300)                                    # not during start-up
     while True:
         hours = _env_num("AUDIT_CHECKPOINT_HOURS", 24)
@@ -365,12 +369,12 @@ def loop(signer, audit, logger=None):
 def backup_freshness(data_dir, archive_name, sha256=None):
     """Is this backup the newest one this installation signed? From the audit log's "backup_signed" entries (security
     review of a40f17a: an older genuine backup still verifies, and someone who can write to the backup folder could make
-    it look newest by its file date). Returns {"recorded", "at", "newest", "newest_at", "is_newest", "newer"}: newer is
-    how many backups were signed after it. Not recorded: a backup from another installation, or from before signing."""
-    sys.path.insert(0, HERE)
+    it look newest by its file date). Returns {"recorded", "at", "newest", "newest_at", "is_newest", "newer",
+    "unread"}: newer is how many backups were signed after it. Not recorded: a backup from another installation, or from before signing.
+    unread: what could not be read of the log, in words: a newer signed backup may be named there."""
     import audit_chain
-    rows = []
-    for ln in audit_chain.Chain(os.path.join(data_dir, "audit.log")).lines():
+    rows, bad = [], []
+    for ln in audit_chain.Chain(os.path.join(data_dir, "audit.log")).lines(bad):
         if '"backup_signed"' not in ln:
             continue
         try:
@@ -385,6 +389,7 @@ def backup_freshness(data_dir, archive_name, sha256=None):
            "newest": newest.get("target") if newest else None, "newest_at": newest.get("t") if newest else None}
     out["is_newest"] = bool(mine) and newest is mine[-1]
     out["newer"] = (len(rows) - 1 - rows.index(mine[-1])) if mine else None
+    out["unread"] = audit_chain.unread_text(bad)
     return out
 
 
@@ -393,7 +398,6 @@ class _CliAudit:
     without loading the web application."""
 
     def __init__(self, data_dir):
-        sys.path.insert(0, HERE)
         import audit_chain
         self.data = data_dir
         self.chain = audit_chain.Chain(os.path.join(data_dir, "audit.log"))
@@ -448,14 +452,17 @@ def main(argv):
     if cmd == "backup-age" and len(argv) in (2, 3):
         f = backup_freshness(data_dir, os.path.basename(argv[1]), argv[2] if len(argv) == 3 else None)
         when = lambda t: time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t)) if t else "?"
+        if f["unread"]:                                # first: restore_check.sh takes a line starting "the newest" as good
+            print(f"NOT CERTAIN: {f['unread']}", end=" ")
         if not f["recorded"]:
             print("NOT RECORDED: this installation's audit log has no signed backup of this name and checksum "
                   "(another installation's backup, or one made before backups were signed)")
         elif f["is_newest"]:
             print(f"the newest signed backup (signed {when(f['at'])})")
         else:
+            import stored_text
             print(f"NOT THE NEWEST: signed {when(f['at'])}; {f['newer']} newer backup(s) signed since, the latest "
-                  f"{f['newest']} ({when(f['newest_at'])}). Restoring it brings back an older state.")
+                  f"{stored_text.visible(f['newest'])} ({when(f['newest_at'])}). Restoring it brings back an older state.")
         return 0
     if cmd == "verify-file" and len(argv) in (3, 4):
         if len(argv) == 4:

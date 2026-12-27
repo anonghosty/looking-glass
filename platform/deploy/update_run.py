@@ -62,11 +62,11 @@ BY_DROP = re.compile(r"[^\w .'-]|_")
 def by_hand(said):
     """The one command that ends a process that does not stop (systemd does, on a restart), with the service's own name:
     as deploy/reload.sh said it, else LG_SERVICE from .env, else looking-glass."""
-    found = re.findall(rf"(?m)^([\w@.:-]+): (?:{RELOAD_SAYS['name']})", said)
+    found = re.findall(rf"(?m)^(\w[\w@.:-]*): (?:{RELOAD_SAYS['name']})", said)
     if not found:
         try:
             import mongo_tls_check as MT
-            found = re.findall(r"""\A["' ]*([\w@.:-]+)""", MT.read_env(os.path.join(PROJECT, ".env")).get("LG_SERVICE", ""))
+            found = re.findall(r"""\A["' ]*(\w[\w@.:-]*)""", MT.read_env(os.path.join(PROJECT, ".env")).get("LG_SERVICE", ""))
         except Exception:  # noqa: BLE001  the name cannot be read: the command is said with the usual one
             pass
     return f"sudo systemctl restart {found[-1] if found else 'looking-glass'}"
@@ -222,7 +222,7 @@ class Run:
         # its own process group, so the timer stops its children too (a child holding the output open would keep the
         # read below waiting after the step itself was stopped)
         p = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
-                             start_new_session=True)
+                             errors="backslashreplace", start_new_session=True)
         stopped = threading.Event()
 
         def stop():
@@ -529,7 +529,7 @@ def incoming_refusals(top, ref):
 def refusal_text(bad, tag):
     """The one message for an update refused by incoming_refusals(): each entry and the command that moves it aside."""
     tool = os.path.join(HERE, "verify_install.py")
-    lines = [f"{part}/{rel}: {why}. Move it aside with: python3 {shlex.quote(tool)} --folder {shlex.quote(folder)} --part {part} --quarantine {shlex.quote(rel)}"
+    lines = [VI.SF.one_line(f"{part}/{rel}: {why}. Move it aside with: {VI.SF.quarantine_command(tool, folder, part, rel)}")
              for part, folder, rel, why in bad]
     return (f"Not updated: {tag} would not start here, because of what Python would import from the top of the code "
             f"folders: " + " | ".join(lines) + ". The code was not changed; move each aside (or out of the folder), then "

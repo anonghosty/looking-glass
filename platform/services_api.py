@@ -18,8 +18,10 @@ from flask import Response, jsonify, render_template, request
 from werkzeug.datastructures import MultiDict
 
 import masked_fields
+import much_viewed
 import tls_facts
 from privacy import mask_ip, masked_id
+from report_map import shown_title
 
 _MASKED = {}            # id(day) -> ((serial, records, list), {masked id: record}); only the days someone opened a record of
 _MASKED_DAYS = 3
@@ -564,6 +566,9 @@ def register(app, ctx):
                        # the display time zone on the replay day (Settings > Country; timezones.py)
                        tz=(ctx["settings"].tz(start + timedelta(hours=12)) if ctx.get("settings") else None), **st)
 
+    def saw(refs, demo, day=None):
+        much_viewed.saw(refs, demo, day and ("services", day, "ip"))
+
     @app.route("/api/svc/events")
     def svc_events():
         demo = is_demo()
@@ -587,6 +592,7 @@ def register(app, ctx):
             else:
                 matched = [e for e in day.events[:hi] if pred(e)]
                 out, total = matched[-limit:], len(matched)
+            saw((e["ip_ref"] for e in out), demo, day)
             return jsonify(events=[public(e, demo) for e in out], total=total, returned=len(out), sampled=False)
         out = []
         d = store.day_start(t_from)
@@ -601,6 +607,8 @@ def register(app, ctx):
         if total > limit:
             step = total / limit
             out = [out[int(i * step)] for i in range(limit)]
+        if not much_viewed.live_edge(t_from, t_to, rn):
+            saw((e["ip_ref"] for e in out), demo, store.get(store.day_start(t_from)))
         return jsonify(events=[public(e, demo) for e in out], total=total, returned=len(out), sampled=total > limit)
 
     @app.route("/api/svc/detail")
@@ -615,6 +623,7 @@ def register(app, ctx):
         e = _by_masked_id(day).get(eid) if demo else by_id.get(eid)
         if not e:
             return jsonify(error="not found"), 404
+        saw([e["ip_ref"]], demo)
         n, services_ = per_host.get(e["ip"], (0, ()))
         return jsonify(event=public(e, demo, full=True), host_records=n, host_services=sorted(services_))
 
@@ -724,6 +733,7 @@ def register(app, ctx):
         args = request.args
         out = view_cache.get(view_key("insight", args, demo), lambda: svc_insight_core(args, demo))
         # the one per-request field: the replay moment it was asked at (the rest depends on the day and selection only)
+        saw((r.get("ref") for r in out.get("host_rows") or ()), demo)
         return jsonify(dict(out, as_of=iso(parse_iso(args.get("at"), replay_now()))))
 
     def svc_insight_core(args, demo, onepass=True):
@@ -797,7 +807,9 @@ def register(app, ctx):
             return jsonify(error="unknown metric"), 400
         if args.get("all") == "1":                         # the whole list (a download): worked out, not kept
             return jsonify(svc_drill_core(args, demo))
-        return jsonify(view_cache.get(view_key("drill", args, demo), lambda: svc_drill_core(args, demo)))
+        out = view_cache.get(view_key("drill", args, demo), lambda: svc_drill_core(args, demo))
+        saw((r.get("ref") for r in out.get("rows", ())), demo, day_for(args.get("at")))
+        return jsonify(out)
 
     DRILL_METRICS = ("hosts", "events", "vulnerable", "multi", "cross", "issues", "services", "networks", "regions", "share")
 
@@ -951,7 +963,7 @@ def register(app, ctx):
         for s in registry.items + registry.unsupported:
             info = report_info(s["name"]) or {}
             reps.append({"name": s["name"], "label": s["label"], "family": s["family"],
-                         "title": info.get("title") or s["label"], "rating": info.get("severity", ""),
+                         "title": shown_title(s["name"], info.get("title") or s["label"]), "rating": info.get("severity", ""),
                          "def": info.get("def", ""), "why": info.get("why", ""), "url": info.get("url", ""),
                          "ipv6": info.get("ipv6", False), "rows": day.per_source.get(s["name"], 0) if day else 0,
                          "supported": s in registry.items, "fields": s.get("fields", [])})

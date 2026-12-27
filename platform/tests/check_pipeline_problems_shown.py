@@ -86,6 +86,18 @@ try:
     ok("...for administrators only (the 'settings' permission)",
        not any(i["id"].startswith("sys:pipeline-warnings") for i in A.for_user("bob", now, has_perm=lambda p: p == "findings"))
        and any(i["id"].startswith("sys:pipeline-warnings") for i in A.for_user("cat", now, has_perm=lambda p: p == "settings")))
+    # a run that had to stay root: the pipeline's own function writes the warning, with the reason run.sh hands it
+    why = "root's crontab sets MADE_UP_SETTING, which that account would not have"
+    r = subprocess.run([sys.executable, "-B", "-c", "import json, sys; from collections import Counter; sys.path.insert(0, sys.argv[1]); "
+                        "import shadowserver_pipeline as p; print(json.dumps(p.run_problems(Counter(as_root=1))))",
+                        os.path.join(os.path.dirname(PF), "database")], capture_output=True, text=True, timeout=60, cwd=root,
+                       env={**os.environ, "LG_ROOT_WHY": why})
+    errs, warns = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else ([], [])
+    json.dump({**base, "ok": True, "errors": errs, "warnings": warns}, open(stp, "w"))
+    w = alerts("pipeline-warnings")
+    ok("a run started as root that stayed root: the bell says so, with the whole reason and where to read what to do",
+       len(w) == 1 and w[0]["problem"] and "started as root" in w[0]["text"] and why in w[0]["text"] and "docs, Operations" in w[0]["text"],
+       w or r.stderr[-400:])
     json.dump({"finished": round(now - 600), "ok": False, "file_errors": 2, "email_failed": 0, "disk_low": False}, open(stp, "w"))
     f = alerts("pipeline-failed")
     ok("an older pipeline's status (no texts): the counts as before", f and "2 file error" in f[0]["text"], f)

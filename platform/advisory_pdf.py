@@ -248,7 +248,7 @@ _WHY_FORMS = (
      lambda names, rest: f"Looking Glass maps the {_count(names, 'report')} {_names(names)} to this technique: {_each(names, rest)}"),
     (re.compile(r"^MITRE CTID maps (CVE-\d{4}-\d{4,7}) to this technique \((.+?)\): (.*)$", re.S),
      lambda names, rest: f"MITRE CTID maps {_names(names, quote=False)} to this technique ({rest[0]}): {_each(names, rest[1])}"),
-    (re.compile(r"^Shadowserver names the infection “(.+?)” this way \((.*?)\): (.*)$", re.S),
+    (re.compile(r"^Shadowserver names the infection “(?>(.+?)” this way \()(.*?)\): (.*)$", re.S),
      lambda names, rest: f"Shadowserver names the {_count(names, 'infection')} {_names(names)} this way ({rest[0]}): {_each(names, rest[1])}"),
 )
 
@@ -495,10 +495,10 @@ def front(doc, a):
         other = any(d.get("earlier") for d in devs)
         # with Other days, its long text gets the room (2026-11-18: at 15 % each row was a column of words, too tall to
         # start under the report chips); an IPv6 address still fits its column on two lines
-        cols = ([("IP address", .12 if other else .13, True), ("Host name", .09 if other else .12, False), ("Ports", .05 if other else .06, True),
+        cols = ([("IP address", .12 if other else .13, True), ("Host name", .09 if other else .12, False), ("Ports", .053 if other else .06, True),
                  ("Reports", .12 if other else .2, False), ("CVEs and issues", .13 if other else .23, False),
                  ("Infections", .12 if other else .14, False), ("Last seen (UTC)", .09 if other else .12, True)]
-                + ([("Other days", .28, False)] if other else []))
+                + ([("Other days", .277, False)] if other else []))
         trows = [[d["ip"], d.get("hostname") or "–", ", ".join(d.get("ports") or []) or "–", ", ".join(d.get("reports") or []) or "–",
                   ", ".join((d.get("cves") or []) + (d.get("issues") or [])) or "–",
                   ", ".join(d.get("infections") or d.get("categories") or []) or "–", d.get("last") or "–"]
@@ -630,15 +630,15 @@ def references(doc, a, cards=(), levels=None, also=()):
              "where": " · ".join(x for x in (r.get("section"), r.get("group"), r.get("note")) if x)}
             for r in a.get("reports") or []]
     names = list(also or []) + [r for dv in a.get("devices") or [] for r in (dv.get("reports") or [])]
+    missing = [r["title"] for r in reps if not r["url"]]
     have = {r["url"] for r in reps if r.get("url")} | {r["title"] for r in reps}
-    for e in pdf_refs.report_entries(names):
+    for e in pdf_refs.report_entries(names, missing=missing):
         if e["url"] not in have and e["title"] not in have:
             have.update((e["url"], e["title"]))
             reps.append(dict(e, where=" · ".join(x for x in (e.get("where"), "the devices were also seen in this report") if x)))
-    pdf_refs.draw(doc, pdf_refs.groups(cards, levels or {}, reps),
-                  "The sources behind this advisory: each defined name with its references, then the Shadowserver "
-                  "Foundation's reports it draws on (each page explains the report, its fields and how to remediate what "
-                  "it finds), the most critical first.")
+    gs = pdf_refs.groups(cards, levels or {}, reps)
+    pdf_refs.draw(doc, gs, pdf_refs.intro_text(gs, "this advisory", "the Shadowserver Foundation's reports it draws on (each page explains the report, "
+                                               "its fields and how to remediate what it finds)", missing))
 
 
 def alone(a, meta):

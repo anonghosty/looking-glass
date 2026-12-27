@@ -68,12 +68,26 @@
       <p class="st-msg err" id="pwError" role="alert"></p>
       <p class="st-msg" id="pwDone" role="status"></p>
     </section>
+    {# the browsers that may sign in while their address is locked (known_browsers.py) #}
+    <section class="st-card" id="kbCard">
+      <h2>Known browsers</h2>
+      <p class="st-hint">When someone at your address guesses passwords, sign-in there is locked for a while. A browser you
+        have signed in with in the last 90 days can still sign in to your account then. Your password and your code are
+        asked as always. Signing out keeps a browser known, also on a computer you share.</p>
+      <div class="st-row">
+        <span id="kbCount" role="status">Loading…</span>
+        <button type="button" class="pill-btn" id="kbForget" hidden>Forget them all</button>
+      </div>
+      <p class="st-msg err" id="kbError" role="alert"></p>
+    </section>
   </main>
-  <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
+  {#- every script here is deferred (lg-copy.js too, _page_nav.html): the page the Overview's loading screen leads to opens
+      even when one of them never comes -#}
+  <script src="{{ url_for('static', filename='js/loader.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='js/lg-stepup.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/auth-card.js') }}"></script>{# the sign-up page's strength meter #}
-  <script src="{{ url_for('static', filename='js/account.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/lg-stepup.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/auth-card.js') }}" defer></script>{# the sign-up page's strength meter #}
+  <script src="{{ url_for('static', filename='js/account.js') }}" defer></script>
 </body>
 </html>

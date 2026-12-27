@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# Known vulnerabilities in the locked libraries: on every push and pull request, and once a week on main, because a
+# vulnerability can be published while nothing changes here. Red on main without a change: docs/SECURITY.md, "Dependency
+# policy". A file of its own, so the weekly run starts this job alone and leaves the results of checks.yml as they are.
+name: dependencies
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "41 6 * * 1"      # Mondays 06:41 UTC, not on the hour, when GitHub is busiest
+permissions:
+  contents: read
+jobs:
+  dependencies:
+    # known vulnerabilities in the platform's and the pipeline's libraries (PyPI advisory data, OSV)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      # the exact versions that are installed (the locks), the docs site's included; read as they are, nothing installed
+      - name: pip-audit
+        run: |
+          # pip-audit==2.10.1 and what it needs, each file by its SHA-256 (.github/ci-tools/pip-audit.lock)
+          python -m pip install --require-hashes --only-binary=:all: -r .github/ci-tools/pip-audit.lock
+          # one notice is passed over, by its id: CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), Pillow 13.0.0, 2026-12-22. No fixed
+          # version exists and Looking Glass does not call the function (.github/vex/looking-glass.openvex.json). Remove it
+          # when a fixed Pillow exists: tests/check_ci_pins.py fails once the lock has another version, or after 2027-01-21
+          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock --progress-spinner off --ignore-vuln CVE-2026-137940
+          # the same locks against OSV, which also lists known-malicious packages (the call above asks PyPI)
+          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock -s osv --progress-spinner off --ignore-vuln CVE-2026-137940
+      # once a week, asked without the exception: fails when a passed-over notice has a fixed version or is gone
+      - name: The exception is still needed
+        if: github.event_name == 'schedule'
+        run: |
+          # exit 1 is expected (the notice is found); a run that wrote no report fails in the next line
+          python -m pip_audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock --progress-spinner off -f json -o "$RUNNER_TEMP/audit.json" || true
+          python platform/tests/check_ci_pins.py --exceptions "$RUNNER_TEMP/audit.json"

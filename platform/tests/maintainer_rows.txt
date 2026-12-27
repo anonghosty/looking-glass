@@ -29,15 +29,20 @@ check_menu_motion_browser.py    # drop-downs and the header menu closing, in Chr
 check_scrollbar_gutter_browser.py  # the header not shifting with the scrollbar, in Chromium
 check_arrive_cover_browser.py   # the loading screen on every load, in Chromium
 check_phone_fit_browser.py      # phones and tablets: bars, tabs and cards inside the screen, in Chromium
+check_narrow_pages_browser.py   # every page filled with made-up answers at three narrow widths, in Chromium
 check_arrive_holds.py           # the map and the Executive keep the loading screen until their first content, in Chromium
 check_arrive_logo_loop.py       # the loading screens' logo keeps moving until it lifts, in Chromium
 check_escape_layers_browser.py  # one Escape closes one layer, in Chromium
+check_hand_click_browser.py     # a script's click told apart from a person's, in Chromium
 check_outside_text_browser.py   # the page policy and outside text, in Chromium
+check_code_check_browser.py     # what "Check now" on the Code check card shows, in Chromium
 check_tour_walk_moment.py       # the browser check's tour walk counts what the tour lists, in Chromium
 pdf_pages_check.py              # every PDF page rendered
+check_no_split_words.py         # finished PDFs read for broken addresses and dates
 
 # the source tree, the docs and the release (what ships, not an installation)
 check_requirements_complete.py  # requirements.txt = what the code imports
+check_readers_of.py             # which tests and made files read a changed file (the repository)
 check_suite_split.py            # this list, the two suites, no silent skip
 check_spdx_headers.py           # licence lines in every source file
 check_release_database_list.py  # the pipeline files a release ships include every module it imports
@@ -120,6 +125,7 @@ check_page_syntax.py            # every page script read without a syntax error
 check_js_link_schemes.py        # links built from data open only http(s)
 check_map_pins_storage.py       # the map's pinned events in the browser's storage
 check_map_tooltip_text.py       # the map's hover text as text
+check_map_one_world.py          # the map draws one world, lines cut at the date line
 check_outside_text.py           # outside text with a script in it stays text: pages, PDFs, downloads (Node, pypdfium2)
 check_settings_tab_storage.py   # Settings tabs and the remembered platform take only known values
 

@@ -948,8 +948,8 @@ def infection_key(k, name, kind):
 def infection_name(key, titles):
     """The readable name of an infection key, as headers and lists show names ("Andromeda (Gamarue)"): the knowledge
     base's title, else the name itself. A row with no infection or family: the title of one of its tags when the
-    knowledge base knows it, else the issues its tags stand for ("Badcandy, Device implant", issue_tags), else the
-    report's readable name; never the raw tag list ("badcandy;device-implant;ssl")."""
+    knowledge base knows it, else the issues its tags stand for ("Badcandy, Device implant", issue_tags), else that
+    none is named, with the report's readable name; never the raw tag list ("badcandy;device-implant;ssl")."""
     if not key.startswith(TAG_KEY):
         return titles.get(key.lower(), key)
     _, kind, name, tag = (key.split(TAG_KEY, 3) + ["", "", ""])[:4]
@@ -961,7 +961,7 @@ def infection_name(key, titles):
     named = issue_tags.split(parts)[0]
     if named:
         return ", ".join(named)
-    return readable(name, kind) if name else "Not named in the report"
+    return f"No infection named ({readable(name, kind)})" if name else "Not named in the report"
 
 
 def cve_intel(base):
@@ -1015,7 +1015,7 @@ def guards(db, R, X, W, A, rows):
             bad.append(f"network {a}: all reports {len(hs)} outside {max(per)}..{sum(per)}")
         if len(hs) > R["net_total"][a]:
             bad.append(f"network {a}: more addresses than records")
-    ok("2 unique addresses <= records; all-reports uniques between the largest report and the sum", not bad, "; ".join(bad[:5]))
+    ok("2 no more addresses than records; the addresses of all reports together between the largest report's and the sum of all", not bad, "; ".join(bad[:5]))
     bad = []
     for n in R["rep_total"]:
         try:
@@ -1033,7 +1033,7 @@ def guards(db, R, X, W, A, rows):
                     bad.append(f"{n} {m}: {km} counted")
         except Exception as exc:       # noqa: BLE001
             bad.append(f"{n}: recount failed ({type(exc).__name__})")
-    ok("3 independent recount (count_documents) equals every report's total (in the constituency + outside it) and month rows",
+    ok("3 independent recount in the database equals every report's total (in the constituency + outside it) and month rows",
        not bad, "; ".join(bad[:5]))
     with_net = sum(v for a, v in R["net_total"].items() if a)
     unknown = R["net_total"].get("", 0)
@@ -1054,7 +1054,7 @@ def guards(db, R, X, W, A, rows):
             bad.append(f"{n}: {k} counted, {rows['purge'].get(n)} in the admin CSV")
         if n in R["purge_all"] and k is not None and R["purge_all"][n] < k:
             bad.append(f"{n}: the purge's count {R['purge_all'][n]} is below this quarter's {k}")
-    ok(f"5 purge dry count equals count_documents; the last {KEEP_DAYS} days are kept", not bad, "; ".join(bad[:5]))
+    ok(f"5 the purge's own count equals a recount in the database; the last {KEEP_DAYS} days are kept", not bad, "; ".join(bad[:5]))
     c6 = (rows["advisories_listed"] == len(A["advisories"]) and rows["decisions_listed"] == len(W["decisions"])
           and W["approved"] + W["rejected"] == len(W["decisions"])
           and W["approved"] + W["rejected"] + W["waiting"] == W["reviews"]
@@ -1713,7 +1713,8 @@ class Refused(Exception):
 
 
 class Waiting(Refused):
-    """Not now: a pipeline run is loading reports (job_schedule.pipeline_paused); the next check tries again."""
+    """Not now: a pipeline run is loading reports, or that cannot be told (job_schedule.pipeline_paused); the next check
+    tries again."""
 
 
 def build(db, base, quarter, made, today=None, now=None, exclude=(), F=None, scope=None):
@@ -1922,11 +1923,11 @@ def install(app, ctx):
             with contextlib.ExitStack() as paused:
                 try:
                     held = paused.enter_context(job_schedule.pipeline_paused(base))
-                except job_schedule.PipelineBusy:
-                    raise Waiting(job_schedule.BUSY_TEXT) from None
+                except job_schedule.PipelineBusy as why:
+                    raise Waiting(str(why)) from None
                 if held is None and log:
-                    log.warning("quarterly %s: the database pipeline's run lock could not be read here; the report is made "
-                                "without waiting for a pipeline run", quarter)
+                    log.warning("quarterly %s: no run lock of a database pipeline here (none beside the platform, or it never "
+                                "ran): the report is made without waiting for a pipeline run", quarter)
                 with open(os.path.join(top, ".lock"), "w") as lf:
                     try:
                         fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -2016,10 +2017,10 @@ def install(app, ctx):
         if quarter and hi.isoformat() > since and not _kept(base, quarter):
             try:
                 make_now(quarter, "made automatically after the quarter ended", SYSTEM_USER)
-            except Waiting:
+            except Waiting as why:
                 if log:
-                    log.info("quarterly %s waits: the database pipeline is loading reports; tried again at the next "
-                             "check (in %d minutes)", quarter, CHECK_EVERY // 60)
+                    log.info("quarterly %s waits, tried again at the next check (in %d minutes): %s", quarter,
+                             CHECK_EVERY // 60, why)
             except Refused:
                 pass
         if not purge_on(base) and not busy["quarter"] and any(
@@ -2281,8 +2282,11 @@ def install(app, ctx):
                                  "that were not purged can."), 409
         if busy["quarter"]:
             return jsonify(error=f"{busy['quarter']} is being made: wait until it is ready."), 409
-        if job_schedule.pipeline_running(base):        # never beside a pipeline run (r91)
-            return jsonify(error=job_schedule.BUSY_TEXT), 409
+        try:
+            if job_schedule.pipeline_running(base):    # never beside a pipeline run (r91)
+                return jsonify(error=job_schedule.BUSY_TEXT), 409
+        except job_schedule.PipelineLockUnreadable:
+            return jsonify(error=job_schedule.UNREADABLE_TEXT), 409
         u = me()
 
         def run():

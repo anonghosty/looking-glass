@@ -73,7 +73,7 @@
         <input type="search" class="dz-search" id="infSearch" placeholder="Search a name, report or definition" autocomplete="off" aria-label="Search the infections and categories">
         <span class="dz-status" id="infStatus" role="status"></span>
       </div>
-      <div class="table-wrap dz-table"><table id="infTable"><thead><tr><th data-sort="name">Name</th><th data-sort="seen">Seen in</th><th data-sort="status">Status</th><th>Definition / sources</th><th data-sort="across" class="dz-across-h">Across its own reports</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table"><table id="infTable" class="keep-last"><thead><tr><th data-sort="name">Name</th><th data-sort="seen">Seen in</th><th data-sort="status">Status</th><th>Definition / sources</th><th data-sort="across" class="dz-across-h">Across its own reports</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
     </section>
 
     <section class="st-card dz" id="cardIss" hidden>
@@ -106,7 +106,7 @@
         <input type="search" class="dz-search" id="issSearch" placeholder="Search an issue, CVE or product" autocomplete="off" aria-label="Search the issues">
         <span class="dz-status" id="issStatus" role="status"></span>
       </div>
-      <div class="table-wrap dz-table"><table id="issTable"><thead><tr><th data-sort="name">Issue</th><th data-sort="hosts">Hosts</th><th data-sort="status">Status</th><th>What it is</th><th data-sort="across" class="dz-across-h">Across its own reports</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table"><table id="issTable" class="keep-last"><thead><tr><th data-sort="name">Issue</th><th data-sort="hosts">Hosts</th><th data-sort="status">Status</th><th>What it is</th><th data-sort="across" class="dz-across-h">Across its own reports</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
     </section>
 
     {# the services reports themselves, grouped by what the exposure means (static/js/kb-services.js, services_kb.py) #}
@@ -132,5 +132,5 @@
         <label class="svc-only"><input type="checkbox" id="svcSeen" checked> Only reports seen here</label>
         <span class="dz-status" id="svcStatus" role="status"></span>
       </div>
-      <div class="table-wrap dz-table"><table id="svcTable"><thead><tr><th>Report</th><th>Seen here</th><th>Severity</th><th>Issues on these hosts</th><th>What it is</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table"><table id="svcTable" class="keep-last"><thead><tr><th>Report</th><th>Seen here</th><th>Severity</th><th>Issues on these hosts</th><th>What it is</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
     </section>

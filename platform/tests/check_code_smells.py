@@ -32,7 +32,6 @@ ALLOWED = {
     "check_hostname = False": (4, "two tools that only look at a certificate or at this computer, two test helpers on this "
                                   "computer"),
     ".sort() without a compare function": (1, "dates written year first, the last one is the latest day"),
-    "autofocus": (1, "the enrolment page has one field to fill in"),
 }
 passed = failed = 0
 

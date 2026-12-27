@@ -51,6 +51,14 @@ for page in ("index.html", "services.html"):
 globe = re.search(r'<canvas\b[^>]*\bid="authBg"[^>]*>', src("welcome.html", os.path.join(HERE, "templates", "welcome.html")))
 ok("the arrival page's globe is decoration only: hidden from a screen reader, and no key goes to it",
    bool(globe) and 'aria-hidden="true"' in globe.group(0) and "tabindex" not in globe.group(0), globe and globe.group(0))
+# the sign-in pages' globe is worked with keys: a picture's role would keep them from a screen reader's user
+base = src("auth_base.html", os.path.join(HERE, "templates", "auth_base.html"))
+globe, keys = re.search(r'<canvas\b[^>]*\bid="authBg"[^>]*>', base), src("auth-bg.js", os.path.join(HERE, "static", "js", "auth-bg.js"))
+name = re.search(r'aria-label="([^"]*)"', globe.group(0)) if globe else None
+ok("the sign-in pages' globe: a tab stop worked with keys, so no picture; its name says the keys, the way out too, and not that it is decoration",
+   bool(name) and 'tabindex="0"' in globe.group(0) and 'role="application"' in globe.group(0) and "decorative" not in name.group(1)
+   and all(w in name.group(1) and k in keys for w, k in (("Arrow keys", '"ArrowLeft"'), ("plus and minus", 'k === "+"'), ("Enter", 'k === "Enter"'), ("Escape", 'k === "Escape"'))),
+   globe and globe.group(0))
 bc = open(os.path.join(HERE, "tests", "browser_checks.py"), encoding="utf-8").read()
 ok("the browser checks hover a header button on every page", "a header button shows no hover label" in bc)
 

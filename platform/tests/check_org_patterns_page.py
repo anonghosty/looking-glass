@@ -269,7 +269,7 @@ ok("the Today card is gone: no _asks_today.html, no asks-today.js, no /api/mgmt/
    and '@app.route("/api/mgmt/asks")' not in read("hostpat_more.py"))
 ok("the asks tab stays on the research and TI analyst pages (the patterns card's asks tab)",
    'data-pat="asks"' in CARD and '_patterns_card.html' in read("templates/definitions.html") and '_patterns_card.html' in read("templates/unusual.html"))
-ok("a day's hosts are only counted (length)", "Array.isArray(h) ? h.length : h" in code)
+ok("a day's hosts come as their number", "const perDay = (j) => (analyst ? j.days : j.per_day) || {};" in code and "[latest(j)] || 0" in code)
 ok("text only as text: no innerHTML, outerHTML or insertAdjacentHTML", not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", code))
 ok("a researcher's counts are shown as the server sent them (its words kept, no arithmetic on them)",
    'const count = (v) => (typeof v === "number" ? fmt(v) : String(' in code)

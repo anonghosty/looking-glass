@@ -194,6 +194,16 @@ TID = (jt.get("target") or {}).get("id", "")
 r2 = call(ad, ad_csrf, "POST", "/api/connectors", {"kind": "opencti", "address": ADDR, "key": "good-token", "tlp": "amber", "name": "CSIRT OpenCTI",
                                                    "pass": j["pass"]}, grant=True)
 ok("…a pass works once", r2.status_code == 400, r2.status_code)
+ONE = {"kind": "opencti", "address": ADDR, "key": "good-token", "tlp": "amber"}
+before = sum(e == "connector_tested" for e, _ in AUDIT)          # each finished test wrote one entry
+codes = [call(ad, ad_csrf, "POST", "/api/connectors/test", ONE).status_code for _ in range(20 - before)]
+n_asked = len(SENT)
+last = [call(ad, ad_csrf, "POST", "/api/connectors/test", ONE) for _ in range(3)]
+ok("twenty tests in ten minutes are answered", 0 < before < 20 and set(codes) == {200}, (before, codes))
+ok("…the next is refused, says so, and nothing is sent", [r.status_code for r in last] == [429] * 3 and len(SENT) == n_asked
+   and "20 tests in 10 minutes" in (last[0].get_json() or {}).get("error", ""), ([r.status_code for r in last], len(SENT) - n_asked))
+told = [k for e, k in AUDIT if e == "connector_tested"][20:]
+ok("…the audit log says it once, not at every try", len(told) == 1 and told[0]["target"] == ADDR and told[0]["detail"].startswith("not tested"), told)
 
 print("== the key")
 raw = open(vault.path, encoding="utf-8").read()

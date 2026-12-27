@@ -18,6 +18,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(HERE, "tools", "looking-glass-release")
+if not os.path.isfile(TOOL):             # a maintainer check (tests/maintainer_rows.txt): a release ships no such tool
+    print("SKIPPED: not the maintainer's copy (no tools/looking-glass-release); a maintainer check, run with LG_SUITE=all")
+    sys.exit(77)
 passed = failed = 0
 for tool in ("git", "ssh-keygen"):
     if not shutil.which(tool):

@@ -126,7 +126,10 @@
     now.addEventListener("click", async () => {
       now.disabled = true; say("Checking the code folders…");
       try { const before = V; V = await api("/api/admin/code-check/run", {}); keepFocus(draw, now); say("Checked just now." + newer(before, V)); }
-      catch (e) { say(window.LGLoader.errorText(e, true), true); now.disabled = false; }
+      catch (e) {
+        if (e.view) { V = e.view; keepFocus(draw, now); }       // a check that could not finish: the card says so too
+        say(window.LGLoader.errorText(e, true), true); now.disabled = false;
+      }
     });
     body.append(now);
     // the files marked "Not ours": one command moves them all (deploy/quarantine_run.py), then "Check now"
@@ -168,6 +171,7 @@
     // never one listed in live_edits/ADDED; the dialog lists every file (the architect, B, 2026-12-08; the server's
     // batch_movable picks the same files)
     const added = (V.findings || []).filter((f) => f.kind !== "changed" && !f.decided && !(f.high && !f.compiled) && !f.listed);
+    const bulk = el("div", "st-row");      // the buttons for many files at once, in one row
     if (added.length > 1) {
       const all = el("button", "lg-btn", `Not ours: move all ${added.length} added files to quarantine`); all.type = "button";
       all.dataset.fk = "*all*"; all.dataset.fv = "quarantine-all";
@@ -182,7 +186,7 @@
         V = res.d; keepFocus(draw, all);
         say(`Recorded in the audit log: ${window.LGShare.count(res.d.count, "file")} not ours. Run the commands shown under each file on the server, or all at once:\n${res.d.command}` + newer(before, res.d));
       });
-      body.append(all);
+      bulk.append(all);
     }
     else if (!added.length && !marked.length && V.findings.length) body.append(el("p", "st-hint", "Nothing left to move."));
     // every compiled-Python row at once (the user, 2026-12-08: "there has to be move all compiled files out button"):
@@ -203,7 +207,7 @@
         V = res.d; keepFocus(draw, mc);
         say(`Recorded in the audit log: ${res.d.count} compiled file${res.d.count === 1 ? "" : "s"} marked. Run on the server, the dry run first:\n${res.d.command}` + newer(before, res.d));
       });
-      body.append(mc);
+      bulk.append(mc);
     }
     // the release's own files that changed (live edits): keep them all as yours with one password (the maintainer,
     // 2026-12-02); the confirm lists every file with its SHA-256 (the architect); HIGH files are never in it
@@ -222,8 +226,9 @@
         V = res.d; keepFocus(draw, keepAll);
         say(`Kept as yours: ${res.d.count} changed file${res.d.count === 1 ? "" : "s"}, each in the audit log.` + newer(before, res.d));
       });
-      body.append(keepAll);
+      bulk.append(keepAll);
     }
+    if (bulk.children.length) body.append(bulk);
     // what was kept as yours stays visible, folded (the architect: approved must not mean invisible)
     if ((V.approved_list || []).length) {
       const det = el("details", "ci-kept");
@@ -242,7 +247,7 @@
     const main = (V.findings || []).filter((f) => !f.landed);
     const held = (V.findings || []).filter((f) => f.landed);
     if (main.length) {
-      const wrap = el("div", "table-wrap"); const t = el("table", "hosts ci-table");
+      const wrap = el("div", "table-wrap"); const t = el("table", "hosts ci-table"); t.classList.add("keep-last");
       const hr = el("tr"); for (const h of ["File", "What was found", "SHA-256 now", "Found", "Action"]) hr.append(el("th", null, h));
       t.append(el("thead")); t.tHead.append(hr);
       const tb = el("tbody");
@@ -251,15 +256,15 @@
         tr.append(el("td", "mono", f.key));
         const what = el("td", null, f.kind_text + (f.former ? " (an earlier release shipped a file of this name)" : ""));
         if (f.expected) what.append(el("small", "muted mono ci-sha", ` The release lists ${f.expected}.`));
-        tr.append(what, el("td", "mono ci-sha", f.sha256), el("td", null, f.first_seen));
-        const acts = el("td", "ci-acts");
+        tr.append(what, el("td", "mono ci-sha", f.sha256), window.lgWhole(el("td", null, f.first_seen)));
+        const cell = el("td"), acts = el("div", "ci-acts"); cell.append(acts);
         // listed in live_edits/ADDED (the service reads that one file, read-only; the maintainer, 2026-12-08, G): kept
         // until the next release, never moved, so no button at all, HIGH or not (the lead, 2026-12-08: the server
         // refuses to mark a listed file not ours, 409, so a button there could only fail). Not listed: as before
         if (f.listed && !f.decided) {
           // in the main list only when not as landed (no landed hash, or changed since it landed): it stays HIGH
           acts.append(el("p", "ci-nokeep ci-listed", "Listed in ADDED, but not as it was landed (no landed SHA-256 there, or the file changed since): kept until the next release, and HIGH until it matches again"));
-          tr.append(acts); tb.append(tr);
+          tr.append(cell); tb.append(tr);
           continue;
         }
         // a HIGH file or a link cannot be kept (the server refuses it): a plain line in place of the button, so pressing
@@ -295,7 +300,7 @@
           out.addEventListener("click", () => act(f, "quarantine", out));
           acts.append(keep, out);
         }
-        tr.append(acts); tb.append(tr);
+        tr.append(cell); tb.append(tr);
       }
       t.append(tb); wrap.append(t); body.append(wrap);
     }
@@ -329,7 +334,8 @@
           const tr = el("tr");
           const what = el("td", "mono", a.key);
           what.append(el("small", "muted", a.release ? " (differs from the release's copy)" : " (not shipped by the release)"));
-          tr.append(what, el("td", "mono ci-sha", a.sha256), el("td", "mono", `manage/${a.tool}.py`), el("td", null, a.at));
+          const by = window.lgBreak(el("td", "mono", `manage/${a.tool}.py`), /(_)/);      // goes on after an underscore, not inside a word
+          tr.append(what, el("td", "mono ci-sha", a.sha256), by, window.lgWhole(el("td", null, a.at)));
           tb.append(tr);
         }
         t.append(tb); wrap.append(t); body.append(wrap);

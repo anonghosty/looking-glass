@@ -29,6 +29,12 @@ The format it checks
                                      "audit_retention_set", recorded at start-up and whenever it changes); the archive's
                                      own dates come from the rotation entry written into the next file when it was
                                      archived (event "audit_archived"), which the note must agree with
+  A line that is cut off is "damaged" only when the chain shows that it already was when the next entry was written:
+  that entry (event "audit_line_damaged") links to the piece and names it. Everything else is a change. Either way the log
+  is not verified.
+  When Looking Glass finds that the log's end and audit.head do not fit, its next entry says so (event
+  "audit_head_conflict") and holds what audit.head said. What fits now is whole again; that entry stays a "past event",
+  unless a line that is there is not the one audit.head named: that is a change.
   log/audit_checkpoints/             signed checkpoints: checkpoint-*.json {"head": hash of entry N, "entry": N, ...} and
                                      its SSH signature (.sig, namespace "looking-glass-audit"); the signing public key is
                                      recorded in the chain (event "audit_signing_key"). Each head must be the hash of the
@@ -53,10 +59,12 @@ import sys
 import time
 
 ZERO = "0" * 64
+FAR = 3e10                                        # seconds: the year 2920. No time and no count of days in a log is further away
+_decode = json.JSONDecoder().decode               # json.loads without its checks of the type, which entry() need not make
 
 
 def sha(line):
-    return hashlib.sha256(line.encode("utf-8")).hexdigest()
+    return hashlib.sha256(line.encode("utf-8", "surrogateescape")).hexdigest()
 
 
 def file_sha(path):
@@ -71,11 +79,17 @@ class Damaged(Exception):
     """A file of the log that cannot be read (a damaged archive: bad gzip data, cut short, not text)."""
 
 
+def split(raw):
+    """The lines of a file's bytes. A byte that is not text stays in its line (surrogateescape), so sha() gives the hash of
+    the bytes as they are, and one bad letter costs one line, not the file."""
+    return [ln for ln in raw.decode("utf-8", "surrogateescape").split("\n") if ln.strip(" \t\r\v\f")]
+
+
 def _lines(path):
     opener = gzip.open if path.endswith(".gz") else open
     try:
-        with opener(path, "rt", encoding="utf-8") as f:
-            return [ln.rstrip("\n") for ln in f if ln.strip()]
+        with opener(path, "rb") as f:
+            return split(f.read())
     except FileNotFoundError:
         return []
     except (OSError, EOFError, ValueError, gzip.zlib.error) as e:      # zlib through gzip: no module beyond the list
@@ -83,11 +97,150 @@ def _lines(path):
         raise Damaged(f"{os.path.basename(path)}: {type(e).__name__}") from None
 
 
+def read_log(folder):
+    """The log in folder, oldest line first: (lines, archives read, names of the files that cannot be read)."""
+    lines, archives, bad, part = [], [], [], []
+    current = os.path.join(folder, "audit.log")
+    for p in sorted(glob.glob(os.path.join(folder, "audit_archive", "audit-*.log.gz"))) + [current]:
+        newest = part
+        try:
+            part = _lines(p)
+        except Damaged:
+            part = []
+            bad.append(os.path.basename(p))       # the name only, never the exception text (code scanning #28)
+            continue
+        if p != current:
+            archives.append(p)
+        elif part and part == newest:
+            break                                 # stopped between making the archive and removing the file: the same entries
+        lines.extend(part)
+    return lines, archives, bad
+
+
+def entry(line):
+    """A line as an entry (a dict), or None: not JSON, not an object, not text, nested too deep to read, or of a time that no
+    calendar holds."""
+    try:
+        if not line.isascii():
+            line.encode("utf-8")
+        rec = _decode(line)
+    except (ValueError, RecursionError):
+        return None
+    try:                                          # asked of every line: the common case first
+        return rec if -FAR < rec["t"] < FAR else None
+    except (KeyError, TypeError):                 # no time, or one that is no number (when() leaves it out); or no object at all
+        return rec if isinstance(rec, dict) else None
+
+
+def glued(line):
+    """Older versions wrote the next entry right behind a line that was cut off: (that entry, its own text) when its link
+    is the hash of the piece before it, else None."""
+    at = line.find('{"t": ', 1)
+    while at > 0:
+        rec, piece = entry(line[at:]), line[:at]
+        # those versions read the piece as text, a cut letter as U+FFFD
+        read = piece.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+        if rec and rec.get("prev") in (sha(piece), sha(read)):
+            return rec, line[at:]
+        at = line.find('{"t": ', at + 1)
+    return None
+
+
+def ends(line):
+    """What audit.head may say of a last line: its hash (after glued(), older versions noted the entry's own)."""
+    both = None if entry(line) else glued(line)
+    return (sha(line), sha(both[1])) if both else (sha(line),)
+
+
+def fits(saved, link, n):
+    """Whether audit.head (saved) names entry n with this hash."""
+    return isinstance(saved, dict) and saved.get("head") == link and saved.get("entries") == n
+
+
+def _cut(path):
+    """Whether the file's last line has no line end."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(-1, 2)
+            return f.read(1) != b"\n"
+    except OSError:                               # no file, or an empty one
+        return False
+
+
+DAMAGED_EVENT, BEHIND_EVENT, CONFLICT_EVENT = "audit_line_damaged", "audit_head_behind", "audit_head_conflict"
+
+
+def vouched(line, n, before, after, saved):
+    """Whether the chain shows that line n, which is no entry, was already cut off when the next entry was written.
+    before: the hash of the line before it; after: the next line, None when there is none; saved: audit.head, given only
+    when the last line has no line end."""
+    if after is None:
+        return fits(saved, before, n - 1)
+    if glued(line):
+        return True                               # the next line's own link holds the rest
+    rec = entry(after) or {}
+    d = rec.get("damaged") if isinstance(rec.get("damaged"), dict) else {}
+    return (rec.get("event") == DAMAGED_EVENT and rec.get("prev") == sha(line) == d.get("sha256") and d.get("entry") == n
+            and d.get("before") == before)
+
+
+def head_said(rec, last, lines, gone, start):
+    """What audit.head said when this entry (audit_head_conflict, audit_head_behind or audit_line_damaged) was written, held
+    against the lines themselves: ("past" | "behind" | "fits" | "changed", in words). The entry's own words are not
+    believed. last: the number of the last whole line before it; start: the link of the first line kept."""
+    f = rec.get("damaged" if rec.get("event") == DAMAGED_EVENT else "found")
+    if not isinstance(f, dict) or f.get("entry") != last + (rec.get("event") == DAMAGED_EVENT) or "head" not in f:
+        return "changed", "an entry about audit.head that does not fit the line before it"
+    h = f["head"]
+    if h is None:
+        return "past", "audit.head was missing or could not be read"
+    n = h.get("entries") if isinstance(h, dict) else None
+    if not isinstance(n, int) or not isinstance(h.get("head"), str):
+        return "changed", "an entry about audit.head that does not hold what audit.head said"
+    if n > last:
+        return "past", f"{n - last} entr{'y' if n - last == 1 else 'ies'} that audit.head knew {'was' if n - last == 1 else 'were'} not there"
+    if n >= gone and h["head"] not in (ends(lines[n - gone - 1]) if n > gone else (start,)):
+        return "changed", f"entry {n} is not the one audit.head named (recorded in the entry after it)"
+    behind = last - n
+    return ("past" if behind > 1 else "behind" if behind else "fits",
+            f"audit.head was older than the log by {behind} entries" if behind else "an entry about audit.head, which fitted")
+
+
+def word(r):
+    """The result in a few words."""
+    return "BROKEN" if r["break"] else "damaged" if r["damaged"] else "whole now, with a past event" if r["past"] else "whole"
+
+
+def told(r):
+    """A result that is not plainly whole, in the same words everywhere: a change first, then what is damaged, then what
+    happened in the past."""
+    b, d, past = r["break"], r["damaged"], r["past"]
+    n = f"{len(d)} damaged line{'' if len(d) == 1 else 's'}, the first at entry {d[0]['entry']}" if d else ""
+    if b:
+        out = f"BROKEN at entry {b['entry']}{_at(b)}: {b['what']}." + (f" Also {n}." if d else "")
+    elif d:
+        out = (f"NOT verified. {n}: {d[0]['what']}. That is how a crash, a power cut or a full disk looks; someone who can "
+               "write this file can make it look the same. What the line said is lost. The chain does not prove the entries "
+               "before it; an earlier head or a checkpoint kept elsewhere does. No changed line was found.")
+    else:
+        out = "The chain is whole now."
+    if past:
+        out += "".join(f" Past event at entry {p['entry']}{_at(p)}: {p['what']}." for p in past[-3:])
+        out += f" {len(past) - 3} earlier past event(s) not named here." if len(past) > 3 else ""
+        out += (" The last entries before it may have been removed, changed or lost. A power cut can cause this; so can a hand. "
+                "The chain cannot tell which: compare with an earlier head or a checkpoint kept elsewhere.")
+    return out
+
+
+def _at(x):
+    return f" ({when(x['t'])})" if when(x.get("t")) else ""
+
+
 def _json(path, many=False):
     try:
         with open(path, encoding="utf-8") as f:
             return [json.loads(ln) for ln in f if ln.strip()] if many else json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return [] if many else None
 
 
@@ -102,7 +255,7 @@ def _notes(path):
                     continue
                 try:
                     n = json.loads(ln)
-                except ValueError:
+                except (ValueError, RecursionError):
                     n = None
                 # a real archive holds at least one entry: a note for an empty one can only be made up (it would add a
                 # removal without changing the entry count audit.head is checked against)
@@ -116,26 +269,42 @@ def _notes(path):
     return good, bad
 
 
-def _int(x):
+def number(x, default=0.0):
+    """x as a number no further from 0 than FAR: a time or a count of days that can be reckoned with and printed, whatever
+    a file says (1e999 is JSON too)."""
     try:
-        return int(x)
+        if abs(float(x)) <= FAR:
+            return float(x)
+        x = float(x)
+    except OverflowError:                           # a whole number of hundreds of digits: compared as it is
+        pass
     except (TypeError, ValueError):
+        return default
+    if x > 0:
+        return FAR
+    return -FAR if x < 0 else default               # default: "not a number", which JSON can hold as well
+
+
+def _int(x):
+    """x as a count of entries, 0 for what cannot be one."""
+    try:
+        n = int(x)
+    except (TypeError, ValueError, OverflowError):
         return 0
+    return n if abs(n) < 10 ** 15 else 0
 
 
-_SEAL_RX = re.compile(r"(\d+) entries written before the chain sealed.*SHA-256 ([0-9a-f]{64})")
+# the words audit_portal.py writes, and has written since the first seal (2026-11-11); any other text is no seal
+_SEAL_RX = re.compile(r"(?<!\d)(\d{1,12}) entries written before the chain sealed · SHA-256 ([0-9a-f]{64})")
 
 
 def when(t):
-    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(t)) if isinstance(t, (int, float)) and t else ""
+    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(max(0, number(t)))) if isinstance(t, (int, float)) and t else ""
 
 
 def _pre_chain(lines):
     for i, ln in enumerate(lines):
-        try:
-            rec = json.loads(ln)
-        except ValueError:
-            continue
+        rec = entry(ln)
         if isinstance(rec, dict) and "prev" in rec:     # valid JSON that is not an entry (5, "x", [..]) is no entry
             return lines[:i]
     return []
@@ -158,10 +327,7 @@ def _keys_in(lines):
     for ln in lines:
         if '"audit_signing_key"' not in ln:
             continue
-        try:
-            rec = json.loads(ln)
-        except ValueError:
-            continue
+        rec = entry(ln)
         m = _KEY_RX.search(str(rec.get("detail") or "")) if isinstance(rec, dict) and rec.get("event") == "audit_signing_key" else None
         if m:
             keys.append(m.group(1))
@@ -257,16 +423,9 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     gap_days: a jump in time around a removed archive longer than this is reported; checkpoints: a folder of signed
     checkpoints (default: audit_checkpoints/ beside the log); extra_keys: the public keys to trust INSTEAD of the
     chain's (the auditor's own copy: a rewritten log can record keys of its own)."""
-    archives = sorted(glob.glob(os.path.join(folder, "audit_archive", "audit-*.log.gz")))
-    lines, damaged = [], []
-    for p in archives + [os.path.join(folder, "audit.log")]:
-        try:
-            lines.extend(_lines(p))
-        except Damaged:
-            # built from the file name only, never from the exception text (code scanning #28: what reaches the web
-            # page must not come from an exception)
-            damaged.append(os.path.basename(p) + ": unreadable")
-    archives = [p for p in archives if not any(d.startswith(os.path.basename(p) + ":") for d in damaged)]
+    lines, archives, unreadable = read_log(folder)
+    saved = _json(os.path.join(folder, "audit.head"))
+    saved = saved if isinstance(saved, dict) else None
     removed, bad_notes = _notes(os.path.join(folder, "audit_archive", "removed.jsonl"))
     gone = sum(_int(r.get("entries")) for r in removed)            # entries of archives the retention removed
 
@@ -276,19 +435,38 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     brk, started = None, False
     if bad_notes:
         brk = {"entry": gone + 1, "what": f"{bad_notes} line(s) in the retention notes (removed.jsonl) that are not a note"}
-    if damaged and not brk:
-        brk = {"entry": gone + 1, "what": f"a file of the log cannot be read, it is damaged ({', '.join(damaged[:3])})"}
-    hashes = []
+    if unreadable and not brk:
+        brk = {"entry": gone + 1, "what": f"a file of the log cannot be read ({', '.join(x + ': unreadable' for x in unreadable[:3])}): "
+                                          "damaged or changed, the check cannot tell. It counts as changed"}
+    hashes, damaged, warnings, past = [], [], [], []
+    start = prev if prev is not None else ZERO
+    cut = saved if _cut(os.path.join(folder, "audit.log")) else None
     for i, ln in enumerate(lines):
         n = gone + i + 1                                           # the entry's number since the log began
-        try:
-            rec = json.loads(ln)
-            if not isinstance(rec, dict):
-                raise ValueError("not an object")
-        except ValueError:
-            brk = brk or {"entry": n, "what": "a line that is not a valid entry"}
+        rec = entry(ln)
+        if rec is None:
+            after = lines[i + 1] if i + 1 < len(lines) else None
+            if vouched(ln, n, hashes[-1] if hashes else start, after, cut):
+                damaged.append({"entry": n, "what": "the line was already cut off when the next entry was written" if after
+                                else "the last line is cut off, and audit.head names the entry before it"})
+            elif not glued(ln) or saved is None:
+                brk = brk or {"entry": n, "what": "a line that is not a valid entry"}
+            else:                                                  # the last line: audit.head is compared below
+                damaged.append({"entry": n, "what": "the line was already cut off when the next entry was written"})
             prev = sha(ln); hashes.append(prev)
             continue
+        if rec.get("event") in (DAMAGED_EVENT, BEHIND_EVENT, CONFLICT_EVENT):
+            # the service found audit.head and the log's end apart, and wrote this entry before any other
+            whole = n - 1 - (rec["event"] == DAMAGED_EVENT)        # the last whole line before it...
+            whole -= bool(i and (entry(lines[i - 1]) or {}).get("event") == "audit_archived"       # ...or the one before a
+                          and isinstance(rec.get("found"), dict) and rec["found"].get("entry") == whole - 1)   # rotation entry
+            kind, what = head_said(rec, whole, lines, gone, start)
+            if kind == "past":
+                past.append({"entry": n, "t": rec.get("t"), "what": what})
+            elif kind == "behind":
+                warnings.append(f"entry {whole} was written, audit.head not yet: the service was stopped there (recorded in entry {n})")
+            elif kind == "changed" or rec["event"] != DAMAGED_EVENT:
+                brk = brk or {"entry": n, "t": rec.get("t"), "what": what}
         t = rec.get("t")
         first_t = t if first_t is None else first_t
         last_t = t if t is not None else last_t
@@ -305,14 +483,23 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
 
     head = hashes[-1] if hashes else ZERO
     head_entry = gone + len(lines)
-    saved = _json(os.path.join(folder, "audit.head"))
-    saved = saved if isinstance(saved, dict) else None
     head_file = "missing"
     if saved:
-        head_file = "matches" if saved.get("head") == head and saved.get("entries") == head_entry else "differs"
-        if head_file == "differs" and not brk:
-            brk = {"entry": head_entry, "t": last_t, "what": "the last entries do not match audit.head (entries removed from the end?)"}
-    elif chained and not brk:
+        named = _int(saved.get("entries"))
+        if named == head_entry and saved.get("head") in (ends(lines[-1]) if lines else (head,)):
+            head_file = "matches"
+        elif lines and fits(saved, hashes[-2] if len(hashes) > 1 else start, head_entry - 1):
+            head_file = "one behind"                               # a line cut off is told above, as damaged or as a break
+            if entry(lines[-1]):
+                warnings.append(f"entry {head_entry} is written, audit.head not yet: the service was stopped there, or is writing. "
+                                "The next entry records it")
+        else:
+            head_file = "differs"
+            brk = brk or {"entry": head_entry, "t": last_t, "what":
+                          f"the log ends at entry {head_entry}, audit.head names entry {named}: entries removed from the end, or "
+                          "lost in a power cut. It counts as changed" if named > head_entry
+                          else "the last entries do not match audit.head (entries removed from the end?)"}
+    elif lines and not brk:
         # Looking Glass writes audit.head with every chained entry: without it, entries cut from the end would not show
         # (external review, 2026-11-12)
         brk = {"entry": head_entry, "t": last_t, "what": "audit.head is missing (entries may have been cut from the end)"}
@@ -324,10 +511,7 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     chain_seal = None
     for ln in lines:
         if '"audit_sealed"' in ln:
-            try:
-                rec = json.loads(ln)
-            except ValueError:
-                continue
+            rec = entry(ln)
             m = _SEAL_RX.search(str(rec.get("detail") or "")) if isinstance(rec, dict) and rec.get("event") == "audit_sealed" else None
             if m:
                 chain_seal = {"entries": int(m.group(1)), "sha256": m.group(2)}
@@ -358,10 +542,9 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     # first already removed when the second is written)
     seen, archived = set(), set()
     for ln in lines:
-        try:
-            rec = json.loads(ln)
-        except ValueError:
+        if '"audit_archive' not in ln:                 # most lines: not read a second time
             continue
+        rec = entry(ln)
         if not isinstance(rec, dict):
             continue
         if rec.get("event") in ("audit_archive_removed", "audit_archive_deleted_early") and isinstance(rec.get("removed"), dict):
@@ -376,11 +559,6 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     def excused(i, n):
         return i < len(removed) - 1 and (n.get("archive"), n.get("last_hash")) not in archived
 
-    def num(x, default=0.0):
-        try:
-            return float(x)
-        except (TypeError, ValueError):
-            return default
     unaccounted = [n.get("archive") for i, n in enumerate(removed[:recorded])
                    if (n.get("archive"), n.get("last_hash")) not in seen and not excused(i, n)]
     if unaccounted and not brk:
@@ -402,10 +580,7 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     for ln in lines:
         if '"audit_retention_set"' not in ln and '"audit_archive' not in ln:
             continue
-        try:
-            rec = json.loads(ln)
-        except ValueError:
-            continue
+        rec = entry(ln)
         if not isinstance(rec, dict):
             continue
         if rec.get("event") == "audit_archived" and isinstance(rec.get("archived"), dict):
@@ -418,12 +593,12 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
                 rotated.append((rec.get("target"), rec["archived"]["last_hash"]))
         elif rec.get("event") == "audit_retention_set":
             try:
-                history.append((num(rec.get("t")), int(rec.get("target"))))
+                history.append((number(rec.get("t")), int(number(rec.get("target"), None))))
             except (TypeError, ValueError):
                 pass
         elif rec.get("event") in ("audit_archive_removed", "audit_archive_deleted_early"):
             rm = rec.get("removed") if isinstance(rec.get("removed"), dict) else {}
-            rec_at[(rec.get("target"), rm.get("last_hash"))] = num(rec.get("t"))
+            rec_at[(rec.get("target"), rm.get("last_hash"))] = number(rec.get("t"))
     removals = []
     for i, n in enumerate(removed):
         key = (n.get("archive"), n.get("last_hash"))
@@ -440,16 +615,16 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
                 days = d
         recorded_setting = days is not None
         if days is None:
-            days = int(num(n.get("retention_days")))
+            days = int(number(n.get("retention_days")))
         why = []
         # Looking Glass records a removal in the same write that makes it: a note not recorded in the chain, with no
         # retention setting in the chain to judge it by, can only be judged by its own claims, so it is not accepted
         if pending and not recorded_setting:
             why.append("it is not recorded in the chain and no retention setting is recorded to judge it by (Looking Glass "
                        "records each removal in the same write that makes it)")
-        if num(n.get("removed_at")) > at + 60:
-            why.append(f"its note claims a removal time ({when(num(n.get('removed_at')))}) later than the removal was recorded ({when(at)})")
-        if recorded_setting and n.get("retention_days") is not None and num(n.get("retention_days")) < days:
+        if number(n.get("removed_at")) > at + 60:
+            why.append(f"its note claims a removal time ({when(number(n.get('removed_at')))}) later than the removal was recorded ({when(at)})")
+        if recorded_setting and n.get("retention_days") is not None and number(n.get("retention_days")) < days:
             why.append(f"its note claims a retention of {n.get('retention_days')} days, the setting was {days} days")
         rot = rotations.get((n.get("archive"), n.get("last_hash"))) or by_link.get(n.get("last_hash")) \
             or rotations.get(n.get("archive"))
@@ -462,14 +637,14 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
             if rot.get("entries") != n.get("entries"):
                 diff.append(f"entries ({n.get('entries')}, recorded {rot.get('entries')})")
             for k in ("oldest", "newest"):
-                if rot.get(k) is not None and abs(num(n.get(k), -1e18) - num(rot.get(k))) > 1:
-                    diff.append(f"{k} entry ({when(num(n.get(k), 0))}, recorded {when(num(rot.get(k)))})")
+                if rot.get(k) is not None and abs(number(n.get(k), -1e18) - number(rot.get(k))) > 1:
+                    diff.append(f"{k} entry ({when(number(n.get(k), 0))}, recorded {when(number(rot.get(k)))})")
             if diff:
                 why.append("its note disagrees with the rotation recorded when it was archived: " + ", ".join(diff))
-        newest = num((rot or n).get("newest"), None)
+        newest = number((rot or n).get("newest"), None)
         if newest is None:
             why.append("its note gives no newest entry")
-        elif newest > min(at, num(n.get("removed_at"), at)) - days * 86400 + 1:
+        elif newest > min(at, number(n.get("removed_at"), at)) - days * 86400 + 1:
             why.append(f"its newest entry ({when(newest)}) was not yet {days} days old when it was removed")
         removals.append({"archive": n.get("archive"), "entries": n.get("entries"), "oldest": (rot or n).get("oldest"),
                          "newest": (rot or n).get("newest"), "removed_at": at, "retention_days": days,
@@ -498,10 +673,10 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
         rk = lambda x: rotations.get((x.get("archive"), x.get("last_hash"))) or rotations.get(x.get("archive"))
         nxt = (rk(removed[i + 1]) or removed[i + 1]).get("oldest") if i + 1 < len(removed) else first_t
         n = dict(n, newest=(rk(n) or n).get("newest"))
-        if n.get("newest") and nxt and num(nxt) - num(n["newest"]) > gap_days * 86400:
-            gaps.append({"after": n.get("archive"), "from": n["newest"], "to": nxt, "days": int((num(nxt) - num(n["newest"])) // 86400)})
+        if n.get("newest") and nxt and number(nxt) - number(n["newest"]) > gap_days * 86400:
+            gaps.append({"after": n.get("archive"), "from": n["newest"], "to": nxt, "days": int((number(nxt) - number(n["newest"])) // 86400)})
 
-    out = {"ok": brk is None, "entries": head_entry, "removals_recorded": recorded - len(unaccounted),
+    out = {"ok": brk is None and not damaged, "damaged": damaged, "past": past, "unreadable": unreadable, "entries": head_entry, "removals_recorded": recorded - len(unaccounted),
            "removals_pending": len(removed) - recorded, "removed_early": removed_early, "removal_gaps": gaps,
            "removals": removals, "retention_history": [{"t": t, "days": d} for t, d in history], "kept": len(lines), "removed_by_retention": gone, "chained": chained,
            "before_chain": before, "first": first_t, "last": last_t, "head": head, "head_entry": head_entry,
@@ -514,7 +689,7 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
         brk = cp["problems"][0]
         out.update(ok=False, **{"break": brk})
     # what does not break the chain but should be looked at (an unsigned checkpoint): said, never left out
-    out["warnings"] = [w["what"] for w in cp.get("warnings", [])]
+    out["warnings"] = warnings + [w["what"] for w in cp.get("warnings", [])]
 
     if earlier:
         h, n = earlier
@@ -537,9 +712,13 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
         if found:
             e.update(found)
             e["same_entry"] = n is None or n == found["entry"]
-            e["proven"] = out["ok"] and e["same_entry"] and found["where"] == "kept"
+            # a damaged line after it takes nothing from it: the links up to the earlier head are whole
+            e["proven"] = (out["break"] is None and all(d["entry"] > found["entry"] for d in damaged)
+                           and e["same_entry"] and found["where"] == "kept")
         else:
             e["proven"] = False
+        if damaged and not brk and not (found and e["same_entry"]):
+            out["break"] = {"entry": damaged[0]["entry"], "what": "the earlier head is not at its entry: the log up to it was changed"}
         out["earlier"] = e
     return out
 
@@ -557,6 +736,13 @@ def check_manifest(root):
         elif file_sha(p) != f["sha256"]:
             bad.append(f"{f['path']}: changed")
     return {"files": len(m.get("files", [])), "problems": bad, "made": m.get("generated"), "by": m.get("generated_by")}
+
+
+def result(good, past):
+    """(the exit code, the last line): 0 verified, 3 verified with a past event, 1 not verified (2: a wrong command)."""
+    if not good:
+        return 1, "NOT verified"
+    return (3, f"verified, with {len(past)} past event{'' if len(past) == 1 else 's'}") if past else (0, "verified")
 
 
 def main():
@@ -589,7 +775,7 @@ def main():
     good = r["ok"] and (not r["manifest"] or not r["manifest"]["problems"]) and (not earlier or r["earlier"]["proven"])
     if a.json:
         print(json.dumps(r, indent=2))
-        return 0 if good else 1
+        return result(good, r["past"])[0]
 
     print("Looking Glass audit log: independent check")
     print(f"  folder            {log}")
@@ -627,11 +813,10 @@ def main():
             print(f"  ATTENTION         {p['what']}")
     for w in r.get("warnings", []):
         print(f"  WARNING           {w}")
-    if r["ok"]:
+    if r["ok"] and not r["past"]:
         print("  chain             WHOLE: no entry was changed, inserted or removed, and nothing was cut from the end")
     else:
-        b = r["break"]
-        print(f"  chain             BROKEN at entry {b['entry']}{' (' + when(b.get('t')) + ')' if b.get('t') else ''}: {b['what']}")
+        print(f"  chain             {told(r)}")
     if earlier:
         e = r["earlier"]
         if not e["found"]:
@@ -643,9 +828,10 @@ def main():
             print(f"  earlier head      found at entry {e['entry']}, NOT at entry {e['entry_given']} as noted: entries before it were added or removed.")
         else:
             print(f"  earlier head      found at entry {e['entry']} ({when(e.get('t'))})"
-                  + (": the log up to it is exactly the log of the earlier audit." if r["ok"] else ", but the chain is broken (see above)."))
-    print("RESULT: " + ("verified" if good else "NOT verified"))
-    return 0 if good else 1
+                  + (": the log up to it is exactly the log of the earlier audit." if e["proven"] else ", but the chain is broken (see above)."))
+    code, last = result(good, r["past"])
+    print(f"RESULT: {last}")
+    return code
 
 
 if __name__ == "__main__":

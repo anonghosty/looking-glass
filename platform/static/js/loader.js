@@ -51,10 +51,15 @@
   // a promise that failed and that nothing on the page caught (loader.js is on every page but the sign-in ones): it stays
   // an error in the browser's console, with one line in plain words (once for each error). Nothing is shown on the page:
   // what to say there belongs to the part that failed. A request or a page animation that was stopped is no error.
+  // One exception: the question window (confirm-list.js) did not load. A button that asks first then does nothing, and
+  // the foot of the page says so at every press.
   const told = new Set();
   function uncaught(e) {
     const why = e.reason, name = (why && why.name) || "", text = String((why && why.message) || why || "");
     if (name === "AbortError" || (/^(InvalidState|Timeout)Error$/.test(name) && /transition/i.test(text))) { e.preventDefault(); return; }
+    if (name === "TypeError" && !window.LGConfirmList && [...document.scripts].some((s) => s.src.includes("/confirm-list.js")) && !lost(why)) {
+      netLine("Part of this page did not load, so a button that asks you first does nothing. Reload the page, then try again.", false, true);
+    }
     const key = `${name}: ${text}`;
     if (told.has(key) || told.size >= 20) return;
     told.add(key);
@@ -92,6 +97,11 @@
     const method = String(opts.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const again = (method === "GET" || method === "HEAD") && opts.lgRetry !== false;
     const onWait = typeof opts.lgWait === "function" ? opts.lgWait : null;
+    if (window.LGHand?.scripted() && new URL(input instanceof Request ? input.url : String(input), location.href).origin === location.origin) {
+      const headers = new Headers(opts.headers || (input instanceof Request ? input.headers : undefined));
+      headers.set("X-LG-Scripted", "1");         // hand-click.js: a high-value action is then refused (stepup.py)
+      init = { ...opts, headers };
+    }
     let r = null, waited = false;
     try {
       for (let i = 0; ; i++) {
@@ -526,6 +536,16 @@
         return { ok: false, status: 0, data: {}, message: window.LGLoader.downloadMessage(e) };
       }
     },
+    /** ask(): a fetch (X-LG-Poll: 1) whose figures may still be being worked out (being_worked.py): asked again until they
+        are in, 3 minutes at most. on(): false once nobody waits for it. Returns the last answer, as fetch gives it. */
+    async untilIn(ask, on) {
+      const until = Date.now() + 180000;
+      for (;;) {
+        const r = await ask();
+        if (r.status !== 202 || (on && !on()) || Date.now() > until) return r;
+        await new Promise((ok) => setTimeout(ok, 3000));
+      }
+    },
     /** fetch, trying once more on its own when Looking Glass could not be reached (a restart takes seconds) */
     async fetchOnceMore(url, opts) {
       let r = null;
@@ -607,8 +627,8 @@
   });
 
   // keyboard focus for every dialog on every page (dialog-focus.js) and the fresh check before high-value actions
-  // (lg-stepup.js): loaded from here, which every page already has
-  for (const f of ["dialog-focus.js", "lg-stepup.js"]) {
+  // (lg-stepup.js, hand-click.js): loaded from here, which every page already has
+  for (const f of ["dialog-focus.js", "lg-stepup.js", "hand-click.js"]) {
     if (document.querySelector(`script[src*="${f}"]`)) continue;
     const s = document.createElement("script");
     s.src = (document.currentScript?.src || "/static/js/loader.js").replace(/loader\.js(\?.*)?$/, `${f}$1`);   // the same ?v= (static_cache.py)
@@ -724,6 +744,21 @@
     if (part && r >= whole) return `>${digits(whole - 1, d)}%`;
     return `${digits(r, d)}%`;
   };
+  // an element's words with every date, time or file ending beside it and CVE number in one piece: a line breaks at a hyphen else (app.css .one-line).
+  // A date with its time is one piece too, but for a phone: there the line may break between them. For elements that hold only text: it takes any child element away
+  const WHOLE = /(\d{4}-\d\d-\d\d(?: \d\d:\d\d|\.[a-z]{2,4}\b)?|CVE-\d{4}-\d+)/i;
+  window.lgWhole = (e, parts = WHOLE) => {
+    const whole = (...x) => { const s = document.createElement("span"); s.className = "one-line"; s.append(...x); return s; };
+    e.replaceChildren(...e.textContent.split(parts).map((x, i) => {
+      if (i % 2 === 0) return x;
+      const [day, time] = x.split(" "); return time ? whole(whole(day), ` ${time}`) : whole(x);
+    }));
+    return e;
+  };
+  // an address and its port: a line breaks before the port, never in it
+  window.lgPort = (e) => window.lgWhole(e, /(:\d{1,5})$/);
+  // a long text with places to break a line, each after one of its own signs (after: which, as a look-behind); its words stay the same when copied
+  window.lgBreak = (e, sign) => { e.replaceChildren(...e.textContent.split(sign).flatMap((x, i) => (i % 2 ? [x, document.createElement("wbr")] : [x]))); return e; };      // sign: a group, /(:)/
   window.LGShare = {
     pct(x, d = 0) { x = Number(x) || 0; return words(Math.floor(x * 100 * 10 ** d + 0.5), d, x > 0, x < 1); },
     of(part, total, d = 0) {
@@ -734,6 +769,7 @@
       return total > shown ? `Top ${shown.toLocaleString()} of ${total.toLocaleString()}${noun ? " " + noun : ""}` : "";
     },
     count(n, one, many = `${one}s`) { return `${typeof n === "string" ? n : (Number(n) || 0).toLocaleString("en-US")} ${Number(n) === 1 ? one : many}`; },
+    one: { devices: "device", events: "event", hosts: "host", records: "record" },      // the units the charts count in, each with its singular
     other(rows, total, key = "count") {
       return Math.max(0, (Number(total) || 0) - (rows || []).reduce((a, r) => a + (Number(r[key]) || 0), 0));
     },

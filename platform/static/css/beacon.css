@@ -41,6 +41,8 @@
 .bh-scroll { overflow-x: auto; margin-top: 8px; }
 .bh-table { border-collapse: collapse; width: 100%; font-size: 12px; }
 .bh-table th, .bh-table td { text-align: left; vertical-align: top; padding: 5px 8px; border-top: 1px solid var(--border, #2a2a30); overflow-wrap: anywhere; }
+/* phones: a long IPv6 address may break, an IPv4 address with its port (21 characters) not: what the beacon says stays in view */
+@media (max-width: 700px) { :root .bh-table td.bh-mono:first-child { overflow-wrap: anywhere; min-width: calc(21ch + 16px); } }
 .bh-mono, .bh-key, .bh-pre { font-family: var(--mono, ui-monospace, monospace); }
 .bh-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; margin: 6px 0 0; }
 .bh-key { font-size: 11.5px; margin-top: 4px; overflow-wrap: anywhere; }

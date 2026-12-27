@@ -280,7 +280,7 @@ def standards(rows, mode_now, foreign_n=0, expect="shadowserver.org", foreign_q=
 
 
 COLS = ("at", "from_domain", "signer", "result", "reason", "subject", "files", "action", "alg", "bits", "selector",
-        "signers", "weak", "attachments", "quarantine", "purged")
+        "signers", "weak", "attachments", "quarantine", "purged", "left_out")
 
 
 def read_rows(db, lo, hi):
@@ -312,6 +312,11 @@ def attachments_of(r):
     return [a for a in v if isinstance(a, dict)][:500] if isinstance(v, list) else []
 
 
+def with_left_out(what, r):
+    """What happened to an e-mail, and why its files were not kept when the pipeline had no room (its own words)."""
+    return f"{what}; {r['left_out']}" if r.get("left_out") else what
+
+
 def quarantined_rows(rows, expect, ma=None, flags=None):
     """Every quarantined e-mail of the period, newest first: not signed by Shadowserver at all (also those recorded
     before 2026-11-29, when such mail was only recorded), or held back by blocking. Plain fields, ready for the PDF
@@ -332,7 +337,7 @@ def quarantined_rows(rows, expect, ma=None, flags=None):
                     # a record written before 2026-11-29 names an rsa-sha1 signature only in its reason
                     "alg": r["alg"] or ("rsa-sha1" if "rsa-sha1" in (r["reason"] or "").lower() else ""), "bits": r["bits"],
                     "result": r["result"] or "", "meaning": MEANING.get(r["result"], ""), "reason": r["reason"] or "",
-                    "subject": r["subject"] or "", "what": what, "weak": weak_text(r, ma), "not_ours": f,
+                    "subject": r["subject"] or "", "what": with_left_out(what, r), "weak": weak_text(r, ma), "not_ours": f,
                     "files": r.get("files") or "", "attachments": attachments_of(r),
                     "purged": ((r.get("purged") or "").replace("T", " ")[:19] + " UTC") if r.get("purged") else ""})
     return out[::-1]
@@ -369,7 +374,7 @@ def install(app, ctx):
         if not d:
             return jsonify(found=False, message="The database pipeline is not on this computer, so its sender check cannot be read here.")
         if not pipeline_link.has_settings(d):          # the pipeline's settings for the web app: none before its next run
-            return jsonify(found=False, not_written=True, message=pipeline_link.NOT_WRITTEN)
+            return jsonify(found=False, not_written=True, message=pipeline_link.not_written(d))
         env = pipeline_link.settings(d)
         ma = pipeline_link.mail_auth(d)
         mode_now = ma.mode(env) if ma else "off"
@@ -411,7 +416,7 @@ def install(app, ctx):
         keys = Counter((r["signer"], r["selector"], r["alg"], r["bits"]) for r in rows if r["result"] in ("pass", "other"))
         held = pipeline_link.held(d, ma) if ma else []
         odd = [{k: r[k] for k in ("at", "result", "action", "from_domain", "signer", "reason", "subject", "files")}
-               | {"meaning": MEANING.get(r["result"], ""), "action_label": ACTIONS.get(r["action"], r["action"]),
+               | {"meaning": MEANING.get(r["result"], ""), "action_label": with_left_out(ACTIONS.get(r["action"], r["action"]), r),
                   "weak": weak_text(r, ma)}
                for r in rows if did_not_pass(r)]
         doms = Counter((r["from_domain"] or "", r["signer"] or "") for r in theirs)
@@ -435,9 +440,10 @@ def install(app, ctx):
         odd = odd[-300:][::-1]
         t0 = datetime(fr.year, fr.month, fr.day, tzinfo=timezone.utc).timestamp()
         t1 = datetime(to.year, to.month, to.day, tzinfo=timezone.utc).timestamp() + 86400
+        log = audit.records()
         changes = [{"at": datetime.fromtimestamp(e.get("t") or 0, timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                     "event": e.get("event"), "by_name": _shown(e.get("user", "")), "detail": e.get("detail", "")}
-                   for e in audit.records() if t0 <= (e.get("t") or 0) < t1 and (
+                   for e in log if t0 <= (e.get("t") or 0) < t1 and (
                        e.get("event") in ("sender_release", "pipeline_apikey_saved", "pipeline_unlock_failed", "pipeline_request_refused")
                        or (e.get("event") in ("pipeline_settings_saved", "pipeline_change_requested", "pipeline_request_applied")
                            and any(k in (e.get("detail") or "") for k in ("MAIL_AUTH", "REPORT_SOURCE", "API key", "released"))))]
@@ -469,7 +475,8 @@ def install(app, ctx):
                        odd=odd, changes=changes[-100:][::-1], standards=standards(rows, mode_now, len(theirs), expect, not_ours["quarantined"], ma=ma),
                        not_ours=not_ours, quarantined=n_quarantined, resigned=resigned_out,
                        # the newest 300 reports that did not pass and the newest 100 changes, with how many there are
-                       totals={"odd": odd_total, "changes": len(changes)})
+                       totals={"odd": odd_total, "changes": len(changes)},
+                       log_unread=getattr(log, "unread", ""))
 
     def quarantine_period():
         """(period from, to, quarantined rows, None) or (.., .., .., refusal) for the two downloads."""
@@ -480,7 +487,7 @@ def install(app, ctx):
         if not d:
             return fr, to, None, (jsonify(error="The database pipeline is not on this computer, so its quarantine cannot be read here."), 404)
         if not pipeline_link.has_settings(d):
-            return fr, to, None, (jsonify(error=pipeline_link.NOT_WRITTEN), 409)
+            return fr, to, None, (jsonify(error=pipeline_link.not_written(d)), 409)
         env = pipeline_link.settings(d)
         ma = pipeline_link.mail_auth(d)
         every = read_rows(pipeline_link.mail_state_path(d), fr.isoformat(), (to + timedelta(days=1)).isoformat())

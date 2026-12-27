@@ -59,7 +59,8 @@ ACCOUNT = frozenset({"/account", "/api/passkeys", "/api/passkeys/options", "/api
                      "/api/dbsc/start", "/api/dbsc/refresh",    # a device-bound session (dbsc.py), every account
                      # their own password (own_password.py: the session's own account only; the maintainer, 2026-12-02:
                      # "Yes, allow it"); it opens nothing else
-                     "/api/account/password"})
+                     "/api/account/password",
+                     "/api/account/browsers"})     # how many browsers know their account, and forgetting them (known_browsers.py)
 # its own passkeys by id: rename or remove (exactly this shape)
 ACCOUNT_RX = re.compile(r"/api/passkeys/[A-Za-z0-9_-]{1,16}/(rename|remove)\Z")
 

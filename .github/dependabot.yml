@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# Once a month: newer versions of the GitHub Actions, in one pull request. It is a notice and is never merged
+# (CONTRIBUTING.md, "Changing the libraries"). The Python libraries are not here: Dependabot cannot make our .lock files.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ["*"]

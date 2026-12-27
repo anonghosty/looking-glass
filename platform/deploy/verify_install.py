@@ -58,7 +58,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -327,6 +326,12 @@ def movable_unlisted(folder, part, rel):
     return any(e["rel"] == rel for e in ents) and os.path.isfile(p)
 
 
+def moved_log(dest, lines):
+    """Add the lines to dest/moved.log, each on one line whatever its names hold."""
+    with open(os.path.join(dest, "moved.log"), "a", encoding="utf-8") as log:
+        log.writelines(SF.one_line(line) + "\n" for line in lines)
+
+
 def quarantine_entry(folder, part, rel, src, out=print, now=None):
     """Move one unlisted entry (a whole folder, or a file) to <folder>/backups/quarantine-<time>/<rel>, never deleting
     or copying it; moved.log there names each file in it with its SHA-256. Exit 0 moved, 2 refused."""
@@ -358,10 +363,8 @@ def quarantine_entry(folder, part, rel, src, out=print, now=None):
         return NOT_CHECKED
     when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now or time.time()))
     try:
-        with open(os.path.join(dest, "moved.log"), "a", encoding="utf-8") as log:
-            log.write(f"{when}  {'folder' if os.path.isdir(dst) else 'file'}  {part}/{rel}\n")
-            for r, sha in names:
-                log.write(f"{when}    {sha}  {part}/{r}\n")
+        moved_log(dest, [f"{when}  {'folder' if os.path.isdir(dst) else 'file'}  {part}/{rel}"]
+                  + [f"{when}    {sha}  {part}/{r}" for r, sha in names])
     except OSError as e:
         out(f"Moved, but moved.log could not be written ({e.strerror or type(e).__name__}).")
     out(f"Moved to quarantine: {part}/{rel}{'/' if os.path.isdir(dst) else ''} ({len(names)} file(s), each named with its "
@@ -383,10 +386,14 @@ def quarantine(folder, part, rel, out=print, now=None):
     command: the service cannot change its own code). Only a plain file in a code folder; a folder that cannot be
     written is said before anything is made (no partial copy is ever left). Exit 0 moved, 2 refused."""
     folder = os.path.abspath(folder)
-    rel = rel.strip().replace("\\", "/").rstrip("/")
-    if rel.startswith(part + "/") and not SF.in_checked_folders(rel, part):
-        rel = rel[len(part) + 1:]                     # "platform/tools/x.py" as the page names it
-    why = SF.unsafe(rel)
+    exact = rel.rstrip("/")
+    if os.path.lexists(os.path.join(folder, exact)):  # the name as the disk holds it: any character is part of it
+        rel, why = exact, SF.unsafe(re.sub(r"[\\\r\n]", "_", exact))
+    else:
+        rel = rel.strip().replace("\\", "/").rstrip("/")
+        if rel.startswith(part + "/") and not SF.in_checked_folders(rel, part):
+            rel = rel[len(part) + 1:]                 # "platform/tools/x.py" as the page names it
+        why = SF.unsafe(rel)
     src = os.path.join(folder, *rel.split("/")) if not why else ""
     # what the code check reports (SF.checked_links): a symbolic link is taken out of the tree, its target written in
     # moved.log (the link holds nothing else; a link kept in backups/ would still be one in the folder); a code file
@@ -409,9 +416,8 @@ def quarantine(folder, part, rel, out=print, now=None):
         try:
             os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
             os.rename(src, dst)
-            with open(os.path.join(dest, "moved.log"), "a", encoding="utf-8") as log:
-                log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now or time.time()))}  "
-                          f"{found[rel]['special']}  {part}/{rel}\n")
+            moved_log(dest, [f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now or time.time()))}  "
+                             f"{found[rel]['special']}  {part}/{rel}"])
         except OSError as e:
             out(f"Not moved: {e.strerror or type(e).__name__} ({rel}).")
             return NOT_CHECKED
@@ -444,9 +450,8 @@ def quarantine(folder, part, rel, out=print, now=None):
             dest, n = os.path.join(folder, "backups", f"quarantine-{stamp}-{n}"), n + 1
         try:
             os.makedirs(dest, mode=0o700)
-            with open(os.path.join(dest, "moved.log"), "a", encoding="utf-8") as log:
-                log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now or time.time()))}  symbolic link  "
-                          f"{part}/{rel} -> {target}\n")
+            moved_log(dest, [f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now or time.time()))}  symbolic link  "
+                             f"{part}/{rel} -> {target}"])
             os.unlink(src)                            # the link only: what it points to is never touched
         except OSError as e:
             out(f"Not moved: {e.strerror or type(e).__name__} ({rel}). The link is where it was.")
@@ -466,8 +471,7 @@ def quarantine(folder, part, rel, out=print, now=None):
     except OSError as e:
         out(f"Not moved: {e.strerror or type(e).__name__} ({rel}). Nothing was copied; the file is where it was.")
         return NOT_CHECKED
-    with open(os.path.join(dest, "moved.log"), "a", encoding="utf-8") as log:
-        log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now or time.time()))}  {sha}  {part}/{rel}\n")
+    moved_log(dest, [f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now or time.time()))}  {sha}  {part}/{rel}"])
     out(f"Moved to quarantine: {part}/{rel} (sha256 {sha}) is now {dst} (not deleted; moved.log there). The daily "
         "code check records that it has gone. If it was a file the release ships, put the released copy back with "
         f"git checkout <tag> -- {part}/{rel}  in the Looking Glass folder, then restart Looking Glass.")
@@ -475,13 +479,13 @@ def quarantine(folder, part, rel, out=print, now=None):
 
 
 def printable(text, stream=None):
-    """The text as the output can show it: a character it cannot encode (a name that is not valid UTF-8 reads as a
-    lone surrogate; any character under an ASCII locale) as a backslash escape, never an error."""
-    enc = getattr(stream or sys.stdout, "encoding", None) or "utf-8"
+    """The text as the output can show it, on one line (SF.one_line); a character its language has no letter for (any
+    beyond ASCII under an ASCII locale) as a backslash escape, never an error."""
+    enc, text = getattr(stream or sys.stdout, "encoding", None) or "utf-8", SF.one_line(text)
     try:
-        return str(text).encode(enc, "backslashreplace").decode(enc, "replace")
+        return text.encode(enc, "backslashreplace").decode(enc, "replace")
     except LookupError:
-        return str(text).encode("ascii", "backslashreplace").decode("ascii")
+        return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
 def links_only(folder, part, out=print):
@@ -503,7 +507,7 @@ def links_only(folder, part, out=print):
     tool = os.path.abspath(__file__)
     refused = [ln for ln in links if ln.get("refuse", True)]
     for ln in links:
-        fix = " ".join(shlex.quote(x) for x in ("python3", tool, "--folder", folder, "--part", part, "--quarantine", ln["rel"]))
+        fix = SF.quarantine_command(tool, folder, part, ln["rel"])
         if ln.get("refuse", True):
             out(f"Looking Glass not started: {SF.link_words(part, ln)}. Move it aside with: {fix} ; then put the "
                 f"release's file back (git checkout <tag> -- {part}/{ln['rel']}) and start Looking Glass again.")
@@ -533,7 +537,7 @@ def links_only(folder, part, out=print):
             f"{'y' if len(others) == 1 else 'ies'} at the top of {part}/ that the release does not ship: "
             + ", ".join(others[:10]) + (" and more" if len(others) > 10 else "") + ". The daily code check looks inside.")
     for rel, why in top:
-        fix = " ".join(shlex.quote(x) for x in ("python3", tool, "--folder", folder, "--part", part, "--quarantine", rel))
+        fix = SF.quarantine_command(tool, folder, part, rel)
         out(f"Looking Glass not started: HIGH: {part}/{rel}: {why}. Move it aside with: {fix} ; then start Looking "
             "Glass again.")
     if compiled:
@@ -708,12 +712,15 @@ def main(argv=None):
     ap.add_argument("--key-fingerprint", default=KEY_FINGERPRINT, help=argparse.SUPPRESS)
     ap.add_argument("--keys-url", default=KEYS_URL, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+
+    def say(line):
+        print(printable(line))                  # every name shown safely
     if not os.path.isdir(a.folder) or os.path.islink(a.folder.rstrip("/")):
         print(printable(f"{a.folder} is not a folder; nothing checked."))
         return NOT_CHECKED
     part = a.part or ("database" if os.path.isfile(os.path.join(a.folder, "shadowserver_pipeline.py")) else "platform")
     if a.quarantine:
-        return quarantine(a.folder, part, a.quarantine)
+        return quarantine(a.folder, part, a.quarantine, out=say)
     if a.links_only:
         try:
             return links_only(a.folder, part)
@@ -723,7 +730,7 @@ def main(argv=None):
                             "Looking Glass again."))
             return HIGH_LINK
     return run(a.folder, part, fetch=a.fetch, tag=a.tag, repo=a.repo, signers=a.allowed_signers,
-               want_fp=a.key_fingerprint, keys_url=a.keys_url)
+               want_fp=a.key_fingerprint, keys_url=a.keys_url, out=say)
 
 
 if __name__ == "__main__":

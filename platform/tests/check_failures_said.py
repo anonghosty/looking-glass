@@ -18,6 +18,7 @@ in its place. No database, no network: node runs the pages' own functions (tests
 8. Leaving Settings: choices not applied are asked for on every way out; without the question window the browser asks.
 9. Restart asks what every computer is answered, then opens the page again.
 10. What was read but could not be drawn is said where it would stand, never a loading line for ever.
+11. The map's libraries: late, the loading screen stays and says so; missing, the page says so, never zeros over an empty box.
 Run: tests/check_failures_said.py   (its own #! line: compiled files kept away from the code)"""
 import os
 import re
@@ -104,6 +105,21 @@ ok("its failure is one line in the console, and is said in plain words where the
 ok("words at the foot of the page stay when the server answers; the line about the connection still goes",
    o.get("kept") == ["STILL HERE."] and o.get("gone") == [], o)
 
+# every button that asks first: the question window's script did not load, so the handler stops at the question
+o = play("a question window that did not load", H.extract(L, ["NET_RE", "JSON_RE", "GATEWAY_RE", "msgOf", "lost", "told", "uncaught"])
+         + L[L.find("  let netBar = null"):L.find("  window.fetch = async")] + r"""
+  console.warn = () => {}; let done = 0; const foot = () => { const l = lines(document.body); document.body.replaceChildren(); return l; };
+  const press = async (go) => { try { await go(); } catch (e) { uncaught({ reason: e, preventDefault() {} }); } return foot(); };
+  const remove = async () => { if (!await window.LGConfirmList.ask({ title: "Delete?" })) return; done++; };
+  out.other = await press(remove); document.scripts = [{ src: "http://localhost/static/js/confirm-list.js?v=1" }];
+  out.said = [await press(remove), await press(remove), done]; out.net = await press(async () => { throw new TypeError("Failed to fetch"); });
+  window.LGConfirmList = { ask: async () => true }; await press(remove); out.loaded = [done, await press(async () => null.x)];
+""")
+RELOAD = "Part of this page did not load, so a button that asks you first does nothing. Reload the page, then try again."
+ok("the question window did not load: nothing runs unasked, and every press says to reload the page", o.get("said") == [[RELOAD], [RELOAD], 0], o.get("said"))
+ok("...not for a lost connection, not on a page without questions, not once the window is there",
+   o.get("net") == [] and o.get("other") == [] and o.get("loaded") == [1, []], o)
+
 o = play("the keyboard after Retry", "  const X = {\n" + L[L.find("    focusOn(to, pressed) {"):L.find("    /** The words a page shows for a caught error")] + r"""  };
   const pressed = el("button"), other = el("button"), head = el("h3"), got = []; for (const n of [other, head]) n.focus = () => got.push(n.tag);
   const from = (at, to) => { got.length = 0; document.activeElement = at; X.focusOn(to, pressed); return got.length; };
@@ -132,6 +148,17 @@ ok("a code's answer that cannot be read: said, and no half card", o.get("look") 
 ok("...a refusal keeps the server's own words", o.get("refused") == "No such code.", o.get("refused"))
 ok("a search's answer that cannot be read: said, and the search ends (Search can be pressed again)",
    o.get("poll") == ["The connection was interrupted. Search again."] and o.get("ended") == 1 and o.get("shown") == 0, o)
+o = play("how soon a search is shown", r"""
+  const $ = (id) => document.getElementById(id), at = [], q = []; let job = "j1", timer = null, asked = 0, now = 0, end = 200, shown = null;
+  const setTimeout = (f, ms) => q.push([now + ms, f]), done = () => {}, failed = () => { shown = "failed"; }, show = () => { shown = now; };
+""" + H.extract(C, ["follow", "poll"]) + r"""
+  answer = () => { at.push(now); return status(200, { state: now >= end ? "done" : "running", done: 0, total: 1, log: [] }); };
+  const search_ = async (ms) => { at.length = q.length = asked = now = 0; end = ms; shown = null; follow(); await pause(); while (shown === null && q.length) { const [t, f] = q.shift(); now = t; f(); await pause(); } return shown; };
+  out.short = await search_(200); out.long = await search_(6000); out.at = [...at]; out.again = await search_(200);
+""")
+ok("a search done after 0.2 s is shown before 0.4 s, the next one too", (o.get("short") or 999) < 400 and (o.get("again") or 999) < 400, o)
+gaps = [b - a for a, b in zip(o.get("at") or [], (o.get("at") or [])[1:])]
+ok("...a long one is asked about every 0.7 s, with two more questions at its start at most", 6000 <= (o.get("long") or 0) <= 6700 and all(g >= 700 for g in gaps[2:]) and len(gaps) > 5, gaps)
 o = play("the network filter", r"""
   const $ = (id) => document.getElementById(id), drawn = [], figures = (s) => drawn.push(s.devices); let job = "j1", full = { devices: 88, records: 100 };
   $("cbNet").options = [];
@@ -157,7 +184,7 @@ o = play("a download whose search has expired", r"""
   const start = async () => { if (++starts > 4) return; job = `j${starts + 1}`; setTimeout(() => afterShow(next), 0); };
   const result = (...names) => ({ devices: names.length, records: names.length, networks_all: names.map((label) => ({ label, devices: 1 })) });
   const GONE = { ok: false, status: 404, message: "SERVER WORDS." }, FILE = { ok: true };
-""" + H.extract(C, ["search", "afterShow"]) + C[C.find('  $("cbDownload").addEventListener("click", async () => {'):C.find("  // ---------------- the analysts' codes: a searchable")] + r"""
+""" + H.extract(C, ["search", "afterShow"]) + C[C.find('  $("cbDownload").addEventListener("click", () => downloadReport(false));'):C.find("  // ---------------- the analysts' codes: a searchable")] + r"""
   const ask = async (net, after, answers) => { starts = 0; job = "j1"; got = []; told = []; next = after; reply = answers; afterShow(result("NetA", "NetB"));
     ns.value = net; ns.onchange(); $("cbDownload").click(); for (let i = 0; i < 12; i++) await pause(); return { got, told, starts }; };
   const once = (url) => (url.includes("/j1/") ? GONE : FILE);
@@ -299,6 +326,7 @@ o = play("offline sources", r"""
   const seen = () => [$("infSources").hidden, lines($("infSources"))], NO = { text: "Not started: no.", kind: "bad" }; $("infSources").hidden = true;
   answer = "net"; await sourcesPanel(NO); out.note = seen(); await sourcesPanel(); await sourcesPanel(); out.net = seen(); answer = status(500); await sourcesPanel(); out.server = seen();
   answer = status(200, { sources: [] }); await sourcesPanel(); out.back = seen();
+
   answer = status(403); await sourcesPanel(NO); out.refusedNote = seen(); await sourcesPanel(); out.refused = $("infSources").hidden;
 """)
 NO_SOURCES = "Could not show the offline sources: PLAIN WORDS."
@@ -306,6 +334,7 @@ ok("Definitions, the offline sources: no answer or a server error is said in the
    and o.get("server") == [False, [NO_SOURCES]], o)
 ok("...'Not started' is shown also when the panel itself cannot be read", o.get("note") == [False, ["Not started: no.", NO_SOURCES]], o.get("note"))
 ok("...the words go at the next good answer", o.get("back") == [False, ["Offline sources:"]], o.get("back"))
+
 ok("...a refusal (a role that may not see them) keeps the panel away, and only answers what was asked for", o.get("refused") is True
    and o.get("refusedNote") == [False, ["Not started: no."]], o)
 
@@ -350,6 +379,48 @@ o = play("sign-in", r"""
 """)
 ok("an answer that is not a sign-in page is stopped, not shown, and said once; one that cannot be stopped is no error",
    o.get("locked") == [1, 1, 0] and o.get("empty") == [1, 2, 0], o)
+SETUP = H.page_src("auth-card.js")
+o = play("the set-up card (auth-card.js)", r"""
+  const bind = () => {}, card = (wrong) => { const c = el("form", "auth-card"), code = el("input"); code.focus = () => { out.at.push(wrong); }; if (wrong) code.setAttribute("aria-invalid", "true"); c.append(el("h1"), code); return c; };
+  out.at = [];
+""" + H.extract(SETUP, ["init"]) + r"""
+  init(card(false)); out.first = [...out.at]; init(card(true)); init(null);
+""")
+with open(os.path.join(os.path.dirname(HERE), "templates", "enrol.html"), encoding="utf-8") as fh:
+    ENROL = fh.read()
+ok("the authenticator's set-up starts at its heading and QR code: no field takes the focus as it opens", o.get("first") == [] and "autofocus" not in ENROL, o)
+ok("...back after a wrong code: the error is an alert, and the focus goes to the field that is marked wrong and names it", o.get("at") == [True]
+   and 'id="e-err" role="alert">{{ error }}' in ENROL and '{% if error %} aria-invalid="true" aria-describedby="e-err"{% endif %}><label for="e-code">' in ENROL, o)
+o = play("the set-up page's script (enrol.js)", r"""
+  const on = {}; document.addEventListener = (k, f) => { on[k] = f; };
+  const code = Object.assign(el("input"), { id: "e-code", value: "" }), page = el("h1"), other = el("input"); let here = true, at = 0;
+  document.getElementById = (id) => (here && id === "e-code" ? code : null); code.focus = () => { at++; };
+  await (async () => {""" + H.page_src("enrol.js") + r"""})();
+  const key = (k, more) => { at = 0; on.keydown?.({ key: k, target: page, ...more }); return at; };
+  const paste = (text, target) => { at = 0; code.value = ""; let held = false; on.paste?.({ target: target || page, clipboardData: { getData: () => text }, preventDefault() { held = true; } }); return [code.value, at, held]; };
+  out.digit = key("4"); out.rest = [key("a"), key("Enter"), key("Tab"), key("4", { ctrlKey: true }), key("4", { target: other })];
+  out.paste = paste(" 123 456\n"); out.not = [paste("12345"), paste("a word"), paste("123456", other)]; here = false; out.gone = [key("4"), paste("123456")];
+""")
+ok("a digit typed on the set-up page goes to the code's field without a click", o.get("digit") == 1, o)
+ok("...a pasted six-digit code too, its spaces taken out", o.get("paste") == ["123456", 1, True], o)
+ok("...any other key or text, another field, and a page without the code's field are left alone", o.get("rest") == [0] * 5 and o.get("not") == [["", 0, False]] * 3
+   and o.get("gone") == [0, ["", 0, False]], o)
+EYE = SETUP[SETUP.index("  // ---------------- show / hide password"):SETUP.index("  // ---------------- strength meter")]
+o = play("the show-password button (auth-card.js)", r"""
+  let press = null; document.addEventListener = (e, f) => { press = f; };
+  const inp = document.getElementById("p-new"), b = el("button", "eye"); inp.type = "password"; inp.focus = () => { out.field++; }; out.field = 0; b.dataset.eye = "p-new";
+""" + EYE + r"""
+  const by = (detail) => { out.field = 0; press({ target: b, detail }); return [inp.type, b.getAttribute("aria-label"), b.hasAttribute("aria-pressed"), out.field]; };
+  out.key = [by(0), by(0)]; out.mouse = [by(1), by(1)];
+""")
+ok("the show-password button says what it does next, one state and not two; worked with a key it keeps the focus",
+   o.get("key") == [["text", "Hide password", False, 0], ["password", "Show password", False, 0]], o)
+ok("...clicked, the focus goes back to the field, as before", [x[0::3] for x in o.get("mouse", [])] == [["text", 1], ["password", 1]], o)
+with open(os.path.join(os.path.dirname(HERE), "templates", "_pw.html"), encoding="utf-8") as fh:
+    PW = fh.read()
+BUTTON = re.search(r"<button\b[^>]*data-eye=[^>]*>", PW)[0]
+ok("...Tab reaches it, right after its field", "tabindex" not in BUTTON and 'aria-label="Show password"' in BUTTON and "aria-pressed" not in BUTTON
+   and PW.index("<input ") < PW.index('<label for="{{ id }}"') < PW.index(BUTTON), BUTTON)
 o = play("the management map", r"""
   const $ = (id) => document.getElementById(id), state = {}, wrap = el("div", "mg-mapwrap"), svg = el("svg"), note = $("mgMapNote"); wrap.append(svg); window.LGRegions = null;
   svg.id = "chMap"; note.append(el("span"), el("a", null, "Open Settings"));
@@ -749,7 +820,7 @@ o = play("the combination search", BROKEN + r"""
 """ + H.extract(C, ["lookUp", "follow"], optional=("lookUp", "follow")) + re.search(r'^  \$\("cbCodeForm"\)\.addEventListener.*$', C, re.M).group(0) + r"""
   $("cbCodeForm").fire("submit"); await pause(); out.look = $("cbCodeMsg").textContent;
   """ + re.search(r"job = d\.id; (\w+\(\);)", C).group(1) + " await pause(); out.poll = [lines($(\"cbLog\")), ended];\n"
-         + "  setTimeout(" + re.search(r"timer = setTimeout\((\w+), 700\)", C).group(1) + ", 0); await pause(); await pause(); out.next = ended;\n"
+         + "  setTimeout(" + re.search(r"timer = setTimeout\((\w+), [^;]*700\)", C).group(1) + ", 0); await pause(); await pause(); out.next = ended;\n"
          + re.search(r"^    (?!again).*\bdrawGeo\(s\).*;$", C, re.M).group(0) + ' await pause(); out.map = lines($("cbTree"));\n')
 ok("Combinations: a code, a search and a map that could not be shown are said, and Search can be pressed again",
    o.get("look") == "Could not show it: PLAIN WORDS." and o.get("poll") == [["Could not show the search: PLAIN WORDS."], 1] and o.get("next") == 2
@@ -853,7 +924,7 @@ o = play("the tutorial's memory", r"""
 ok("the tutorial: what the server could not keep is in the console, never swallowed, and this page still knows it",
    o.get("logged") == 2 and o.get("kept") == ["1", "1"], o)
 QUIET = {"app.js": ("loadReportGlossary()", "loadScope()"), "services.js": ("loadGlossary()",), "overview-platforms.js": ("loadReportGlossary()", "loadScope()"),
-         "findings-live.js": ("check()",), "management.js": ("checkUpdates()",), "admin.js": ("loadLocks(true)",), "settings.js": ("idPoll()",), "tour.js": ("go()",)}
+         "findings-live.js": ("check()",), "management.js": ("checkUpdates()",), "admin.js": ("loadLocks(true)", "loadLocks(true, true)"), "settings.js": ("idPoll()",), "tour.js": ("go()",)}
 bare = [(n, c) for n, calls in QUIET.items() for c in calls for line in H.page_src(n).splitlines()
         if re.search(rf"(?:^|[;){{}}]|else)\s*{re.escape(c)};", line)]
 ok("the quiet refreshes are handed to LGLoader.later, so a fault in one is in the console", not bare, bare)
@@ -1067,15 +1138,17 @@ ok("services, small screens with the list hidden: under the regions notice the z
 ok("...where the notice does not reach them they stay one under the other", not any(told_at(CSS["services.css"], BESIDE, *s) for s in (*STAGE, (375, 667), (960, 540))))
 o = play("the regions notice on low screens", r"""
   const ids = {}, $ = (id) => (id === "mapLost" ? ids.mapLost || null : document.getElementById(id)), bar = $("stageBar"), hint = $("stageHint"), note = $("regionNotice"), stream = $("stream"), streamBody = $("streamBody"), rowsEl = $("rows"), map = el("div", "region-notice");
-  bar.append(el("div"), hint, note, $("toast")); stream.append(streamBody); streamBody.append(rowsEl); const noRoom = { matches: false }; let lowest = false; const mq = () => lowest;
-""" + H.extract(V, ["placeNotices"], optional=("placeNotices",)) + r"""
-  const at = () => { if (typeof placeNotices === "function") placeNotices(); const p = note.parentElement; return [p === bar ? "bar" : p === streamBody ? "list" : "elsewhere", p.children.indexOf(note), note.className, map.parentElement === p && p.children.indexOf(map) === p.children.indexOf(note) + 1 ? map.className : null]; };
+  bar.append(el("div"), hint, note, $("toast")); stream.append(el("div", "stream-head"), streamBody); streamBody.append(rowsEl); let sized = 0; const stage = { resize() { sized++; } };
+  document.documentElement.style.getPropertyValue = function (k) { return this[k] || ""; }; const noRoom = { matches: false }; let lowest = false; const mq = () => lowest;
+""" + H.extract(V, ["roomCollapsed", "placeNotices"], optional=("roomCollapsed", "placeNotices",)) + r"""
+  const at = () => { if (typeof placeNotices === "function") placeNotices(); const p = note.parentElement; return [p === bar ? "bar" : p === streamBody ? "list" : p === stream ? "title bar" : "elsewhere", p.children.indexOf(note), note.className, map.parentElement === p && p.children.indexOf(map) === p.children.indexOf(note) + 1 ? map.className : null]; };
   out.wide = at(); noRoom.matches = true; out.low = at(); ids.mapLost = map; note.after(map); out.map = at();
-  stream.classList.add("collapsed"); out.hidden = at(); lowest = true; out.lowest = at(); lowest = false; noRoom.matches = false; stream.classList.remove("collapsed"); out.back = at(); out.toast = bar.children[bar.children.length - 1] === $("toast");
+  stream.classList.add("collapsed"); out.hidden = at(); lowest = true; out.lowest = at(); out.room = document.documentElement.style["--stream-h"]; await pause(); out.sized = sized; map.hidden = true; at(); out.less = document.documentElement.style["--stream-h"]; map.hidden = false; lowest = false; noRoom.matches = false; stream.classList.remove("collapsed"); out.back = at(); out.toast = bar.children[bar.children.length - 1] === $("toast");
 """)
 ok("services: with no room on the stage the regions notice stands at the top of the list, as the word of new reports looks, and a lost map's under it",
    (o.get("low"), o.get("map")) == (["list", 0, "stream-notice", None], ["list", 0, "stream-notice", "stream-notice"]), o)
-ok("...the list hidden: on the stage again, but for the lowest screens, where the stage never holds it", (o.get("hidden"), o.get("lowest")) == (["bar", 2, "region-notice", "region-notice"], ["list", 0, "stream-notice", "stream-notice"]), o)
+ok("...the list hidden: on the stage again, but for the lowest screens, where they stand under the list's title bar, in sight", (o.get("hidden"), o.get("lowest")) == (["bar", 2, "region-notice", "region-notice"], ["title bar", 1, "stream-notice", "stream-notice"]), o)
+ok("...there the stage ends above them (12 pixels more for each, their own height aside) and is measured again", (o.get("room"), o.get("less")) == ("138px", "126px") and o.get("sized", 0) >= 1, o)
 ok("NEGATIVE: with room on the stage it stays below the switch, above the line, before and after", (o.get("wide"), o.get("back"), o.get("toast")) == (["bar", 2, "region-notice", None], ["bar", 2, "region-notice", "region-notice"], True), o)
 ok("...its button keeps its look in the list", ".stream-notice button:not(.pill-btn) {" in CSS["app.css"])
 # the sizes above are measured with this text (124 letters: 784 pixels in one row): a longer one needs them measured again
@@ -1083,6 +1156,74 @@ LD = H.page_src("loader.js")
 WHY_MOST = max(len(re.search(r'UNREACH = "([^"]+)"', LD).group(1)), len(re.search(r': "(Something went wrong on this page\.[^"]*)"', LD).group(1)))
 most = {n: len("Could not load : ") + len(", ".join(re.findall(r'sayLost\("([^"]+)"', src))) + WHY_MOST for n, src in (("map", A), ("services", V))}
 ok("the longest words the line can hold are no longer than those its place is measured for", 0 < max(most.values()) <= 124, most)
+
+
+print("11. The map's libraries, late or missing")
+FADE = H.page_src("arrive-fade.js")
+o = play("the loading screen's own limit (arrive-fade.js)", r"""
+  const root = el("html", "lg-arriving"), over = document.getElementById("lgTransition"), label = el("div", "lg-transition-label", "Loading"); over.append(label); document.body.append(over); over.id = "lgTransition";
+  document.querySelector = (s) => (s === "#lgTransition .lg-transition-label" ? label : null);
+  const ways = () => over.querySelectorAll("a").map((a) => [a.textContent, a.href]);
+  const limit = (state, readyAt) => {                       // the piece of the page, with a clock of its own
+    let now = 0, timers = [], ready = null; root.classList.add("lg-arriving"); over.querySelectorAll("a").forEach((a) => a.remove()); label.textContent = "Loading"; document.readyState = state;
+    document.addEventListener = (e, f) => { if (e === "DOMContentLoaded") ready = f; };
+    const piece = (setTimeout, clearTimeout, performance) => {
+""" + FADE[FADE.index("  const SAFETY = 10000;"):FADE.rindex("})();")] + r"""
+    };
+    piece((f, ms) => timers.push({ f, at: now + ms }), (n) => { if (timers[n - 1]) timers[n - 1].at = Infinity; }, { now: () => now });
+    const until = (t) => { for (const x of timers) if (x.at <= t) { now = x.at; x.at = Infinity; x.f(); } now = t; };
+    if (readyAt != null) { until(readyAt); document.readyState = "interactive"; ready?.(); }
+    return (t) => { until(t); return [root.classList.contains("lg-arriving"), label.textContent]; };
+  };
+  let at = limit("loading", null); out.late = at(10001); at = limit("loading", 15000); out.wait = at(24000); out.gone = at(25001);
+  out.way = ways();
+  at = limit("loading", 300); out.same = [at(9999)[0], at(10001)[0], ways().length];
+  at = limit("loading", null); out.never = [at(9999)[0], ways().length, ...at(30000), ways()];
+  document.body.classList.add("ov-page"); at = limit("loading", null); out.there = [...at(30000), ways()]; at = limit("loading", 15000); out.thereIn = [at(25001)[0], ways().length]; document.body.classList.remove("ov-page");
+""")
+ok("a script of the page still on its way after 10 s: the loading screen stays and says 'Still loading'", o.get("late") == [True, "Still loading"], o)
+ok("...the scripts in after 15 s: the page has its full wait from then, and the screen still goes by itself", (o.get("wait") or [0])[0] is True and (o.get("gone") or [1])[0] is False, o)
+ok("...the link to the Overview goes when the scripts are in", o.get("late") == [True, "Still loading"] and o.get("way") == [], o)
+ok("NEGATIVE: scripts in at once, as every day: gone 10 s after the start, as before, without a link", o.get("same") == [True, False, 0], o)
+ok("a script that neither comes nor fails: at 30 s the loading screen says 'Still loading' and holds one link, 'Go to the Overview'",
+   o.get("never") == [True, 0, True, "Still loading", [["Go to the Overview", "/"]]], o)
+ok("...on the Overview itself the one link is 'Go to Your account', never the page that hangs", o.get("there") == [True, "Still loading", [["Go to Your account", "/account"]]], o)
+ok("...and it goes there too when the scripts are in", o.get("thereIn") == [False, 0], o)
+o = play("a library that did not arrive (app.js)", r"""
+  let loads = 0; const location = { reload() { loads++; } }; window.LGLoader.holdArrival = (p, words) => { out.held = [p instanceof Promise, words]; };
+  const tile = el("span", "kpi-value", "0"); document.body.append(tile);
+""" + H.extract(H.page_src("app.js"), ["librariesMissing"], optional=("librariesMissing",)) + r"""
+  if (typeof librariesMissing === "function") { librariesMissing(); const box = document.body.querySelector(".unsupported"); out.said = lines(box); out.role = box.getAttribute("role"); box.querySelector("button").click(); out.loads = loads; out.tile = tile.textContent; }
+""")
+ok("the page says the map could not be loaded and what it needs, with 'Try again'", (o.get("said") or [""])[0] == "The map could not be loaded" and "api.mapbox.com and unpkg.com" in " ".join(o.get("said", []))
+   and (o.get("said") or [""])[-1] == "Try again" and o.get("role") == "alert" and o.get("loads") == 1, o)
+ok("...no figure stands at 0 that was never read, and the loading screen is let go", o.get("tile") == "–" and (o.get("held") or [False])[0] is True, o)
+o = play("the map library's style file (arrive-fade.js, app.js)", r"""
+  const heard = {}; document.addEventListener = (e, f, early) => { if (early === true) heard[e] = f; };
+  const link = () => Object.assign(el("link"), { id: "mapStyle", media: "print" });
+""" + (re.search(r'^  for \(const what of \["load", "error"\]\) \{\n    document.*?^  \}\n', FADE, re.M | re.S) or [""])[0] + r"""
+  const tell = (l, e) => { heard[e]?.({ target: l }); return [l.media, l.dataset.came]; };
+  const good = link(); out.good = [tell(good, "load"), tell(good, "error")]; out.bad = tell(link(), "error"); out.other = tell(Object.assign(el("img"), { media: "" }), "load");
+  const timers = []; const known = ((setTimeout) => {
+""" + H.extract(H.page_src("app.js"), ["STYLE_MAX", "styleKnown"], optional=("STYLE_MAX", "styleKnown")) + r"""
+    return typeof styleKnown === "function" ? styleKnown : () => Promise.resolve("not asked"); })((f, ms, v) => timers.push([() => f(v), ms]));
+  const first = async (p) => Promise.race([p, pause().then(() => "waits")]);
+  const late = link(), p = known(late); out.waits = await first(p); late.fire("load"); out.then = await first(p);
+  const failed = link(), q = known(failed); failed.fire("error"); out.failed = await first(q);
+  const never = known(link()); out.never = await first(never); out.after = timers.at(-1)?.[1]; timers.at(-1)?.[0](); out.given = await first(never);
+""")
+ok("the style file is switched on once it is in, once; one that failed never is, and nothing else on the page is touched",
+   o.get("good") == [["all", "load"], ["all", "load"]] and o.get("bad") == ["print", "error"] and (o.get("other") or [0])[0] == "", o)
+ok("...the map waits for it until it is in or has failed", [o.get(k) for k in ("waits", "then", "failed")] == ["waits", True, True], o)
+ok("...6 s at most, less than the loading screen stays (8 s)", [o.get(k) for k in ("never", "after", "given")] == ["waits", 6000, False], o)
+MAPJS = H.page_src("app.js")
+with open(os.path.join(os.path.dirname(HERE), "templates", "index.html"), encoding="utf-8") as fh:
+    LINK = re.search(r"<link [^>]*mapbox-gl\.css[^>]*>", fh.read())[0]
+ok("...asked before the map is built; too late is said as a library that is missing",
+   0 < MAPJS.find("if (!mapStyle.dataset.came && !(await styleKnown(mapStyle))) { librariesMissing(); return; }") < MAPJS.find("const map = new mapboxgl.Map("))
+ok("the style file holds up no paint; its address, its fixed content and crossorigin are as they were", 'media="print"' in LINK and 'id="mapStyle"' in LINK
+   and LINK.endswith('href="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.css" rel="stylesheet" integrity="sha384-GTsgKcJXGSkBp0M68qpxkz9XovzVH0PwSrjYONvkn3tXtySOSq+a14bG2gVJHwQG" crossorigin="anonymous">'), LINK)
+ok("...asked before anything of the map is built", "if (!window.mapboxgl || !window.deck) { librariesMissing(); return; }" in H.page_src("app.js"))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

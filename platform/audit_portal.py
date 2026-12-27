@@ -32,13 +32,17 @@ from datetime import date, datetime, timedelta, timezone
 
 from flask import Response, g, jsonify, render_template, request
 
+import audit_chain
 import audit_queue
+import audit_verifier
+import backup_fresh
 import control_map
 import csvsafe
 import data_access
 import shares
 import signin_watch
 import switches
+import tried_names
 
 TABS = [("auth", "Authentication"), ("accounts", "Accounts and access"), ("sessions", "Sessions"),
         ("config", "Configuration changes"), ("data", "Data access and exports"), ("copies", "Copies"), ("workflow", "Workflow"),
@@ -46,15 +50,15 @@ TABS = [("auth", "Authentication"), ("accounts", "Accounts and access"), ("sessi
 TAB_OF = {}
 for _tab, _events in {
     "auth": ("login", "login_failed", "login_locked", "login_refused", "logout", "mfa_enrolled", "recovery_code_used",
-             "reset_requested", "reset_failed", "password_reset", "setup_code_wrong", "register_limited", "register_conflict"),
+             "reset_requested", "reset_failed", "password_reset", "setup_code_wrong", "register_limited", "register_conflict", "decoy_signup"),
     "accounts": ("registered", "user_approve", "user_role", "user_revoke", "user_restore", "user_reset_mfa", "user_delete",
-                 "user_allow_reset", "roles_changed", "login_unlocked", "deleted_emails_purged"),
+                 "user_allow_reset", "roles_changed", "login_unlocked", "tried_names_removed", "decoy_added", "decoy_removed", "deleted_emails_purged"),
     "sessions": ("kicked", "session_misuse", "session_expired", "user_kick", "dbsc_registered", "dbsc_refused", "dbsc_bound_missing",
                  "dbsc_address_moved"),
     "config": ("settings_changed", "networks_identify", "network_edited", "network_type_added", "definition_saved",
                "peace_of_mind", "organisation_set", "cache_cleared", "cache_time_changed"),
     "data": ("report_pdf", "combo_export", "combo_search", "advisory_download", "advisory_export", "advisory_report", "audit_export",
-             "data_exported", "data_viewed"),
+             "data_exported", "data_viewed", "many_hosts_viewed"),
     "workflow": ("finding_created", "finding_status", "finding_decision", "finding_reply", "finding_review_decision",
                  "combo_review_sent", "advisory_saved", "advisory_drafted", "advisory_sent", "note_added", "note_removed",
                  "analyst_code", "combo_code"),
@@ -62,8 +66,9 @@ for _tab, _events in {
 }.items():
     for _e in _events:
         TAB_OF[_e] = _tab
-LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked": "Locked out", "login_refused": "Sign-in refused",
-         "login_unlocked": "Sign-in lock lifted by an admin",
+LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked": "Refused: sign-in locked", "login_refused": "Sign-in refused",
+         "login_unlocked": "Sign-in lock lifted by an admin", "tried_names_removed": "List of tried names removed",
+         "decoy_added": "Decoy name added", "decoy_removed": "Decoy name removed",
          "cache_cleared": "Kept answers cleared (task monitor)", "cache_time_changed": "How long answers are kept changed (task monitor)",
          "logout": "Signed out", "registered": "Account registered", "mfa_enrolled": "Authenticator set up",
          "recovery_code_used": "Recovery code used", "session_misuse": "Session misuse",
@@ -75,6 +80,7 @@ LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked":
          "user_delete": "Account deleted",
          "deleted_emails_purged": "Deleted accounts' e-mail hashes past their keeping time removed", "user_allow_reset": "Password reset allowed", "roles_changed": "Role permissions changed",
          "settings_changed": "Settings changed", "register_limited": "Registration limit reached",
+         "decoy_signup": "Sign-up with a decoy name (no account made)",
          "register_conflict": "Sign-up with a name or e-mail address already in use (no account made)",
          "setup_code_wrong": "Wrong setup code (first administrator)", "reset_requested": "Password reset requested",
          "reset_failed": "Password reset failed", "password_reset": "Password reset", "networks_identify": "Networks identified",
@@ -89,6 +95,7 @@ LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked":
          "selftest_counters_reset": "Self-test cleared its sign-in counters", "audit_export": "Audit evidence exported",
          "audit_verified": "Audit log integrity checked"}
 LABEL["data_viewed"] = "Host-level data viewed"          # data_access.py (CIS 3.14)
+LABEL["many_hosts_viewed"] = "Unusually many hosts shown to one person"          # much_viewed.py
 LABEL["data_exported"] = "Host list downloaded"
 # the Abused or Compromised portal's CSV (intelligence.py): a download, so in "Data access and exports" (r89)
 LABEL["intelligence_export"], TAB_OF["intelligence_export"] = "Abused or Compromised records downloaded", "data"
@@ -96,6 +103,7 @@ LABEL["intelligence_export"], TAB_OF["intelligence_export"] = "Abused or Comprom
 # entry (how many rows, never a value), and entries past SIGNUP_CONFLICT_KEEP_DAYS or beyond the newest 200 removed is
 # one entry (the counts). No "conflict" in its name, so ALERT below does not mark a routine removal (answer 4, 12-09)
 LABEL["signup_values_viewed"], TAB_OF["signup_values_viewed"] = "Sign-ups that made no account viewed, with what was typed", "data"
+LABEL["visitors_viewed"], TAB_OF["visitors_viewed"] = "Visitors viewed (Caddy's log)", "data"      # visitors.py: counts, no address
 LABEL["signup_entries_purged"], TAB_OF["signup_entries_purged"] = "Sign-up conflict entries removed (past their keeping time or beyond the newest 200)", "accounts"
 # copies recorded before they happen, and the leak traces (insider.py, 2026-11-19): who, what, how many, never the text
 LABEL["copied"], TAB_OF["copied"] = "Copied", "copies"
@@ -120,6 +128,9 @@ LABEL["code_integrity_quarantine_undone"] = "Code file's \"not ours\" taken back
 TAB_OF["code_integrity_quarantine_undone"] = "config"
 LABEL["code_integrity_decision_dropped"] = "Code file's \"not ours\" dropped: the file changed since it was marked"
 TAB_OF["code_integrity_decision_dropped"] = "config"
+# a check that ended with an error, or whose pipeline part did: when it first did, once a day while it goes on, and its end
+LABEL["code_integrity_unfinished"], TAB_OF["code_integrity_unfinished"] = "Code check could not finish", "system"
+LABEL["code_integrity_finished"], TAB_OF["code_integrity_finished"] = "Code check finished whole again", "system"
 LABEL["code_integrity_removed"] = "Code file marked not ours is no longer listed by the code check"
 TAB_OF["code_integrity_removed"] = "system"
 LABEL["update_verify_requested"] = "Asked to verify the installed code against the signed release (Settings → Update)"
@@ -176,6 +187,10 @@ LABEL["audit_write_failed"] = "Audit entries could not be written (the gap)"
 TAB_OF["audit_write_failed"] = "system"
 LABEL["audit_archived"] = "Audit log archived (rotation recorded)"
 TAB_OF["audit_archived"] = "system"
+for _e, _l in (("audit_line_damaged", "A line of the audit log was cut off (a crash, or a hand)"),
+               ("audit_head_behind", "Audit log: an entry audit.head did not know yet, counted"),
+               ("audit_head_conflict", "The audit log did not end where audit.head says")):
+    LABEL[_e], TAB_OF[_e] = _l, "system"
 LABEL["audit_retention_set"] = "Audit log retention setting recorded"
 TAB_OF["audit_retention_set"] = "config"
 # signed checkpoints and backup checksums (audit_checkpoint.py, review follow-up 2026-11-14)
@@ -208,6 +223,8 @@ for _e, _l, _t in (("password_policy_changed", "Password policy changed", "confi
                    ("password_change_failed", "Own password change refused (wrong current password)", "auth"),
                    ("quarterly_purge_password_failed", "Quarterly purge switch: wrong password", "config")):
     LABEL[_e], TAB_OF[_e] = _l, _t
+# the checks whose evidence is counted from the entries: they say it when not all of the log could be read
+FROM_ENTRIES = ("LG-06", "LG-07", "LG-08", "LG-13", "LG-15")
 # The NIST SP 800-53 Rev. 5 controls the checks support, with their official titles (Release 5.2.0, read from NIST's
 # OSCAL catalog, usnistgov/oscal-content, on 2026-11-11). The checks' own ids are LG-01…: they are Looking Glass checks,
 # mapped to NIST controls, not NIST control numbers themselves.
@@ -241,8 +258,10 @@ for _e, _l, _t in (
         ("stepup_ok", "Confirmation given (code or passkey)", "auth"),
         ("stepup_failed", "Confirmation failed (wrong code or passkey)", "auth"),
         ("stepup_used", "Confirmation used for an action", "auth"),
+        ("scripted_click", "Action started by a script's click refused", "auth"),
         ("passkey_added", "Passkey added", "accounts"),
         ("passkey_removed", "Passkey removed", "accounts"),
+        ("known_browsers_forgotten", "Known browsers forgotten", "accounts"),
         ("passkey_add_failed", "Passkey not added (failed)", "accounts"),
         ("passkeys_enrolled", "Passkeys registered: the account is open", "accounts"),
         ("person_code_key_new", "New key for the people codes made", "system"),
@@ -303,9 +322,9 @@ for _e, _l, _t in (
     LABEL.setdefault(_e, _l)
     TAB_OF.setdefault(_e, _t)
 # host-level data shown, not downloaded: on the data tab, never counted as exports
-DATA_VIEWS = frozenset(("data_viewed", "intelligence_reveal", "intelligence_host", "combo_enrich", "signup_values_viewed"))
+DATA_VIEWS = frozenset(("data_viewed", "intelligence_reveal", "intelligence_host", "combo_enrich", "signup_values_viewed", "visitors_viewed"))
 # "locked", not "unlocked": an admin lifting a lock is not an alert (audit 2026-11-27)
-ALERT = re.compile(r"failed|(?<!un)locked|misuse|refused|revoke|delete|limited|wrong|conflict|damaged")
+ALERT = re.compile(r"failed|(?<!un)locked|misuse|refused|revoke|delete|limited|wrong|conflict|damaged|decoy_signup")
 PRIVILEGED = {"user_role", "roles_changed", "user_approve", "user_revoke", "user_restore", "user_delete", "user_reset_mfa",
               "user_allow_reset", "settings_changed", "peace_of_mind", "kicked", "user_kick",
               "pipeline_unlock", "pipeline_settings_saved", "pipeline_apikey_saved", "sender_release",
@@ -349,18 +368,58 @@ def pretty(event, detail):
     return d.replace(" -> ", " to ")
 
 
+GAP_BY = re.compile(r"(?<= by )[a-zA-Z0-9._-]{2,40}(?=, | \(\d+ times\)|$)")
+
+
+def gap_named(detail, label):
+    """A gap entry's detail with the accounts of its last sentence ("Not written: ...") named as in the account column."""
+    head, sep, what = detail.partition(". Not written: ")
+    return head + sep + GAP_BY.sub(lambda m: label(m.group()), what)
+
+
 def fmt(n):
     return f"{n:,}" if isinstance(n, int) else str(n)
 
 
 LEVELS = {"first": "look at this first", "look": "worth a look"}        # a finding's level (signin_watch.py), in words
+GROUPS = {"attack": "Signs of an attack", "look": "Worth a look"}       # and its group: the two headings, in their order
+NOT_APPROVED = "no approval recorded"          # access review: an active account nobody approved (an administrator's: its own flag)
+# an account nobody approves, by how it was made (users.json: made_by), in words
+MADE = {"server": "made on the server", "setup code": "made with the setup code"}
+
+
+def made_how(accounts, records, known=None):
+    """{name: words} for the accounts that were made without an approval: by their own mark, or, for one made before there was
+    a mark, by the audit log's entry of that moment (an earlier account of the same name does not count). records(): the
+    log's entries, read only when an active account has neither an approval nor a mark. known: the caller's own dict of what the
+    log said of such an account, so it is asked once; "nothing" is kept only when the whole log was read and the account is over
+    an hour old, its entry is in then."""
+    known = {} if known is None else known
+    how = {n: MADE[str(u["made_by"])] for n, u in accounts.items() if str(u.get("made_by")) in MADE}
+    since = {n: (u.get("created") or 0) - 60 for n, u in accounts.items()
+             if n not in how and u.get("status", "active") == "active" and u.get("role") != "admin" and not u.get("approved_by")}
+    asked = {n: t for n, t in since.items() if (n, t) not in known}
+    found = dict.fromkeys(asked, "")
+    rows = records() if asked else ()
+    for r in rows:
+        if r.get("event") != "registered":
+            continue
+        if r.get("user") == "manage script":
+            name, words = str(r.get("target")), MADE["server"]
+        elif str(r.get("detail")).startswith("first admin (setup code)"):
+            name, words = str(r.get("user")), MADE["setup code"]
+        else:
+            continue
+        if name in asked and backup_fresh.finite(r.get("t"), 0) >= asked[name]:
+            found[name] = words
+    whole = not getattr(rows, "unread", "")
+    known.update({(n, asked[n]): w for n, w in found.items() if w or whole and asked[n] < time.time() - 3600})
+    said = {n: found[n] if n in found else known[n, t] for n, t in since.items()}
+    return how | {n: w for n, w in said.items() if w}
 
 
 def _num(name, default):
-    try:
-        return int(float(os.environ.get(name, "") or default))
-    except ValueError:
-        return default
+    return int(backup_fresh.finite(os.environ.get(name), default))
 
 
 def _day(t):
@@ -384,7 +443,7 @@ def install(app, ctx):
     # audit-log reviews), so the checks can back those safeguards out of the box (2026-11-13); .env still decides
     DORMANT, MAX_ADMINS, PENDING_DAYS = _num("AUDIT_DORMANT_DAYS", 45), _num("AUDIT_MAX_ADMINS", 3), _num("AUDIT_PENDING_DAYS", 7)
     FAIL_ALERT = _num("AUDIT_FAIL_ALERT", 10)
-    verified = {"at": 0.0, "v": None}
+    verified, made_known = {"at": 0.0, "v": None}, {}
     # where each control check's evidence is (the page opens that tab; "alerts" ticks Alerts only)
     VIEW = {"LG-01": {"tab": "access"}, "LG-02": {"tab": "access"}, "LG-03": {"tab": "access"}, "LG-04": {"tab": "access"},
             "LG-05": {"tab": "access"}, "LG-06": {"tab": "auth", "alerts": True}, "LG-07": {"tab": "sessions"},
@@ -469,6 +528,9 @@ def install(app, ctx):
                 names[v] = people.audit(v)
             return names[v]
         e = r.get("event", "")
+        detail = pretty(e, r.get("detail", ""))
+        if e == "audit_write_failed":
+            detail = gap_named(detail, label)
         # the checks use the automation key; a refused try against the first administrator with it is no check
         st = audit.is_selftest(r) or (r.get("user") == "automation" and e != "first_admin_refused")
         # a self-test entry keeps its own event's tab (2026-11-29, the user: "when i click include self tests there is
@@ -480,7 +542,7 @@ def install(app, ctx):
                "ip": r.get("ip", ""), "location": r.get("location", ""), "ua": r.get("ua", ""),
                # an entry the update helper queued and the service added later says when it was recorded, in every
                # view and export made from this (the list, the CSV, the proof package's CSV, the evidence PDF)
-               "detail": pretty(e, r.get("detail", "")) + audit_queue.recorded_note(r),
+               "detail": detail + audit_queue.recorded_note(r),
                "recorded": r.get("appended_at") if r.get("via") == "update queue" else None,
                "detail_logged": r.get("detail", ""),
                "selftest": st, "alert": bool(ALERT.search(e)), "privileged": e in PRIVILEGED, "chained": "prev" in r}
@@ -490,16 +552,19 @@ def install(app, ctx):
         """An entry is on its event's tab; System and self-test also lists every self-test entry."""
         return tab == "all" or r["tab"] == tab or (tab == "system" and r["selftest"])
 
-    def judged(records, t0, t1):
+    def judged(records, t0, t1, where):
         """{position: finding} of signin_watch.py, or None when it could not be worked out (logged; the list still shows).
         Judged on the whole log before any filter (period, tab, search): a sign-in finished just after midnight is
-        finished. One finding is shown once, at its latest entry in the period."""
+        finished. One finding is shown once, at its latest entry in the period. where: gets, by that position, whose
+        tried names belong to it."""
         odd = {}
         try:
             for f in signin_watch.judge(records, time.time(), audit.is_selftest):
                 seen = [i for i in f["rows"] if t0 <= (records[i].get("t") or 0) < t1]
                 if seen:
-                    odd[seen[-1]] = {"level": f["level"], "reasons": f["reasons"]}
+                    odd[seen[-1]] = {"level": f["level"], "group": f["group"], "reasons": f["reasons"]}
+                    if f.get("where"):
+                        where[seen[-1]] = f["where"]
         except Exception:                                  # whatever went wrong there never takes the log away
             app.logger.exception("Audit portal: Suspicious could not be worked out")
             return None
@@ -509,14 +574,18 @@ def install(app, ctx):
         """The period's entries, oldest first. judge (the tab's list and its CSV only): (entries, whether the suspicious
         ones among them could be worked out, the time of the first entry with a flow id: no unfinished sign-in is known
         from before it)."""
-        names, records = {}, audit.records()
-        odd = judged(records, t0, t1) if judge else {}
-        out = []
+        names, records, where = {}, audit.records(), {}
+        odd = judged(records, t0, t1, where) if judge else {}
+        out = audit_chain.Entries()
+        out.where = []                                         # [(entry, whose tried names belong to it)]: for the page only
+        out.unread = getattr(records, "unread", "")            # what could not be read, for every page and file made of it
         for i, r in enumerate(records):
             if t0 <= (r.get("t") or 0) < t1:
                 x = shaped(r, names)
                 if odd and i in odd:
                     x["suspicious"] = odd[i]
+                    if i in where:
+                        out.where.append((x, where[i]))
                 out.append(x)
         if not judge:
             return out
@@ -542,6 +611,8 @@ def install(app, ctx):
             rows = [r for r in rows if q in json.dumps(r, ensure_ascii=False).lower()]
         return rows
 
+    tried_names.install(app, ctx)
+
     # ------------------------------------------------------------------ the page
     @app.route("/audit")
     def audit_portal_page():
@@ -557,6 +628,7 @@ def install(app, ctx):
         t0, t1, fr, to = period()
         show_st = request.args.get("selftests") == "1"
         rows, worked, first = rows_in(t0, t1, judge=True)
+        unread, where = rows.unread, rows.where
         # the System and self-test tab counts every self-test entry (they are what it shows); the other tabs count them
         # only with the tick
         counts = collections.Counter(r["tab"] for r in rows if (show_st or not r["selftest"]) and r["tab"] != "system")
@@ -565,13 +637,22 @@ def install(app, ctx):
         suspicious = sum(1 for r in rows if r.get("suspicious") and (show_st or not r["selftest"])) if worked else None
         rows = tab_rows(rows, worked)
         rows.reverse()                                    # newest first
-        if worked and request.args.get("suspicious") == "1":     # "look at this first" comes first, on the first page
-            rows.sort(key=lambda r: r["suspicious"]["level"] != "first")
+        groups = None
+        if worked and request.args.get("suspicious") == "1":     # by group, and in each "look at this first" comes first
+            rows.sort(key=lambda r: (r["suspicious"]["group"] != "attack", r["suspicious"]["level"] != "first"))
+            groups = [{"key": k, "label": v, "n": sum(1 for r in rows if r["suspicious"]["group"] == k)} for k, v in GROUPS.items()]
         try:
             limit = max(1, min(int(request.args.get("limit", 200)), 1000)); offset = max(0, int(request.args.get("offset", 0)))
         except ValueError:
             limit, offset = 200, 0
-        return jsonify(rows=rows[offset:offset + limit], total=len(rows), counts=dict(counts), suspicious=suspicious,
+        page = rows[offset:offset + limit]
+        # the names tried (tried_names.py) go to this page alone, after the search and the filters: never into the CSV
+        shown = {id(r) for r in page}
+        lists = tried_names.STORE.lists(os.path.dirname(audit.chain.path)) if where else []
+        for r, place in where:
+            if id(r) in shown:
+                r["suspicious"]["tried"] = tried_names.near(lists, place)
+        return jsonify(rows=page, total=len(rows), counts=dict(counts), suspicious=suspicious, groups=groups, unread=unread,
                        not_judged_before=t0 < first, judged_from=_day(first) if t0 < first < t1 else "", wait_minutes=signin_watch.config()["wait"] // 60, period={"from": fr, "to": to},
                        tabs=[{"key": k, "label": v} for k, v in TABS])
 
@@ -579,8 +660,9 @@ def install(app, ctx):
     def access_rows():
         now = time.time()
         live = collections.Counter(s["user"] for s in sessions.list())
-        out = []
-        for n, u in sorted(users.all().items()):
+        accounts, out = users.all(), []
+        made = made_how(accounts, audit.records, made_known)
+        for n, u in sorted(accounts.items()):
             if n.startswith("lg-selftest-"):
                 continue
             role = u.get("role", "external")
@@ -596,11 +678,13 @@ def install(app, ctx):
                 flags.append(f"no sign-in for {int((now - since) // 86400)} days")
             if status == "pending" and created and now - created > PENDING_DAYS * 86400:
                 flags.append(f"pending for {int((now - created) // 86400)} days")
+            if status == "active" and role != "admin" and not u.get("approved_by") and n not in made:
+                flags.append(NOT_APPROVED)
             if role == "admin":
                 flags.append("every permission")
             out.append({"name": n, "full_name": ((u.get("profile") or {}).get("full_name") or ""), "organisation": ((u.get("profile") or {}).get("organisation") or ""),
                         "role": role, "permissions": perms, "status": status, "mfa": bool(u.get("totp")),
-                        "recovery_left": len(u.get("recovery") or []), "created": _day(created), "approved_by": people.audit(u.get("approved_by", "")),
+                        "recovery_left": len(u.get("recovery") or []), "created": _day(created), "approved_by": people.audit(u.get("approved_by", "")) or made.get(n, ""),
                         "approved_at": _day(u.get("approved_at")), "last_login": _when(last), "last_login_location": (u.get("last_login") or {}).get("location", ""),
                         "days_since_login": int((now - last) // 86400) if last else None, "sessions": live.get(n, 0), "flags": flags})
         return out
@@ -626,16 +710,19 @@ def install(app, ctx):
         if not allowed():
             return deny()
         v = integrity(fresh=True)
-        audit.add("audit_verified", user=(g.user or {}).get("user", ""), detail=("chain whole" if v["ok"] else f"BROKEN at entry {v['break']['entry']}")
-                  + f" · {v['entries']} entries · head {v['head'][:16]}")
+        audit.add("audit_verified", user=(g.user or {}).get("user", ""), detail=(f"BROKEN at entry {v['break']['entry']}" if v["break"] else f"chain {audit_verifier.word(v)}")
+                  + f" · {shares.count(v['entries'], 'entry', 'entries', sep='')} · head {v['head'][:16]}")
         signing = ctx["signer"]().status() if ctx.get("signer") else None      # signed checkpoints (audit_checkpoint.py)
         if signing and signing.get("latest"):
             signing["latest"] = dict(signing["latest"], made=_when(signing["latest"].get("made")))
-        return jsonify(dict(v, first=_when(v["first"]), last=_when(v["last"]), checked=_when(time.time()), signing=signing))
+        return jsonify(dict(v, told=audit_verifier.told(v), first=_when(v["first"]), last=_when(v["last"]), checked=_when(time.time()),
+                            signing=signing))
 
     # ------------------------------------------------------------------ the dashboard and the control checks
     def overview(t0, t1):
-        rows = [r for r in rows_in(t0, t1) if not r["selftest"]]
+        rows = rows_in(t0, t1)
+        unread = rows.unread
+        rows = [r for r in rows if not r["selftest"]]
         by = collections.Counter(r["event"] for r in rows)
         days, d = [], datetime.fromtimestamp(t0, timezone.utc).date()
         end = datetime.fromtimestamp(t1 - 1, timezone.utc).date()
@@ -673,13 +760,15 @@ def install(app, ctx):
                 export_by[r["user_label"] or r["user"]] += 1
         ok_n, fail_n = by["login"], by["login_failed"] + by["login_refused"]
         tabs = collections.Counter(r["tab"] for r in rows)
+        views = sum(by[e] for e in DATA_VIEWS)               # the same split as per day and per person above
         priv = [r for r in rows if r["privileged"]][-15:][::-1]
         # the failure rate as people read it, before its " %" (audit.js, audit_report.py, IA-1): "<0.1" for one failure in
         # thousands rather than "0.0", ">99.9" rather than "100.0" while one sign-in succeeded (shares.py)
         rate = shares.pct(fail_n / max(1, ok_n + fail_n), 1)[:-1]
-        return {"kpis": {"events": len(rows), "signins": ok_n, "failed": fail_n, "failure_rate": rate,
+        return {"unread": unread,
+                "kpis": {"events": len(rows), "signins": ok_n, "failed": fail_n, "failure_rate": rate,
                          "lockouts": by["login_locked"], "privileged": sum(by[e] for e in PRIVILEGED),
-                         "exports": tabs["data"] - by["data_viewed"], "views": by["data_viewed"],
+                         "exports": tabs["data"] - views, "views": views,
                          "people": len(active_users), "after_hours": len(after_hours), "misuse": by["session_misuse"],
                          "account_changes": tabs["accounts"], "config_changes": tabs["config"]},
                 "per_day": [dict(day=x, **per_day[x]) for x in days], "hours": hours, "work_hours": [WORK_FROM, WORK_TO],
@@ -717,9 +806,9 @@ def install(app, ctx):
                else {"account_fails": 5, "account_minutes": 15, "address_fails": 20, "address_minutes": 60,
                      "address_max_hours": 4})
         # repeated locks of one address grow up to this, when it is above the window (as lockouts.py tells Admin)
-        longer = (f", locked again within a day twice as long each time, up to {lim['address_max_hours']} hour(s)"
+        longer = (f", locked again within a day twice as long each time, up to {shares.count(lim['address_max_hours'], 'hour')}"
                   if not th or th.address_lock_max > th.address_window else "")
-        ia1 = (f"{k['failed']} failed of {k['signins'] + k['failed']} attempts ({k['failure_rate']} %), {k['lockouts']} lockout(s); "
+        ia1 = (f"{k['failed']} failed of {k['signins'] + k['failed']} attempts ({k['failure_rate']} %), {k['lockouts']} refused while locked; "
                + (f"most from one address in a day: {worst['n']} ({worst['ip']}, {worst['day']})" if worst else "no failure")
                + f". Configured alert level (AUDIT_FAIL_ALERT): {FAIL_ALERT} failures from one address in one day, "
                + ("reached in the period." if guess else "not reached in the period."))
@@ -732,16 +821,16 @@ def install(app, ctx):
         late = bool(started and oldest and oldest > started + 300)
         au2 = (f"The system started on {_when(started)} ({max(0, int((time.time() - started) // 86400))} days ago); "
                if started else "") + ((f"the period chosen is fully covered: oldest entry {_when(oldest)}, nothing removed by the retention of {v['retention_days']} days."
-               + (f" The log itself starts on {_when(oldest)}, {max(1, int((oldest - started) // 86400))} day(s) after the system started: "
+               + (f" The log itself starts on {_when(oldest)}, {shares.count(max(1, int((oldest - started) // 86400)), 'day')} after the system started: "
                   "entries from before it are not kept." if late else ""))
-               if au2_ok else (f"oldest entry kept {_when(oldest) or 'none'}; {v['removed_archives']} archive(s) removed by the retention of "
+               if au2_ok else (f"oldest entry kept {_when(oldest) or 'none'}; {shares.count(v['removed_archives'], 'archive')} removed by the retention of "
                f"{v['retention_days']} days, so the period is only partly covered." if v["removed_archives"] else
                f"but the oldest entry kept is from {_when(oldest) or 'none'}: entries from before it are missing (not removed by the "
                "retention; deleted outside Looking Glass, or kept by an older version that did not archive them).")) + (" The period chosen starts before the system existed." if started and t0 < started else "")
         names = lambda xs: ", ".join(people.audit(a["name"]) for a in xs[:8]) + (f" and {len(xs) - 8} more" if len(xs) > 8 else "")
         mfa_on = switches.on("MFA_REQUIRED")
         privileged = [a for a in active if {"users", "settings"} & set(a["permissions"])]
-        not_approved = [a for a in active if not a["approved_by"] and a["role"] != "admin"]
+        not_approved = [a for a in active if NOT_APPROVED in a["flags"]]
         idle, max_h = _num("SESSION_IDLE_MINUTES", 60), _num("SESSION_MAX_HOURS", 12)
         ntp = ntp_synchronised()
         seal = v.get("seal")
@@ -749,15 +838,15 @@ def install(app, ctx):
         REVIEW_DAYS = _num("AUDIT_REVIEW_DAYS", 7)             # CIS 8.11: weekly or more often
         reviewed = bool(review) and time.time() - review["t"] <= REVIEW_DAYS * 86400
         if seal and seal["state"] == "intact":
-            sealed = (f" The {fmt(seal['entries'])} entries written before the chain started ({_when(seal['first'])} to {_when(seal['last'])}) were "
-                      f"sealed on {_when(seal['sealed_at'])} (SHA-256 {seal['sha256']}, recorded in the chain) and are unchanged since; "
-                      "nothing can prove they were unchanged before the seal.")
+            sealed = (f" The {shares.count(seal['entries'], 'entry', 'entries')} written before the chain started ({_when(seal['first'])} to {_when(seal['last'])}): "
+                      f"sealed on {_when(seal['sealed_at'])} (SHA-256 {seal['sha256']}, recorded in the chain), unchanged since; "
+                      "nothing can prove that before the seal.")
         elif seal:
             sealed = f" The entries written before the chain were sealed on {_when(seal['sealed_at'])}; seal: {seal['state']}."
         else:
             sealed = ""
-        au1 = ((f"{fmt(v['entries'])} entries; {fmt(v['chained'])} chained since the chain started, chain whole." + sealed)
-               if v["ok"] else f"Broken at entry {v['break']['entry']}: {v['break']['what']}.")
+        au1 = (f"{shares.count(v['entries'], 'entry', 'entries')}; {fmt(v['chained'])} chained since the chain started, chain whole." + sealed
+               if audit_verifier.word(v) == "whole" else audit_verifier.told(v) + sealed)
         c = [
             ("Identification and authentication", "LG-01", "Multi-factor authentication is enforced for every account",
              ["IA-2(1)", "IA-2(2)"],
@@ -769,15 +858,15 @@ def install(app, ctx):
             ("Access control", "LG-02", f"Accounts unused for {DORMANT} days are reviewed or disabled", ["AC-2(3)"],
              "No active account unused that long." if not dormant else f"Active but unused that long: {names(dormant)}."),
             ("Access control", "LG-03", f"Privileged accounts are few (at most {MAX_ADMINS} administrators)", ["AC-6(5)", "AC-2(7)"],
-             f"{len(admins)} administrator(s): {names(admins) or 'none'}. Accounts with privileged permissions (accounts or Settings): "
+             f"{shares.count(len(admins), 'administrator')}: {names(admins) or 'none'}. Accounts with privileged permissions (accounts or Settings): "
              f"{len(privileged)}: {names(privileged) or 'none'}."),
             ("Access control", "LG-04", "Account requests are approved by an administrator", ["AC-2"],
              (f"No request waiting longer than {PENDING_DAYS} days." if not pending else f"Waiting longer than {PENDING_DAYS} days: {names(pending)}.")
-             + (" Every active account was approved by an administrator (administrators: the first one by the one-time setup code)."
+             + (" Every active account was approved by an administrator or made on the server (the first administrator: with the one-time setup code)."
                 if not not_approved else f" Active without a recorded approval: {names(not_approved)}.")),
             ("Access control", "LG-05", "Auditors are separated from the duties they audit", ["AC-5", "AU-9(4)"],
              ("The auditor role holds exactly 'audit': fixed in the code, applied again at every start and every save of the roles, so "
-              "no one can widen it. The Audit portal only reads (every request is a GET); the application has no function to edit or "
+              "no one can widen it. The Audit portal only reads; the application has no function to edit or "
               "delete audit entries. Reading the log needs the 'audit' permission (auditors and administrators).") if fixed
              else "The auditor role does not hold exactly 'audit'."),
             ("Access control", "LG-06", "Unsuccessful sign-ins are limited and show no password guessing", ["AC-7"],
@@ -788,7 +877,7 @@ def install(app, ctx):
              f"Each session is bound to the address and browser that signed in (used elsewhere, it ends and is logged as misuse); it "
              f"ends after {idle} minutes idle and {max_h} hours in any case. Misuse events in the period: {k['misuse']}."),
             ("Audit and accountability", "LG-08", "Use of privileged functions is logged", ["AC-6(9)", "AU-12"],
-             f"{k['privileged']} privileged action(s) in the period (roles, accounts, settings, sessions ended), each with who, when, "
+             f"{shares.count(k['privileged'], 'privileged action')} in the period (roles, accounts, settings, sessions ended), each with who, when, "
              "from where and what. Approval of changes before they are made (CM-3) is a process outside the application."),
             ("Audit and accountability", "LG-09", "Audit records hold what an auditor needs", ["AU-3"],
              "Every entry: time (UTC), event, who, the account acted on, address, location, browser and detail."),
@@ -804,7 +893,7 @@ def install(app, ctx):
             ("System and communications protection", "LG-14", "Sign-ins and sessions are encrypted in transit", ["SC-8", "SC-8(1)"],
              "HTTPS is on (TLS)." if tls else "HTTPS is off: passwords and session cookies cross the network readable."),
             ("Audit and accountability", "LG-15", "Data access and exports are logged per person", ["AU-2", "AU-12"],
-             f"{k['exports']} export(s) in the period (reports, CSV files, advisories, audit evidence), each with who and what. "
+             f"{shares.count(k['exports'], 'export')} in the period (reports, CSV files, advisories, audit evidence), each with who and what. "
              + (f"Views of host-level data are logged too (one host's activity, the hosts behind a figure, a record's details, "
                 f"an analysis): {k.get('views', 0)} in the period, each with who, when and what, hosts by reference, never "
                 f"their address." if data_access.enabled() else
@@ -820,6 +909,8 @@ def install(app, ctx):
                  "data_access_logged": data_access.enabled()}
         out = []
         for a, i, t, ns, e in c:
+            if ov["unread"] and i in FROM_ENTRIES:
+                e = f"{e} {ov['unread']}"
             cis, unmapped = control_map.cis_for(ns, i, facts)
             out.append({"area": a, "id": i, "control": t, "nist": [{"id": n, "title": NIST[n]} for n in ns], "evidence": e,
                         "cis": cis, "cis_unmapped": unmapped, "view": VIEW.get(i)})
@@ -843,25 +934,27 @@ def install(app, ctx):
     def logged_export(kind, fr, to, extra=""):
         audit.add("audit_export", user=(g.user or {}).get("user", ""), target=kind, detail=f"{fr} to {to}{extra}")
 
-    def csv_bytes(rows, first=None, worked=True):
+    def csv_bytes(rows, first=None, worked=True, unread=""):
         """Shaped entries as CSV (UTF-8 with BOM for Excel; every cell formula-safe). first: number the rows from this
         entry number of the chain (the proof package's copy, so a row can be found in log/ and against the head). Without
-        it, the last two columns say what looked suspicious when the file was made; the proof package's copy has none of
+        it, three more columns say what looked suspicious when the file was made; the proof package's copy has none of
         that: it holds the log and nothing judged from it. worked: False writes "not worked out" there, never an empty cell
-        that would read as nothing suspicious."""
+        that would read as nothing suspicious. unread: said in a last row."""
         buf = io.StringIO()
         w = csvsafe.writer(buf)
         numbered = first is not None
         w.writerow((["entry"] if numbered else []) + ["time_utc", "tab", "event", "by", "account", "address", "location", "browser",
                                                        "detail", "detail_as_logged", "event_code", "self_test", "chained"]
-                   + ([] if numbered else ["suspicious", "suspicious_reasons"]))
+                   + ([] if numbered else ["suspicious", "suspicious_reasons", "suspicious_group"]))
         for i, r in enumerate(rows, first or 1):
             s = r.get("suspicious") or {}
             w.writerow(([i] if numbered else []) + [r["when"], r["tab"], r["label"], r["user_label"], r["target_label"], r["ip"],
                         r["location"], r["ua"], r["detail"], r["detail_logged"], r["event"], "yes" if r["selftest"] else "",
                         "yes" if r["chained"] else "no"]
                        + ([] if numbered else [LEVELS.get(s.get("level"), "") if worked else "not worked out",
-                                               "; ".join(s.get("reasons") or [])]))
+                                               "; ".join(s.get("reasons") or []), GROUPS.get(s.get("group"), "")]))
+        if unread:
+            w.writerow(["", "", "Log not read in full", *[""] * 5, unread, *[""] * 7])
         return buf.getvalue().encode("utf-8-sig")
 
     @app.route("/api/audit/export.csv")
@@ -875,6 +968,7 @@ def install(app, ctx):
         # the same rows as the tab shows, with its self-test tick, "alerts only" tick and search (tab_rows, shared with
         # api_audit_events; reviews 2026-11-29 and 2026-11-30)
         rows, worked, _before = rows_in(t0, t1, judge=True)
+        unread = rows.unread
         if not worked and request.args.get("suspicious") == "1":
             return jsonify(error="Suspicious could not be worked out, so no file was made. Switch Suspicious off to export the "
                                  "events."), 503
@@ -885,8 +979,8 @@ def install(app, ctx):
         q = (request.args.get("q") or "").strip()[:100]
         logged_export("csv", fr, to, f" · {tab}{' · with self-test events' if show_st else ''}"
                       f"{' · alerts only' if alerts_only else ''}{' · suspicious only' if odd_only else ''}{' · search ' + json.dumps(q, ensure_ascii=False) if q else ''}"
-                      f" · {len(rows)} entries")
-        data = csv_bytes(rows, worked=worked)
+                      f" · {shares.count(len(rows), 'entry', 'entries', sep='')}{' · log not read in full' if unread else ''}")
+        data = csv_bytes(rows, worked=worked, unread=unread)
         return Response(data, mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="audit_{tab}_{fr}_{to}.csv"',
                                                              "Cache-Control": "no-store"})
 
@@ -902,6 +996,7 @@ def install(app, ctx):
                                   "by": people.audit((g.user or {}).get("user", "")), "kpis": ov["kpis"], "checks": checks(t0, t1, ov),
                                   "integrity": dict(integrity()), "accounts": access_rows(), "privileged": ov["privileged_recent"],
                                   "fail_sources": ov["fail_sources"], "exports_by": ov["exports_by"], "per_day": ov["per_day"],
+                                  "unread": ov["unread"],
                                   "totals": ov["totals"],                # "N of M" beside each cut list (audit 2026-11-27)
                                   "first": _when(integrity()["first"]), "last": _when(integrity()["last"]), "nist_release": NIST_RELEASE,
                                   "cis_release": control_map.CIS_RELEASE, "cis_source": control_map.CIS_SOURCE,

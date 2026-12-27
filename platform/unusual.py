@@ -21,6 +21,7 @@ import time
 
 from flask import abort, jsonify, render_template
 
+import much_viewed
 import unusual_detect as pd
 
 DISMISS_DAYS = 30
@@ -247,6 +248,7 @@ def install(app, ctx):
             common &= set(p)
         rows = sorted(({"ip": ip, "asn": per[0][ip]["asn"], "network": net_name(per[0][ip]["asn"]) if per[0][ip]["asn"] else "",
                         "records": sum(p[ip]["records"] for p in per)} for ip in common), key=lambda x: -x["records"])
+        much_viewed.saw_ips((r["ip"] for r in rows[:MAX_DEVICES_SHOWN]), False)
         return jsonify(day=day, total=len(rows), devices=rows[:MAX_DEVICES_SHOWN], more=max(0, len(rows) - MAX_DEVICES_SHOWN))
 
     def guard_write(tid):

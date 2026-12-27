@@ -36,20 +36,22 @@ from datetime import timedelta
 
 from flask import jsonify
 
+from backup_fresh import finite
 
-def _env(name, default, cast):
+
+def _env(name, default):
     try:
-        return cast(os.environ.get(name, default))
+        return int(os.environ.get(name, default))
     except (TypeError, ValueError):
         return default
 
 
-RATIO = _env("SPIKE_RATIO", 1.5, float)
-MIN_EVENTS = _env("SPIKE_MIN_EVENTS", 500, int)
-CACHE_S = _env("SPIKE_CACHE_SECONDS", 600, int)
+RATIO = finite(os.environ.get("SPIKE_RATIO", 1.5), 1.5)
+MIN_EVENTS = _env("SPIKE_MIN_EVENTS", 500)
+CACHE_S = _env("SPIKE_CACHE_SECONDS", 600)
 # a day still arriving is not compared: no notice until it has at least this share of the reports the day before had
 # (2026-11-17: the replay began a day when one report of about 50 had come in, and the notice read "drop")
-COMPLETE_SHARE = _env("SPIKE_COMPLETE_SHARE", 0.8, float)
+COMPLETE_SHARE = finite(os.environ.get("SPIKE_COMPLETE_SHARE", 0.8), 0.8)
 MAX_CAUSES = 3
 DAY = timedelta(days=1)
 

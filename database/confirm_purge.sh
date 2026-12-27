@@ -7,11 +7,8 @@
 #   ./confirm_purge.sh <quarter>   show it and confirm it (for example 2026Q4)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-# LG_PYX: the folder for compiled Python of a python -I run (the platform's deploy/pycache.sh when it is beside;
-# else nothing compiled is read or written)
-for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [[ -n "$_p" ]] && [[ -f "$_p/deploy/pycache.sh" ]] && { . "$_p/deploy/pycache.sh"; break; }; done
-: "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
-: "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+# the folder for compiled Python of a python -I run: this account's own, else nothing compiled is read or written
+LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"
 [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 PY=.venv/bin/python
 [[ -x "$PY" ]] || PY=python3

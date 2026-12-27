@@ -23,7 +23,7 @@ may pass on both:
          SAFETY could; every card load() fills then has its loading line (cards and lines counted), and every
          Intelligence card (built by intelligence() from its own answer, after load()'s lines went up) has its content
  2c SAME ...and no cover comes back when the answer comes
- 3 SAME  the map's libraries loaded (the map rows mean something)
+ 3 SAME  the page made its map, of the stand-ins below, and gave it layers (the map rows mean something)
  3a NEW  a tab that is not shown (visibilityState "hidden", no animation frames: the map's "idle" never comes),
          /api/stats 20 s late: the cover still up at 5 s
  3b SAME ...and gone when the tab is shown, ARRIVE_MAX at the latest
@@ -52,13 +52,14 @@ markup's hold ignored -> 10.
 LG_ARRIVE_SERVE_DIR=<folder> serves the loader.js, app.js, management.js and arrive-fade.js found in that folder (plain
 names) instead of this platform's, to show the NEW rows failing on older files; the negatives then mean nothing.
 Needs Playwright with Chromium (in .venv, or the test tools' Python ~/lg-shots/venv, which runs the browser part);
-without either it is skipped (exit 77), which a release run (LG_NO_SKIP=1) counts as a failure. The map rows need the
-map's libraries (Mapbox GL, deck.gl) from their sites; without them row 3 fails and says so.
+without either it is skipped (exit 77), which a release run (LG_NO_SKIP=1) counts as a failure. The map's
+libraries (Mapbox GL, deck.gl) are stand-ins of this file (MAP_STANDIN): nothing outside this computer is asked.
 tests/r26_count.py (not shipped) uses this file's browser helpers.
 Run: .venv/bin/python tests/check_arrive_holds.py"""
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -66,6 +67,8 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)            # the browser part runs with -I
+from sees_letters import LETTERS, letters  # noqa: E402
 PF = os.path.dirname(HERE)
 UA = "Mozilla/5.0 (X11; Linux x86_64) lg-arrive-holds-check"
 ARRIVE_MAX = 8000            # loader.js
@@ -152,13 +155,56 @@ WATCH = r"""(() => {
              intel: ic.length, intel_drawn: ic.filter((c) => (c.querySelector('h2')?.textContent || '').trim() && c.querySelector('.mg-steps')?.childElementCount > 0).length }; };
 })();""".replace("%CONDS%", json.dumps(CONDS))
 
+# Stand-ins for the map's two libraries (Mapbox GL, deck.gl), before any script of the page: what app.js calls of them, no
+# more. The map draws nothing, but keeps the libraries' order: style.load, load, then "idle" two pictures after the last
+# change, through requestAnimationFrame, so never in a tab that is not shown (as the real one). The libraries' own files
+# are never asked for (local_only), so no row waits for a site on the internet.
+MAP_STANDIN = r"""(() => {
+  const heard = () => { const on = {}; return {
+    on(k, f) { (on[k] = on[k] || []).push(f); return this; },
+    off(k, f) { on[k] = (on[k] || []).filter((x) => x !== f && x.once !== f); return this; },
+    once(k, f) { const g = (e) => { this.off(k, g); f(e); }; g.once = f; return this.on(k, g); },
+    fire(k, e) { for (const f of [...(on[k] || [])]) f(e || { type: k }); } }; };
+  class Box { constructor(a, b) { this.a = [...a]; this.b = [...b]; }
+    extend(p) { this.a = this.a.map((v, i) => Math.min(v, p[i])); this.b = this.b.map((v, i) => Math.max(v, p[i])); return this; }
+    getWest() { return this.a[0]; } getSouth() { return this.a[1]; } getEast() { return this.b[0]; } getNorth() { return this.b[1]; }
+    contains(p) { return p.every((v, i) => v >= this.a[i] && v <= this.b[i]); } }
+  class Map { constructor(o) {
+      Object.assign(this, heard(), { at: { bearing: o.bearing || 0 }, waits: 0, box: document.getElementById(o.container), canvas: document.createElement("canvas") });
+      this.box.append(this.canvas); made.maps++;
+      setTimeout(() => { this.fire("style.load"); this.fire("load"); this.triggerRepaint(); }, 20); }
+    triggerRepaint() { const n = ++this.waits; requestAnimationFrame(() => requestAnimationFrame(() => { if (n === this.waits) { made.idle++; this.fire("idle"); } })); return this; }
+    addControl() { return this; } getContainer() { return this.box; } getCanvas() { return this.canvas; }
+    setPaintProperty() { return this.triggerRepaint(); } setFog() { return this.triggerRepaint(); } resize() { return this.triggerRepaint(); }
+    fitBounds(b, o) { return this.easeTo(o || {}); } easeTo(o) { if ("bearing" in o) this.at.bearing = o.bearing; return this.triggerRepaint(); }
+    setBearing(b) { this.at.bearing = b; return this; } getBearing() { return this.at.bearing; } getBounds() { return new Box([-180, -85], [180, 85]); }
+    project([x, y]) { return { x: (x + 180) / 360 * this.box.clientWidth, y: (90 - y) / 180 * this.box.clientHeight }; }
+    isEasing() { return false; } isZooming() { return false; } isRotating() { return false; } isMoving() { return false; } }
+  const made = window.__mapMade = { maps: 0, idle: 0, layers: 0 };
+  class Layer { constructor(o) { this.id = o.id; this.props = o; } }
+  window.mapboxgl = { Map, LngLatBounds: Box, NavigationControl: class {} };
+  window.deck = { PathLayer: Layer, ScatterplotLayer: Layer, PathStyleExtension: class {},
+    MapboxOverlay: class { setProps(o) { if (o.layers) made.layers = Math.max(made.layers, o.layers.length); } pickObject() { return null; } } };
+})();"""
+OUTSIDE = re.compile(r"^https?://(?!127\.0\.0\.1[:/])")        # any address but the server of this check
+
+
+def local_only(ctx, asked):
+    """The stand-ins for the map's libraries, and every address outside this computer refused at once and noted in asked."""
+    def refuse(route):
+        asked.add(route.request.url.split("?", 1)[0][:120])
+        route.abort()
+    ctx.add_init_script(MAP_STANDIN)
+    ctx.route(OUTSIDE, refuse)
+
+
 STATE = """() => { const w = window.__ah; if (!w) return null;
   return { path: location.pathname, arrive: w.arrive, off: w.off, cover_at: w.coverAt, content: w.content, recover: w.recover.slice(),
            answered: w.answered.slice(), up: w.up(), label: w.label(), lines: w.lines(), cards: w.cards(), persisted: w.persisted,
            act: navigator.userActivation ? navigator.userActivation.hasBeenActive : null,
            fadein: document.documentElement.classList.contains('lg-fadein'),
            arriving: document.documentElement.classList.contains('lg-arriving'), leaving: document.documentElement.classList.contains('lg-leaving'),
-           map: !!(window.mapboxgl && window.deck), now: Math.round(performance.now()) }; }"""
+           map: window.__mapMade || null, now: Math.round(performance.now()) }; }"""
 
 
 class Tab:
@@ -225,6 +271,7 @@ def new_tab(b, tok, ua, serve, errors, reduced=False, loader=None, slow_js=None)
     ctx.add_cookies([{"name": "lg_session", "value": tok, "domain": "127.0.0.1", "path": "/"}])
     ctx.add_init_script("try { localStorage.setItem('lg.tour.never', '1') } catch (e) {}")
     ctx.add_init_script(WATCH)
+    local_only(ctx, outside)
     files = dict(serve)
     if loader is not None:
         files["loader.js"] = loader
@@ -241,7 +288,6 @@ def new_tab(b, tok, ua, serve, errors, reduced=False, loader=None, slow_js=None)
         ctx.route(f"**/static/js/{slow_js}*", lambda route: route.fallback() if t.held is None else t.held.append(route))
     pg = ctx.new_page()
     pg.on("pageerror", lambda e: errors.append(str(e)[:200]))
-    pg.on("requestfailed", lambda q: lost.append(f"{q.url[:90]}: {q.failure}") if any(x in q.url for x in LIBRARIES) else None)
     t = Tab(ctx, pg)
     return t
 
@@ -278,8 +324,7 @@ def warm(b, origin, tok, ua, errors):
 
 
 fails, checks, errors, acts = [], 0, [], []
-whys, lost = [], []      # what each failed row measured, said again at the end (a suite keeps the last lines only); the map libraries' failed downloads
-LIBRARIES = ("mapbox-gl.js", "deck.gl")
+whys, outside = [], set()      # what each failed row measured, said again at the end (a suite keeps the last lines only); the outside addresses refused
 
 
 def ok(label, cond, info=""):
@@ -309,6 +354,14 @@ def negative_verdict_ok():
             and negative_caught({"a": True, "b": False}) and negative_caught({"L1": False, "L2": True}, "L1"))
 
 
+def up_through(s, a, ms):
+    """the cover stayed up until ms after arrive(), by the page's own record (WATCH: off); s is read after that
+    moment, and how long after changes nothing"""
+    if s["off"] is None:
+        return s["up"]
+    return s["cover_at"] is not None and s["off"] - a >= ms
+
+
 MGMT = ["^/api/mgmt/comms(\\?|$)"]
 STATS = ["^/api/stats(\\?|$)"]
 ALL_API = ["^/api/"]
@@ -335,13 +388,6 @@ def driver(origin, ck, ua):
 
     def act(s):
         return {"user activation": s.get("act")} if s else {}
-
-    def up_through(s, a, ms):
-        """the cover stayed up until ms after arrive(), by the page's own record (WATCH: off); s is read after that
-        moment, and how long after changes nothing"""
-        if s["off"] is None:
-            return s["up"]
-        return s["cover_at"] is not None and s["off"] - a >= ms
 
     # ---- the scenarios: each returns {check: passed}; the negatives run them again with a changed loader.js
     def slow3(b, loader=None, say=True):
@@ -429,8 +475,9 @@ def driver(origin, ck, ua):
             s2 = t.state()
         finally:
             t.close()
-        r["map libraries"] = s1["map"]
-        r["held while hidden"] = s0["up"]
+        made = s2["map"] or {}      # once shown: a tab that is not shown draws nothing
+        r["map drawn"] = made.get("maps") == 1 and made.get("layers", 0) > 0
+        r["held while hidden"] = up_through(s0, a, 5000)
         r["gone when shown"] = s1["off"] is not None and s1["off"] - a <= ARRIVE_MAX + 300 and not s2["up"]
         t = tab(b, loader=loader)
         try:
@@ -441,7 +488,7 @@ def driver(origin, ck, ua):
             t.close()
         r["idle not waited for"] = s3["off"] - a2 < ARRIVE_MAX - 1000
         if say:
-            ok("3. SAME the map's libraries loaded (the map rows mean something)", r["map libraries"], {"map": s1["map"], "downloads that failed": lost[-4:]})
+            ok("3. SAME the page made its map and gave it layers (the map rows mean something)", r["map drawn"], made)
             ok("3a. NEW a tab not shown, /api/stats 20 s late: the cover still up at 5 s", r["held while hidden"],
                {"up at 5 s": s0["up"], "off": s0["off"], "arrive": a, **act(s0)})
             # an upper bound only, so it cannot prove ARRIVE_MAX: live (no hold) passes it, and with the limit taken
@@ -629,6 +676,8 @@ def driver(origin, ck, ua):
 
     with sync_playwright() as p:
         b = p.chromium.launch(args=["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        blind = letters(b.new_page())
+        ok(LETTERS, not blind, blind)
         warm(b, origin, tok, ua, errors)
         print("\n== the arrival holds (r26)", flush=True)
         for fn, label in ((slow3, "1"), (slow_map, "1m"), (limit20, "2"), (background, "3"), (back, "4"), (reduced, "5"),
@@ -675,6 +724,7 @@ def driver(origin, ck, ua):
                     r = {"error": str(e)[:200]}
                 ok(f"negative: {name}: {fn.__name__} fails", negative_caught(r, key), r)
         b.close()
+    print(f"\n(refused, outside this computer: {', '.join(sorted(outside)) or 'nothing was asked'})")
     print("\n".join(["", *whys]))
     print(f"\n{checks - len(fails)}/{checks} arrival hold checks passed" + (f"; FAILED: {fails}" if fails else ""), flush=True)
     return 1 if fails else 0
@@ -706,7 +756,6 @@ def run_with_server(script, timeout, what):
     if not pw:
         print(f"SKIPPED: install Playwright with Chromium (or ~/lg-shots/venv) to run {what}")
         sys.exit(77)
-    sys.path.insert(0, HERE)
     import db_target
     host, port = db_target.mongo(need=True)          # nothing set: skipped (77); a live port: refused (3)
     if int(port) == 27017:

@@ -83,6 +83,9 @@
     list.replaceChildren();
     listHead.querySelector(".kbn-count").textContent = notes.length ? `${notes.length}` : "";
     if (!notes.length) { list.append(el("li", "kbn-empty", "No notes yet.")); return; }
+    // what a code stands for is still being worked out behind the page (combos.describe_soon): asked again until it is in
+    const mine = loadSeq;
+    if (notes.some((n) => n.codes?.some((c) => c.looking))) setTimeout(() => { if (mine === loadSeq && !box.hidden) window.LGLoader.later(load()); }, 4000);
     for (const n of notes) {
       const li = el("li", "kbn-item");
       const meta = el("div", "kbn-meta"); meta.append(el("b", null, `${n.role}: ${n.by}`), el("span", null, n.date || ""));

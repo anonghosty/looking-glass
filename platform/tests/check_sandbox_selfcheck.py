@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -110,11 +111,26 @@ try:
     ok("verify fails on a missing entry", not good and "no entry" in lines[0], lines)
 
     print("2. No content is read while the items are tried")
-    calls = []
+    # only this thread's calls: the bell asked above looks for updates beside it (caddy_watch.py), and starting a program reads a pipe
+    calls, here = [], threading.get_ident()
     real = {n: getattr(os, n) for n in ("read", "listdir", "scandir", "readv", "pread")}
+
+    def counted(n):
+        def call(*a, **k):
+            if threading.get_ident() == here:
+                calls.append(n)
+            return real[n](*a, **k)
+        return call
     for n in real:
-        setattr(os, n, lambda *a, _n=n, **k: calls.append(_n) or real[_n](*a, **k))
+        setattr(os, n, counted(n))
     try:
+        beside = threading.Thread(target=os.listdir, args=(plat,))
+        beside.start()
+        beside.join()
+        ok("what another thread reads is not counted here", not calls, calls)
+        os.listdir(plat)
+        ok("what this one reads is", calls == ["listdir"], calls)
+        calls.clear()
         SC.probe("web", plat, home=home, pdir=pdir)
     finally:
         for n, f in real.items():

@@ -6,7 +6,7 @@ backup_public_key at the top of the platform folder (manage/backup_crypt.sh); da
 The update (deploy/update_libraries.sh) moves a key an earlier release kept in data/ to the new place once, a plain file
 only, never through a link. The same update removes the pipeline's OLD run lock (<pipeline>/.pipeline.lock; the lock
 is shared/.pipeline.lock) beside it as ../database or ../shadowserver: never a held one, never through a link, never
-for a pipeline without shared/ (a real folder).
+for a pipeline without shared/ (a real folder), and nothing at all in a pipeline that a further account can change.
 In temporary folders, with stand-ins for the library steps.
 Run: .venv/bin/python tests/check_backup_key_place.py"""
 import os
@@ -17,6 +17,8 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "tests"))
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 checks, fails = 0, []
 KEY = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n"
 
@@ -69,6 +71,12 @@ try:
         write(os.path.join(q, "deploy", "env_backups.py"), open(os.path.join(HERE, "deploy", "env_backups.py")).read(), 0o755)
         for stub in ("deploy/safe_libraries.py", "deploy/stale_files.py", "deploy/service_unit.py", "tests/check_libraries.py"):
             write(os.path.join(q, *stub.split("/")), "import sys\nsys.exit(0)\n")
+        # may the pipeline beside it be used: the real answer, from the real program
+        for real, there in (("service_unit.py", "real_unit.py"), ("trusted_place.py", "trusted_place.py")):
+            if os.path.exists(os.path.join(HERE, "deploy", real)):
+                shutil.copy(os.path.join(HERE, "deploy", real), os.path.join(q, "deploy", there))
+        write(os.path.join(q, "deploy", "service_unit.py"), "import os, runpy, sys\nif sys.argv[1:2] == ['pipeline-code']:\n"
+              "    runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'real_unit.py'), run_name='__main__')\nsys.exit(0)\n")
         os.makedirs(os.path.join(q, ".venv", "bin"))
         os.symlink(sys.executable, os.path.join(q, ".venv", "bin", "python"))
         write(os.path.join(q, "requirements.lock"), "")
@@ -179,6 +187,47 @@ try:
     ok("../shadowserver/shared a link (not a real folder): its .pipeline.lock kept",
        r.returncode == 0 and os.path.isfile(os.path.join(d, ".pipeline.lock")) and "old run lock" not in r.stdout,
        r.stdout + r.stderr)
+
+    print("4. A pipeline beside the platform that a further account can change: nothing of it is started or changed")
+    d = pipeline("l9", "database")
+    q, ran = project("l9/platform"), os.path.join(W, "l9", "ran")
+    write(os.path.join(d, "shared_files.py"), f"open({ran!r}, 'w').close()\n")
+    write(os.path.join(d, ".env.before-x"), "MAIL_AUTH=log\n")
+    for x, what in ((os.path.join(d, "shared_files.py"), "a program in it"), (d, "its folder")):
+        os.chmod(x, 0o777)
+        r = update(q)
+        ok(f"every account can write {what}: the update goes on without it and says why",
+           r.returncode == 0 and not os.path.exists(ran) and os.path.exists(os.path.join(d, ".env.before-x")) and os.path.exists(os.path.join(d, ".pipeline.lock"))
+           and f"WARNING: {d} was left as it is, its libraries too: an account other than" in r.stdout, r.stdout + r.stderr)
+        os.chmod(x, 0o755)
+    r = update(q)
+    ok("…put right: its shared files are written, its copy of .env and its old lock are looked after again", r.returncode == 0 and os.path.exists(ran)
+       and os.path.exists(os.path.join(d, "env_backups", ".env.before-x")) and not os.path.exists(os.path.join(d, ".pipeline.lock"))
+       and "was left as it is" not in r.stdout, r.stdout + r.stderr)
+
+    print("5. Two accounts: the platform's cannot change the pipeline's folder")
+    d = pipeline("l10", "database")
+    q, ran = project("l10/platform"), os.path.join(W, "l10", "ran")
+    mark = f"import sys\nopen({ran!r}, 'a').write(' '.join(sys.argv) + '\\n')\n"
+    # as safe_libraries.py does when libraries are due: the new environment is made in .venvs/ beside .venv
+    write(os.path.join(q, "deploy", "safe_libraries.py"), mark + "import os\nif 'database' in sys.argv:\n"
+          "    os.makedirs(os.path.join(os.path.dirname(sys.argv[sys.argv.index('--venv') + 1]), '.venvs'))\n")
+    for n in ("deploy/stale_files.py", "tests/check_libraries.py"):
+        write(os.path.join(q, *n.split("/")), mark)
+    write(os.path.join(d, "shared_files.py"), mark)
+    for bits, own in ((0o555, False), (0o755, True)):
+        os.chmod(d, bits)
+        r = update(q)
+        os.chmod(d, 0o755)
+        did = open(ran).read()
+        os.remove(ran)
+        steps = ["--part platform" in did, "stale_files.py" in did, "check_libraries.py" in did]
+        there = ["--part database" in did, "shared_files.py" in did, not os.path.exists(os.path.join(d, ".pipeline.lock"))]
+        ok("…it can: the pipeline's libraries, shared files and old lock are looked after, no note" if own else
+           "nothing is started or changed there, the update goes on to its end and names the command for the other account",
+           r.returncode == 0 and all(steps) and there == [own] * 3
+           and (f"cannot change {d} (it belongs to " in r.stdout and f"cd {d} && python3 safe_libraries.py install" in r.stdout) != own,
+           (r.returncode, did, r.stdout + r.stderr))
 finally:
     shutil.rmtree(W, ignore_errors=True)
 

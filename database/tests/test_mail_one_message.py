@@ -41,10 +41,13 @@ from email.message import EmailMessage
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fuzz_readers as fz  # noqa: E402  (its stand-in for DNS)
 import mail_auth  # noqa: E402
 import mail_sources as ms  # noqa: E402
 import shadowserver_pipeline as sp  # noqa: E402
 
+real_checker = mail_auth.Checker
 fails, checks = [], 0
 HELD = getattr(mail_auth, "HELD_MESSAGE", "held-message.eml")
 
@@ -131,9 +134,10 @@ class Lines(logging.Handler):
         self.lines.append(r.getMessage())
 
 
-def run(base, box, mode="log", load=None):
+def run(base, box, mode="log", load=None, requests=lambda *a, **k: None):
     """One whole run (mail, unzip, load). {"raised", "rc", "loaded": the report files there when loading began,
-    "errors", "warnings", "log"}. load: instead of only looking at what there is to load."""
+    "errors", "warnings", "log"}. load: instead of only looking at what there is to load; requests: instead of looking for the
+    platform's. The platform beside the pipeline is not asked about here: test_shared_files.py has those rows."""
     out = {"raised": None, "rc": None, "loaded": None, "errors": {}, "warnings": {}}
     (base / ".env").write_text(f"DATA_DIR={base}\nMAIL_AUTH={mode}\n", encoding="utf-8")
     seen, real = Lines(), sp.run_problems
@@ -151,12 +155,13 @@ def run(base, box, mode="log", load=None):
         with mock.patch.dict(os.environ, {"DATA_DIR": str(base), "MAIL_AUTH": mode, "REPORT_SOURCE": "email"}), \
                 mock.patch.object(sp.quarterly_purge, "RUN_LOCK", str(base / ".pipeline.lock")), \
                 mock.patch.object(sp.quarterly_purge, "run_safely", lambda *a, **k: {}), \
-                mock.patch.object(sp.shared_files, "folder", lambda *a, **k: None), \
-                mock.patch.object(sp.shared_files, "after_run", lambda *a, **k: None), \
+                mock.patch.multiple(sp.shared_files, folder=lambda *a, **k: None, after_run=lambda *a, **k: None,
+                                    platform_code=lambda *a, **k: (None, ""), platform_data=lambda *a, **k: (None, "")), \
                 mock.patch.object(sp.web_settings, "write_safely", lambda *a, **k: None), \
                 mock.patch.object(sp.worker_settings, "apply_requests", lambda *a, **k: 0), \
-                mock.patch.object(sp.worker_settings, "find_platform_data", lambda *a, **k: None), \
+                mock.patch.object(sp.worker_settings, "find_platform_data", requests), \
                 mock.patch.object(sp, "mongo_tls_rules", lambda *a, **k: True), \
+                mock.patch.object(sp, "listed_in_mongo", lambda *a, **k: None), \
                 mock.patch.object(sp, "load_into_mongo", load or look), \
                 mock.patch.object(sp, "prune_sorted_backup", lambda *a, **k: None), \
                 mock.patch.object(sp, "run_problems", problems), \
@@ -222,6 +227,12 @@ for mode in ("off", "log", "enforce"):
                 r = run(base, box, mode)
                 ok("the next run does not meet it again, and has nothing to say", r["raised"] is None and box.asked == []
                    and not r["errors"] and not r["warnings"], f"{r['raised']} {box.asked} {r['errors']}")
+
+print("The platform's requests are not read: the run's log says why, and the run goes on")
+with tempfile.TemporaryDirectory(prefix="one-message-") as d:
+    r = run(Path(d), Box([("k-good", mail(GOOD))]), requests=lambda _dir, _env=None, say=None: say("made up") if say else None)
+    ok("one line with the reason, and the report is there to load", r["raised"] is None and r["loaded"] == [GOOD_CSV]
+       and r["log"].count("requests are not read this run: made up") == 1, f"{r['raised']} {r['loaded']} {r['log'][-300:]}")
 
 print("A failure that passes: tried again, never finished before it is handled")
 for label, exc in (("a full disk", OSError(errno.ENOSPC, OWN_TEXT)), ("a disk error", OSError(errno.EIO, OWN_TEXT))):
@@ -796,7 +807,7 @@ class Breaks(Box):
 
 def downloads(fail=()):
     """_download_links without a network: every link is saved but those in `fail`; .asked: the links of each call."""
-    def f(new, dest, _threads, stats, max_bytes=0):
+    def f(new, dest, _threads, stats, max_bytes=0, keep_free=0):
         f.asked.append(set(new))
         good = [u for u in new if u not in fail]
         stats["links_failed"] += len(new) - len(good)
@@ -1169,7 +1180,7 @@ attempt("came_again", came_again)
 
 def zip_downloads(contents):
     """_download_links without a network: a link gives GOOD with the next of `contents`; .asked counts the downloads."""
-    def f(new, dest, _threads, _stats, max_bytes=0):
+    def f(new, dest, _threads, _stats, max_bytes=0, keep_free=0):
         f.asked += len(new)
         (dest / GOOD).write_bytes(next(contents))
         return [(u, GOOD) for u in new]
@@ -1409,6 +1420,95 @@ def imap_left_out():
 attempt("imap_left_out", imap_left_out)
 
 
+class Headers(ImapServer):
+    """It hands over the headers asked for as they stand in each message; numbers: with the UID, or without it."""
+
+    def __init__(self, raws, numbers=True):
+        super().__init__(raws, set(), "")
+        self.numbers = numbers
+
+    def fetch(self, ids, what):
+        out = []
+        for i in ids.split(","):
+            uid = list(self.raws)[int(i) - 1]
+            text = self.raws[uid].replace(b"\r\n", b"\n")
+            if "HEADER" in what:
+                text = b"\n".join(x for x in text.split(b"\n\n", 1)[0].split(b"\n")
+                                  if x.lower().startswith((b"message-id:", b"date:", b"subject:", b"from:"))) + b"\n\n"
+            out.append((b"%s (%sBODY[] {9}" % (i.encode(), b"UID %d " % uid if self.numbers else b""), text))
+        return "OK", out
+
+
+def with_id(raw, name):
+    return b"Message-ID: <%s@example.org>\n" % name + raw
+
+
+# a line break of its own in the Subject: the parser takes the rest of the line for a header field
+ODD = b"Subject: x\rContent-Type: multipart/x; b*=a; b*1=c\nFrom: %s\n\nx"
+real_parser = email.message_from_bytes
+
+
+def cannot_read(raw, *a, **k):
+    """Python's parser on a version that fails on ODD."""
+    if b"b*=a; b*1=c" in raw:
+        raise TypeError(OWN_TEXT)
+    return real_parser(raw, *a, **k)
+
+
+def parser_that_fails():
+    """A mail Python's parser fails on is held by itself; the reports beside it are read, on this run and on the next."""
+    try:
+        parsers, _ = [cannot_read], real_parser(ODD)
+    except Exception:  # noqa: BLE001  (this Python's own parser fails: both)
+        parsers = [cannot_read, real_parser]
+    for parser in parsers:
+        how = "a stand-in for the parser" if parser is cannot_read else "this Python's own parser"
+        with mock.patch.object(email, "message_from_bytes", parser), mock.patch.dict(globals(), Checker=lambda *_a: real_checker(resolver=fz.dns)):
+            for sender, kept in ((b"autoreports@shadowserver.org", "errors"), (b"someone@example.org", "warnings")):
+                with folder() as d:
+                    r = run(Path(d), Box([("odd", ODD % sender), ("good", mail(numbered(0)))]))
+                    key = {"errors": "emails_held", "warnings": "emails_held_other"}[kept]
+                    q = mail_auth.files_dir(mail_auth.quarantine_dir(Path(d), "odd")) / HELD
+                    ok(f"a mail from {sender.decode()} the parser fails on ({how}) is held whole and called what it is; the next one is loaded",
+                       r["loaded"] == sorted(csvs(0)) and r[kept].get(key, {}).get("count") == 1 and q.is_file() and q.read_bytes() == ODD % sender,
+                       f"{r['raised']} {r['loaded']} {r['errors']} {r['warnings']}")
+            for numbers in (True, False):
+                with folder() as d:
+                    base, raws = Path(d), {101: ODD % b"autoreports@shadowserver.org", 102: with_id(mail(numbered(0)), b"r0")}
+                    first = imap_run(base, Headers(raws, numbers))
+                    raws[103] = with_id(mail(numbered(1)), b"r1")
+                    second = imap_run(base, Headers(raws, numbers))
+                    ok(f"IMAP {'with' if numbers else 'without'} the UID, a header the parser fails on ({how}): that mail is held, the report is loaded",
+                       set(first["loaded"] or []) == csvs(0) and first["errors"].keys() == {"emails_held"}, f"{first['loaded']} {first['errors']}")
+                    ok("…the next run, that mail still in the mailbox, reads the new report and nothing twice",
+                       set(second["loaded"] or []) == csvs(0, 1) and second["stats"]["emails"] == 1 and not second["errors"],
+                       f"{second['loaded']} {second['stats']['emails']} {second['errors']}")
+
+
+attempt("parser_that_fails", parser_that_fails)
+
+
+def same_message_id():
+    """What another mail with a coming report's Message-ID does to that report."""
+    stranger = b"Subject: x\rMessage-ID: <r0@example.org>\nFrom: someone@example.org\nMessage-ID: <own@example.org>\n\nx"
+    for numbers in (True, False):
+        with folder() as d:
+            base, raws = Path(d), {101: stranger}
+            first = imap_run(base, Headers(raws, numbers))
+            raws[102] = with_id(mail(numbered(0)), b"r0")
+            second = imap_run(base, Headers(raws, numbers))
+            read = (first["stats"]["emails"], second["stats"]["emails"], set(second["loaded"] or []))
+            if numbers:
+                ok("IMAP with the UID: a stranger's mail that also carries the report's Message-ID never keeps the report from being read",
+                   read == (1, 1, csvs(0)), str(read))
+            else:
+                ok("IMAP without the UID: the Message-ID is the key, so a second mail with the same one counts as read (known, and wanted as it is)",
+                   read == (1, 0, set()), str(read))
+
+
+attempt("same_message_id", same_message_id)
+
+
 def forged(n):
     return link_mail(n).replace(SIGNED.encode(), FORGED.encode())
 
@@ -1639,7 +1739,7 @@ def one_api_report():
     """The report API: an entry that is no report, and a report that cannot be saved, among good ones."""
     listed = ["made up", None, *({"file": n.replace(".zip", ".csv"), "id": f"made-up-{i}"} for i, n in enumerate((BAD, GOOD)))]
 
-    def save(it, dest, *_a):
+    def save(it, dest, *_a, keep_free=0):
         if "scan_bad" in it["file"]:
             raise PermissionError(errno.EACCES, OWN_TEXT)
         (dest / it["file"]).write_text("x")
@@ -1800,6 +1900,226 @@ class Recent(Box):
 
     def list(self, days):
         return super().list(days) if self.age <= days else []
+
+
+class Aged(Recent):
+    """Recent, with ids that last: a message is handed over by its id also when it is no longer listed. `gone`: deleted."""
+    KEY, gone_keys, failed, gone = "", (), 0, 0
+    lasting, again = (getattr(getattr(ms, "_ById", None), n, None) for n in ("lasting", "again"))
+
+    def fetch(self, items):
+        self.asked, self.failed, self.gone = [], 0, 0
+
+        def get(key, _mid):
+            self.asked.append(key)
+            if key in self.gone_keys:
+                error = ms.MailSourceError("made up")
+                error.status = 404
+                raise error
+            return dict(self.msgs)[key]
+        yield from ms._each(self, items, get)
+
+
+def disk(free_mb):
+    """The disk has so much free: 1024 MB of it must stay so (ZIP_KEEP_FREE_MB)."""
+    return mock.patch.object(sp.zip_limits.shutil, "disk_usage", lambda _p: collections.namedtuple("Usage", "free")(free_mb * 2**20))
+
+
+def waits(base):
+    """The rows of the mail record's table of e-mails that wait for room."""
+    with contextlib.closing(sqlite3.connect(base / ".mail_state.sqlite")) as db:
+        return db.execute("SELECT * FROM waiting ORDER BY rowid").fetchall()
+
+
+def waited_for_room():
+    """An attachment that found no room is saved once there is, also when its e-mail is older than the days a run lists."""
+    with folder() as d:
+        base, box = Path(d), Aged([("k-old", mail(GOOD))])
+        with disk(1000):
+            r = run(base, box)
+        ok("no room on the disk: the attachment is not saved, said", r["loaded"] == [] and "attachments_failed" in r["errors"], str(r["errors"]))
+        rows = waits(base)
+        ok("…what is noted of the e-mail is the mailbox's id for it and a time", len(rows) == 1 and rows[0][:2] == ("k-old", "k-old")
+           and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", rows[0][2]) and len(rows[0]) == 3, str(rows))
+        box.age = 40
+        with disk(1000):
+            r = run(base, box)
+        ok("…too old to be listed and still no room: not asked for, the log says it waits", box.asked == [] and "still wait for room" in r["log"], r["log"][-300:])
+        r = run(base, box)
+        ok("…with room: read, its report is loaded", box.asked == ["k-old"] and r["loaded"] == [GOOD_CSV] and not r["errors"], f"{box.asked} {r['errors']}")
+        run(base, box)
+        ok("…and then it is finished", box.asked == [] and waits(base) == [], str(box.asked))
+
+
+def waited_is_checked():
+    """What is asked for again is checked as any other e-mail: the mark of one that waited is no way past the sender check."""
+    with folder() as d:
+        base, box = Path(d), Aged([("k-old", mail(GOOD))])
+        with disk(1000):
+            run(base, box, "enforce")
+        box.age, box.msgs = 40, [("k-old", mail(GOOD, FORGED))]
+        r = run(base, box, "enforce")
+        ok("an e-mail asked for again whose signature fails: held back, nothing of it loaded", box.asked == ["k-old"] and r["loaded"] == []
+           and len(mail_auth.held(base)) == 1 and not (base / "attachments_backup" / GOOD).exists(), f"{box.asked} {r['loaded']}")
+    with folder() as d:
+        base, box = Path(d), Aged([("k-old", mail(GOOD))])
+        with disk(1000):
+            run(base, box)
+        box.age = 40
+        with disk(1024):                                  # enough to ask for it, not for the file itself
+            r = run(base, box)
+        ok("…and the disk is asked again before its file is written", box.asked == ["k-old"] and r["loaded"] == [] and len(waits(base)) == 1,
+           f"{box.asked} {r['loaded']}")
+
+
+def waited_and_gone():
+    with folder() as d:
+        base, box = Path(d), Aged([("k-old", mail(GOOD))])
+        with disk(1000):
+            run(base, box)
+        box.age, box.gone_keys = 40, ("k-old",)
+        r = run(base, box)
+        ok("an e-mail that waited and was deleted: said, asked for once", box.asked == ["k-old"] and "emails_gone" in r["warnings"]
+           and waits(base) == [], f"{box.asked} {r['warnings']}")
+
+
+def waited_too_long():
+    """After 60 days an e-mail is no longer asked for, and that is said: once, and only of one that is lost."""
+    said = "1 e-mail(s) waited 60 days for room on the disk and are no longer asked for; load them with shadowserver run --days N"
+    for label, age, read, lost in (("no longer listed: not asked for, and said by the log and the bell", 70, False, True),
+                                   ("still listed: read as any other, nothing said", 0, False, False),
+                                   ("read meanwhile: nothing said", 70, True, False)):
+        with folder() as d:
+            base, box = Path(d), Aged([("k-old", mail(GOOD))])
+            with disk(1000):
+                run(base, box)
+            with contextlib.closing(sqlite3.connect(base / ".mail_state.sqlite")) as db:
+                db.execute("UPDATE waiting SET since = ?", ((sp.dt.datetime.now() - sp.dt.timedelta(days=61)).isoformat(),))
+                if read:
+                    db.execute("INSERT INTO messages VALUES ('k-old', ?)", (sp.dt.datetime.now().isoformat(),))
+                db.commit()
+            box.age = age
+            r = run(base, box)
+            ok(f"an e-mail that waited over 60 days, {label}", box.asked == ([] if age else ["k-old"]) and waits(base) == []
+               and r["log"].count(said) == lost and ("emails_waited_out" in r["warnings"]) == lost, f"{box.asked} {r['warnings']}")
+            ok("…and the next run says nothing of it", said not in run(base, box)["log"])
+
+
+def many_wait():
+    """Very many large e-mails on a full disk: how many are noted has a ceiling, the first ones stay."""
+    with folder() as d, mock.patch.object(ms.MailState, "WAITING_MAX", 5):
+        base, box = Path(d), Aged([(f"k{i}", mail(numbered(i))) for i in range(12)])
+        with disk(1000):
+            r = run(base, box)
+        ok("twelve e-mails without room, at most five noted: the first five, the log says how many more",
+           [w[0] for w in waits(base)] == [f"k{i}" for i in range(5)] and "7 more e-mail(s) wait" in r["log"], str(waits(base)))
+        r = run(base, box)
+        ok("…the others are still listed: with room all twelve are loaded", set(r["loaded"]) == csvs(*range(12)) and not r["errors"], str(r["errors"]))
+    with folder() as d:
+        st = ms.MailState(Path(d) / "s.sqlite")
+        t0 = time.monotonic()
+        over = [st.wait_for_room([(f"k{n}-{i}", "1") for i in range(20000)]) for n in range(2)]
+        left, took = st.waiting(), time.monotonic() - t0
+        st.close()
+        ok("forty thousand e-mails without room: the first thousand are noted", over == [19000, 20000] and len(left) == ms.MailState.WAITING_MAX == 1000
+           and left[0] == ("k0-0", "1") and took < 20, f"{over} {len(left)} {took:.1f}")
+
+
+def waiting_table_damaged():
+    """The table is missing, or is not what it should be: none waits, and the run goes on."""
+    for label, broken in (("missing", "DROP TABLE waiting"), ("another one", "ALTER TABLE waiting RENAME COLUMN since TO x")):
+        with folder() as d:
+            base, box = Path(d), Aged([("k-good", mail(GOOD))])
+            real = ms.MailState.__init__
+
+            def damaged(self, path, _real=real, _sql=broken):
+                _real(self, path)
+                with contextlib.suppress(sqlite3.OperationalError):         # already so since the run before
+                    self.db.execute(_sql)
+            with mock.patch.object(ms.MailState, "__init__", damaged):
+                with disk(1000):
+                    r = run(base, box)
+                said = "could not be looked up" in r["log"] and "could not be noted" in r["log"]
+                ok(f"the table of those that wait is {label}, no room: the run ends as usual, said in the log",
+                   r["raised"] is None and set(r["errors"]) == {"attachments_failed"} and said, f"{r['raised']} {r['errors']}")
+                r = run(base, box)
+                ok("…with room the e-mail, still listed, is loaded", r["loaded"] == [GOOD_CSV] and not r["errors"], str(r["errors"]))
+
+
+def link_waited():
+    """A report that comes as a link and finds no room: its e-mail waits too."""
+    with folder() as d:
+        base, box = Path(d), Aged([("k-link", link_mail(1))])
+        content = zipped(GOOD)
+        with mock.patch("requests.Session", lambda: OneDownload(content, {})):
+            with disk(1000):
+                r = run(base, box)
+            ok("a link's report without room: said, its e-mail is noted", "links_failed" in r["errors"] and [w[0] for w in waits(base)] == ["k-link"], str(r["errors"]))
+            box.age = 40
+            r = run(base, box)
+        ok("…with room, too old to be listed: downloaded and loaded", box.asked == ["k-link"] and r["loaded"] == [GOOD_CSV] and not r["errors"],
+           f"{box.asked} {r['errors']}")
+
+
+def imap_waited():
+    """IMAP: asked for by its UID, and only while the folder is numbered as it was."""
+    raws = {100: mail(GOOD)}
+    for numbering, label, read in (("7", "the folder is numbered as before: read by its UID", True), ("8", "it is numbered anew: not asked for", False)):
+        with folder() as d:
+            base, server = Path(d), ImapServer(raws, set(), "")
+            with disk(1000):
+                imap_run(base, server)
+            server.numbering, server.search, before = [numbering], lambda *_a: ("OK", [b""]), server.fetches
+            r = imap_run(base, server)
+            ok(f"IMAP, an e-mail that waited, no longer listed, {label}", (server.fetches - before, r["loaded"]) == ((1, [GOOD_CSV]) if read else (0, [])),
+               f"{server.fetches - before} {r['loaded']} {r['errors']}")
+    for source, key, theirs in ((ms.GmailSource, "gmail:a1", "graph:id:a1"), (ms.GraphSource, "graph:id:a1", "gmail:a1")):
+        src = source.__new__(source)
+        ok(f"{source.__name__}: asks for its own message by its id, never for another mailbox's", src.again(key, "a1") == (key, "a1")
+           and src.lasting(key, "a1") == "a1" and src.again(theirs, "a1") is None)
+    src = ms.ImapSource.__new__(ms.ImapSource)
+    src.uidvalidity, src.uids = "7", {}
+    ok("IMAP: only a number is taken for a UID", src.again("imap:7:1:*", "1:*") is None and src.lasting("imap:7:102", b"1") == "" and src.uids == {})
+
+
+print("An e-mail whose files found no room on the disk")
+for group in (waited_for_room, waited_is_checked, waited_and_gone, waited_too_long, many_wait, waiting_table_damaged, imap_waited):
+    attempt(group.__name__, group)
+
+
+def old_env_copy():
+    """A platform folder not in use still has a copy of .env with the administrator password: its name is said, nothing of the copy."""
+    old_word, account = "Made-Up-Old-Password-2", "madeup_admin"
+    text = f"MONGO_USER={account}\nMONGO_PASSWORD={old_word}\n"
+    for where, content, said in (("", text, True), ("data", text, True), ("env_backups", text, True), ("linked", text, False),
+                                 ("env_backups", text.replace(old_word, ""), False)):
+        with folder() as d:
+            base = Path(d)
+            used, old = base / "in-use", base / "platform"
+            for p in (used, old):
+                (p / "deploy").mkdir(parents=True)
+                (p / "app.py").touch()
+                (p / "deploy" / "stale_files.py").touch()
+            (old / where).mkdir(exist_ok=True)
+            copy = old / where / ".env.before-made-up"
+            copy.write_text(content)
+            if where == "linked":
+                (old / ".env.before-link").symlink_to(copy)
+                (old / "env_backups").symlink_to(old / "linked")
+            with mock.patch.object(sp, "PROJECT_DIR", base / "database"), mock.patch.dict(os.environ, {"PLATFORM_DIR": str(used)}):
+                r = run(base, Box([]))
+            warning = r["warnings"].get("env_copy", {"count": 0, "text": ""})
+            status = (base / "pipeline_status.json").read_text()
+            ok(f"an old copy of .env in {where or 'the folder itself'}, {'said by the folder' if said else 'nothing to say'}",
+               r["raised"] is None and warning["count"] == said and ("password: platform (" in warning["text"]) == said
+               and ("env_copy" in status) == said, f"{r['raised']} {warning}")
+            everything = r["log"] + status + str(r["warnings"]) + str(r["errors"])
+            ok("…nothing of the copy is in the log or the status, and it is as it was", not any(x in everything for x in (old_word, account, "before-made-up"))
+               and copy.read_text() == content)
+
+
+print("An old copy of .env in a platform folder not in use")
+attempt("old_env_copy", old_env_copy)
 
 
 def not_brought_again():
@@ -2148,6 +2468,7 @@ def came_again_elsewhere():
 
 
 attempt("came_again_elsewhere", came_again_elsewhere)
+attempt("link_waited", link_waited)
 
 
 def true_texts():

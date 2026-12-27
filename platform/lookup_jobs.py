@@ -282,6 +282,15 @@ def _last_seen(name, now_reports):
     return [{"report": r, "date": d} for r, d in _A.SEEN.last_seen(name)[:3]]
 
 
+def _given_as_infection(name, reports):
+    """True when a report other than the name's own gave it, in the days in memory (reports: their labels) or the seen
+    index: a report's own events carry its name when they name no infection (sources.normalise)."""
+    import sources
+    label = sources.label_for(name)
+    own = {name, label, f"{label} (legacy)"}
+    return any(r not in own for r in [*reports, *(r for r, _ in _A.SEEN.last_seen(name))])
+
+
 def malpedia_explain(name):
     """What a name that Malpedia does not list really is, why it is not there, and what to do; for non-specialists."""
     import re as _re
@@ -290,7 +299,8 @@ def malpedia_explain(name):
     kb = _A.knowledge_base().get(low, {})
     kind = (kb.get("type") or "")
     ev = _A._name_evidence().get(low, {"classes": set(), "reports": set()})
-    classes, reports = ev["classes"], sorted(ev["reports"])
+    # a name the days in memory do not carry: an activity still, when the knowledge base files it as one (http-scan)
+    classes, reports = ev["classes"] or ({kind} & set(_A._ACTIVITY)), sorted(ev["reports"])
     seen = ", ".join(reports) if reports else ""
     acts = [c for c in classes if c in _A._ACTIVITY]
     if acts and len(acts) == len(classes):
@@ -301,6 +311,12 @@ def malpedia_explain(name):
                          "so it has no entry for an activity."),
                 "advice": "The device is probably infected or being misused: check what software runs on it, update it, "
                           "and change its passwords.", "seen_in": reports}
+    infection = _given_as_infection(low, reports)
+    if _A._is_services_report(n) and not infection:
+        return {"verdict": "report", "title": "The name of a report",
+                "text": (f'"{n}" is the name of a Shadowserver report about the device. That report says what was found '
+                         "on it."),
+                "advice": "Follow the advice of that report.", "seen_in": reports}
     if _re.search(r"proxy|socks|residential", f"{low} {kind.lower()}") and "botnet" in kind.lower():
         return {"verdict": "proxy-botnet", "title": "Malware that turns devices into proxies",
                 "text": (f'"{n}"{f" ({kb.get("title")})" if kb.get("title") else ""} is malware that secretly turns the '
@@ -338,13 +354,24 @@ def malpedia_explain(name):
                          f'tell which malware it was, so it used the general label "{n}". Malpedia lists specific malware '
                          "families, so there is nothing to match."),
                 "advice": "Treat the device as possibly infected: run a security scan on it.", "seen_in": reports}
+    # malware only when another report gave the name as an infection or the knowledge base describes it
+    if not kb and not infection:
+        import name_sources
+        import seen_index
+        origin = (f'"{n}" is the name of a report. Looking Glass has it from no other report.' if reports else
+                  f'"{n}" can be the name of a report, or of an infection seen longer ago than Looking Glass keeps names '
+                  f"({seen_index.KEEP_DAYS} days). Looking Glass cannot tell which.")
+        advice = ("Check the report the name came from and follow its advice. If it was given as an infection, treat the "
+                  "device as infected and scan it.")
+        return {"verdict": "unknown", "title": name_sources.NO_SOURCE, "text": origin, "advice": advice, "seen_in": reports}
     what = f" ({kind})" if kind else ""
+    asked = ("Malpedia, " if _A.malpedia.enabled else "") + "MISP Galaxy, MITRE ATT&CK"
     return {"verdict": "unlisted", "title": "Probably malware, but no source lists it under this name",
-            "text": (f'"{n}" looks like malware{what}, but none of the sources (Malpedia, MISP Galaxy, MITRE ATT&CK) has '
+            "text": (f'"{n}" looks like malware{what}, but none of the sources ({asked}) has '
                      "an entry under this name: it may be new, seen mostly in one region, or called something else there."
                      + (f" Looking Glass describes it as: {kb.get('title')}." if kb.get("title") else "")),
-            "advice": "Treat the device as infected: run a security scan, and read the Looking Glass description of "
-                      "this name.", "seen_in": reports}
+            "advice": "Treat the device as infected: run a security scan"
+                      + (", and read the Looking Glass description of this name." if kb.get("description") else "."), "seen_in": reports}
 
 
 def _read_names():
@@ -372,7 +399,7 @@ def _is_services_report(name):
     if not n:
         return False
     try:
-        if n in {s["name"].lower() for s in _A.svc["registry"].get()}:
+        if n in {s["name"].lower() for s in _A.svc["registry"].items}:     # as loaded: every name asks, none waits for a database
             return True
     except Exception:                              # noqa: BLE001  (no registry yet: the report map still answers)
         pass
@@ -386,8 +413,10 @@ def _is_services_report(name):
 
 def _record_check(name, family, asked=True):
     """Remember that a name was checked against Malpedia and what came back ("" = nothing). Names with nothing that
-    no administrator has defined yet are the to-do list in Settings. A services report's name is never recorded."""
-    if _A._is_services_report(name):
+    no administrator has defined yet are the to-do list in Settings. A services report's name is recorded only when
+    another report gave it as an infection."""
+    if _A._is_services_report(name) and not _given_as_infection(
+            name.lower(), _A._name_evidence().get(name.lower(), {}).get("reports", ())):
         return
     now = _A.utcnow().isoformat(timespec="seconds")
     with _A._MISSES_LOCK:

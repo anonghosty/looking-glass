@@ -513,8 +513,8 @@ live_end() { [[ $LIVE_OPEN = 1 ]] && printf '\r\033[K'; LIVE_OPEN=0; LIVE_LAST="
 run() {  # LABEL command...   output to the log; on failure show the end of the log and stop
   local label="$1"; shift
   log "\$ $label"
-  if bg_wait "$@"; then [[ $GAUGE_OPEN != 0 ]] || printf '       %s✔%s %s\n' "$GRN" "$R" "$label"; return 0; fi
-  local rc=$?
+  local rc=0; bg_wait "$@" || rc=$?
+  if [[ $rc = 0 ]]; then [[ $GAUGE_OPEN != 0 ]] || printf '       %s✔%s %s\n' "$GRN" "$R" "$label"; return 0; fi
   gauge_close
   fail "$label failed (exit code $rc)."
 }
@@ -599,6 +599,12 @@ imap_off_note() {  # what to say of a kept database/.env that still switches the
   case "$(env_get "$DB_DIR/.env" MAIL_PROVIDER | tr -d '[:space:]')" in ""|[Ii][Mm][Aa][Pp]) ;; *) return 0;; esac
   case "$(env_get "$DB_DIR/.env" IMAP_VERIFY_TLS | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
     false|no|off|0) echo "; NO E-MAIL IS READ while IMAP_VERIFY_TLS stands switched off in it: docs/MAIL_SETUP.md, D";; esac
+}
+imap_expired_note() {  # REASON -> what to add when the certificate has expired and database/.env accepts such a one for this same mail server (IMAP_ACCEPT_EXPIRED_CERT; database/switches.py): neither the login check nor a new file takes that over. Else nothing
+  [[ "$1" = *"certificate has expired"* ]] && [[ -z "${IMAP_TLS_CA_FILE:-}" ]] || return 0      # (with a file of its own an expired one is never accepted)
+  [[ "${IMAP_SERVER,,}" = "$(env_get "$DB_DIR/.env" IMAP_SERVER | tr '[:upper:]' '[:lower:]')" ]] || return 0
+  case "$(env_get "$DB_DIR/.env" IMAP_ACCEPT_EXPIRED_CERT | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) echo ". IMAP_ACCEPT_EXPIRED_CERT is on in the present database/.env; a new file does not take it over. Continue and keep the present one (No at \"Existing settings\"; it works if the pipeline saw this certificate good), or accept it in Settings → Workers";; esac
 }
 mail_auth_word() {  # MAIL_AUTH as the pipeline reads it (database/switches.py mail_auth): log when not set, also with a comment behind it; a word that is none of its own ("off" with a comment too) counts as enforce
   local w="${1,,}"
@@ -931,6 +937,24 @@ If it is not, ask whoever runs that Caddy, and leave its file as it is: it may h
 $other
 To leave it open to others, run ./install.sh again and choose another answer."
 }
+caddy_port() {  # our Caddy stands in front on another port than the one chosen now: caddy_front.sh setup would refuse it late while its firewall table for the old port is loaded, so it is said here, before anything of Looking Glass is changed
+  local f=/etc/caddy/Caddyfile old
+  [[ -n "${PUBLIC_PORT:-}" ]] && caddy_ours || return 0
+  old="$(sed -n 's#^https://[^ ]*:\([0-9][0-9]*\) {$#\1#p' "$f" 2>/dev/null | head -1)"
+  [[ -n "$old" ]] && [[ "$old" != "$PUBLIC_PORT" ]] || return 0
+  log "stopped before any change: Caddy is in front of this installation on port $old, and port $PUBLIC_PORT was chosen"
+  MEM[LG_PORT]="$old"      # what the next run offers
+  fail "Nothing of Looking Glass was changed: Caddy is set up in front of it on port $old, and you chose port $PUBLIC_PORT.
+
+To keep port $old, run ./install.sh again and choose it (LG_PORT=$old in an answers file).
+To change the port:
+ 1. Take Caddy away (other computers cannot open Looking Glass until step 2 is done):
+      sudo $(printf %q "$PF_DIR/deploy/caddy_front.sh") remove
+ 2. Run ./install.sh again and choose port $PUBLIC_PORT.
+ 3. When ufw is on, take the old port's rule away. This lists it (\"Looking Glass HTTPS\"), and
+    sudo ufw delete NUMBER removes it:
+      sudo ufw status numbered"
+}
 kept_local() {  # [late]   the kept platform/.env says ACCESS_MODE=local: no Caddy in front, whatever was answered (it would open to the network what the settings close)
   fw_access       # FW_MODE and FW_NETS; "late": asked again once platform/.venv is there for sure
   [[ "${KEEP_PF_ENV:-no}" = yes ]] && [[ "$FW_MODE" = local ]] || return 0
@@ -975,14 +999,18 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     note = json.load(fh)
 sys.exit(0 if isinstance(note, dict) and note.get("fingerprint") == "SHA256:" + sys.argv[2] else 1)' "${1%/*}/meta.json" "$fp" 2>/dev/null
 }
-tls_plan() {  # the self-signed choice with a certificate already in data/tls: a good one stays (every screen trusts it) unless it was bought for a domain, else a new one is made (make_tls_cert.sh keeps a self-signed one's names); sets TLS_KEEP, TLS_NAMES and TLS_SAY (the summary's line)
+tls_plan() {  # the self-signed choice with a certificate already in data/tls: a good one stays (every screen trusts it) unless it was bought for a domain and somebody here chose this over it, else a new one is made (make_tls_cert.sh keeps a self-signed one's names); sets TLS_KEEP, TLS_NAMES and TLS_SAY (the summary's line)
   local crt="$PF_DIR/data/tls/cert.pem"
   TLS_KEEP=no; TLS_NAMES=(); TLS_SAY=""
   [[ "$HTTPS" = selfsigned ]] && [[ -f "$crt" ]] || return 0
   mapfile -t TLS_NAMES < <(tls_names "$crt")
   if tls_good "$crt" "$PF_DIR/data/tls/key.pem"; then
     if ! tls_self "$crt" && tls_bought "$crt"; then
-      TLS_SAY="replaced: the one from a certificate authority (for ${TLS_NAMES[*]}) gives way to a self-signed one made here; a copy stays in platform/data/tls/previous-<time>/; every screen must trust the new one"
+      if [[ -n "${ANS[HTTPS]+x}" ]] || [[ "$INTERACTIVE" = 0 ]] || [[ "$ASSUME_YES" = 1 ]]; then   # an answer written down earlier, or none: it may be older than the certificate
+        TLS_KEEP=yes; TLS_SAY="the one from a certificate authority in platform/data/tls is kept (for ${TLS_NAMES[*]}), as nobody was asked; a self-signed one instead: platform/deploy/make_tls_cert.sh"
+      else
+        TLS_SAY="replaced: the one from a certificate authority (for ${TLS_NAMES[*]}) gives way to a self-signed one made here; a copy stays in platform/data/tls/previous-<time>/; every screen must trust the new one"
+      fi
     else TLS_KEEP=yes; TLS_SAY="the one in platform/data/tls is kept (for ${TLS_NAMES[*]}); a new one: platform/deploy/make_tls_cert.sh"; fi
   else TLS_SAY="made new, the earlier one no longer fits (a copy stays in platform/data/tls/); every screen must trust the new one"; fi
 }
@@ -1065,8 +1093,12 @@ banner
 # always brings python3; should it be missing, only Ubuntu goes on, to install it, and the full check follows then.
 SAFE_LIBS="$PF_DIR/deploy/safe_libraries.py"
 [[ -f "$SAFE_LIBS" ]] || { echo "platform/deploy/safe_libraries.py is missing: get the complete Looking Glass folder again (git clone)."; exit 1; }
-if command -v python3 >/dev/null 2>&1; then
+machine_ok() {  # its warning (no LTS release) is said here once: deploy.sh and deploy/install.sh, started from here, find the mark
   python3 "$SAFE_LIBS" check-machine || exit 1
+  export LG_LTS_SAID=1
+}
+if command -v python3 >/dev/null 2>&1; then
+  machine_ok
 elif [[ "${ID:-}" != ubuntu ]]; then
   echo "Looking Glass installs on Ubuntu 24.04 or later only; this computer runs ${PRETTY_NAME:-an unknown system}."; exit 1
 fi
@@ -1094,10 +1126,10 @@ REQ_WHY=("Python 3" "Python environments (venv)" "Python packages (pip)" "downlo
          "signature checks (OpenSSH)")
 # the signed report feed and signed releases are checked with ssh-keygen -Y verify: OpenSSH 8.1 or later
 openssh_ok() {  # prints the version; 0 when /usr/bin/ssh-keygen is there and OpenSSH is 8.1 or later
-  local v; v=$(timeout 10 /usr/bin/ssh -V 2>&1 | grep -oE 'OpenSSH_[0-9]+\.[0-9]+' | head -n1 | cut -d_ -f2)
+  local v; v=$(timeout 10 /usr/bin/ssh -V 2>&1 | grep -oE 'OpenSSH_[0-9]+\.[0-9]+' | head -n1 | cut -d_ -f2 || true)
   printf '%s' "${v:-none}"
   [[ -x /usr/bin/ssh-keygen ]] && [[ -n "$v" ]] || return 1
-  [ "${v%%.*}" -gt 8 ] || { [ "${v%%.*}" -eq 8 ] && [ "${v#*.}" -ge 1 ]; }
+  (( 8001 <= 10#${v%%.*} * 1000 + 10#${v#*.} ))      # 8.1 is 8001 (a minor has never come near 1000)
 }
 pkg_ok() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 row() {  # MARK LABEL VALUE: a long value wraps at the terminal's width, under the value column (never a stray line)
@@ -1158,9 +1190,9 @@ detect_mongo() {
   # one whose packages an earlier run of database/deploy.sh was still installing counts as not installed: deploy.sh finishes it
   if command -v mongod >/dev/null && ! bash "$DB_DIR/deploy.sh" --mongodb-unfinished >/dev/null 2>&1; then
     MDB_INSTALLED=1
-    MDB_VERSION=$(mongod --version 2>/dev/null | head -n1 | sed 's/db version v\{0,1\}//')
+    MDB_VERSION=$(mongod --version 2>/dev/null | sed -n '1s/db version v\{0,1\}//p' || true)
     systemctl is-active --quiet mongod 2>/dev/null && MDB_ACTIVE=1
-    local p; p=$(grep -E '^[[:space:]]*port:[[:space:]]*[0-9]+' /etc/mongod.conf 2>/dev/null | grep -oE '[0-9]+' | head -n1)
+    local p; p=$(grep -E '^[[:space:]]*port:[[:space:]]*[0-9]+' /etc/mongod.conf 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)
     [[ -n "$p" ]] && MDB_PORT=$p
     grep -qE '^[[:space:]]*authorization:[[:space:]]*enabled' /etc/mongod.conf 2>/dev/null && MDB_AUTH=1
     grep -q 'Managed by .*deploy.sh' /etc/mongod.conf 2>/dev/null && MDB_MANAGED=1
@@ -1196,6 +1228,7 @@ if [[ ${#MISSING[@]} -gt 0 ]]; then
   run "missing packages" sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_LOCK[@]}" install -y -qq "${MISSING[@]}"
   requirements
   [[ ${#MISSING[@]} -eq 0 ]] || fail "These packages could not be installed: ${MISSING[*]} (see the log)."
+  [[ -n "${LG_LTS_SAID:-}" ]] || machine_ok        # python3 came only now
 fi
 # age, the backup encryption tool, is optional: installed in its own apt-get call (apt-get stops the whole call at a
 # package it cannot find) and only when the archives offer it. Without it: one warning, the installation goes on;
@@ -1467,7 +1500,7 @@ if user:
               "Use an administrator account, or answer No to 'is this an administrator account'."); sys.exit(1)
 found = []
 try:
-    names_ = [n for n in c[db].list_collection_names() if not n.startswith(("files_", "discovered_fields_", "system."))]
+    names_ = [n for n in c[db].list_collection_names() if not n.startswith(("files_", "discovered_fields_", "system.", "lg_"))]
     if names_:
         # the Looking Glass layout (as the pipeline's own check): every report collection has the unique row index
         # (filename, category, line_hash) and rows carrying those fields, category = the collection's name
@@ -1931,6 +1964,7 @@ Leave it empty when a public authority signed it." "" v_imap_ca; IMAP_TLS_CA_FIL
         checking "the login of $IMAP_USER on $IMAP_SERVER"
         if reason="$(check_mail)"; then passed "Mailbox login succeeded.\n\n   $reason"; break; fi
         [[ "$reason" != *IMAP_TLS_CA_FILE* ]] || reason+=". Change the answer and name that file (in an answers file: IMAP_TLS_CA_FILE=); docs/MAIL_SETUP.md, D"
+        reason+="$(imap_expired_note "$reason")"
         after_failure IMAP_SERVER "Mailbox login" "$reason" IMAP_SERVER IMAP_USER IMAP_PASSWORD IMAP_FOLDER IMAP_TLS_CA_FILE || break
       done ;;
   esac
@@ -2121,10 +2155,10 @@ Leave empty if the certificate file already holds them:" "" v_ca_file; TLS_CHAIN
         cargs=(check --domain "$TLS_DOMAIN" --cert "$TLS_CERT_FILE" --key "$TLS_KEY_FILE")
         [[ -n "$TLS_CHAIN_FILE" ]] && cargs+=(--chain "$TLS_CHAIN_FILE")
         if reason="$(python3 "$PF_DIR/deploy/install_cert.py" "${cargs[@]}" 2>&1)"; then
-          passed "The certificate passed every check:\n$(printf '%s' "$reason" | grep -vE '^RESULT' | head -9)"; break
+          passed "The certificate passed every check:\n$(printf '%s' "$reason" | grep -vE '^RESULT' | head -9 || true)"; break
         fi
         # never installed with a failing check: change the answers or stop (no "continue anyway" here)
-        after_failure TLS_CERT_FILE "the certificate" "$(printf '%s' "$reason" | grep -E 'REFUSED|note' | head -6)" \
+        after_failure TLS_CERT_FILE "the certificate" "$(printf '%s' "$reason" | grep -E 'REFUSED|note' | head -6 || true)" \
           TLS_DOMAIN TLS_CERT_FILE TLS_KEY_FILE TLS_CHAIN_FILE \
           || fail "A certificate that does not pass its checks is never installed. Fix it and run the installer again."
       done
@@ -2189,16 +2223,16 @@ ask_yesno RUN_CHECKS "Checks" "Check the installation at the end: the pipeline's
 KEEP_DB_ENV=no; KEEP_PF_ENV=no
 if [[ $WANT_DB = 1 ]] && [[ -f "$DB_DIR/.env" ]]; then
   ask_yesno KEEP_DB_ENV "Existing settings" "database/.env already exists. Keep a copy and replace it with the answers you just gave?
-(No = keep the existing file unchanged.)" yes
+(No = keep the existing file; the days to look back, the sender check, the report source and a report API key you gave are still set in it.)" yes
   [[ "$REPLY" = no ]] && KEEP_DB_ENV=yes
 fi
 if [[ $WANT_PF = 1 ]] && [[ -f "$PF_DIR/.env" ]]; then
   ask_yesno KEEP_PF_ENV "Existing settings" "platform/.env already exists. Keep a copy and replace it with the answers you just gave?
-(No = keep the existing file unchanged.)" yes
+(No = keep the existing file; its port and its service name are still set in it, and where they apply TRUST_PROXY for Caddy in front and a new password for the backup account.)" yes
   [[ "$REPLY" = no ]] && KEEP_PF_ENV=yes
 fi
 KEPT_LOCAL=""; TRUST_NOTE=""
-if [[ $WANT_PF = 1 ]]; then kept_local; fi
+if [[ $WANT_PF = 1 ]]; then kept_local; caddy_port; fi
 if [[ $WANT_PF = 1 ]]; then host_kept; tls_plan; fi
 
 # ---- summary
@@ -2294,7 +2328,7 @@ Database account: $([[ "$READONLY" = yes ]] && echo "a read-only account for the
 S+="
 Checks at the end: $(yesno "$RUN_CHECKS")"
 [[ "$KEEP_DB_ENV" = yes ]] && S+="
-database/.env:    kept unchanged$(imap_off_note)"
+database/.env:    kept; only these are set in it: $(names=("${DB_PLAIN[@]%%=*}" "${DB_SECRET[@]%%=*}"); IFS=,; said="${names[*]}"; echo "${said//,/, }")$(imap_off_note)"
 if [[ $WANT_DB = 1 ]] && [[ "$KEEP_DB_ENV" = no ]] && [[ -f "$DB_DIR/.env" ]]; then
   back="$(names=("${DB_PLAIN[@]%%=*}" "${DB_SECRET[@]%%=*}"); env_back "$DB_DIR/.env" "$DB_DIR/.env.example" DATA_DIR IMAP_VERIFY_TLS "${names[@]}")"
   S+="
@@ -2308,7 +2342,7 @@ platform/.env:    replaced (a copy stays in platform/env_backups/); REF_SECRET, 
                   back to the value in the example: $back}"
 fi
 [[ "$KEEP_PF_ENV" = yes ]] && S+="
-platform/.env:    kept: who may open Looking Glass is what it says$([[ "$FW_MODE" = unknown ]] || echo " ($FW_MODE)"), not the answers above${PUBLIC_PORT:+; TRUST_PROXY=1 is set in it, for Caddy in front}${KEPT_LOCAL:+; no Caddy in front}"
+platform/.env:    kept: who may open Looking Glass is what it says$([[ "$FW_MODE" = unknown ]] || echo " ($FW_MODE)"), not the answers above; its port and its service name are set in it, and a new password for the backup account where the installer can make one${PUBLIC_PORT:+; TRUST_PROXY=1 is set in it, for Caddy in front}${KEPT_LOCAL:+; no Caddy in front}"
 if [[ "$INTERACTIVE" = 1 ]] && [[ "$ASSUME_YES" = 0 ]]; then
   if [[ "$UI" = dialog ]]; then
     whiptail --title " Ready to install " --backtitle "$TITLE" --yes-button "Install" --no-button "Cancel" --yesno "$S
@@ -2449,9 +2483,10 @@ if [[ $WANT_PF = 1 ]]; then
     gauge 66 "Downloading MISP Galaxy, MITRE ATT&CK and the KEV to ATT&CK mappings (public lists that explain malware names; about a minute)..."
     # its exit code says how it went (0 all, 3 some, 1 none: manage/fetch_offline_names.py); its last line names them
     src_rc=0; bg_wait bash -c 'cd "$1" && manage/fetch_offline_names.py --by installer' _ "$PF_DIR" || src_rc=$?
-    src_last="$(grep -E '^(DOWNLOADED|PARTLY DOWNLOADED|NOT DOWNLOADED):' "$LOG" | tail -n1)"
+    # no such line when every list was looked at within the last week (the installer run again): nothing to name then
+    src_last="$(grep -E '^(DOWNLOADED|PARTLY DOWNLOADED|NOT DOWNLOADED):' "$LOG" | tail -n1 || true)"
     case "$src_rc" in
-      0) log "name sources: ${src_last:-downloaded}" ;;
+      0) log "name sources: ${src_last:-looked at within the last week, not downloaded again}" ;;
       3) SOURCES_WARN="Malware name lists only partly downloaded (${src_last#PARTLY DOWNLOADED: }). The weekly refresh tries again, or run platform/manage/fetch_offline_names.py --force." ;;
       *) SOURCES_WARN="Malware name lists NOT downloaded (no internet?). The weekly refresh tries again, or run platform/manage/fetch_offline_names.py --force." ;;
     esac
@@ -2495,7 +2530,7 @@ if [[ $WANT_PF = 1 ]]; then
     sudo journalctl -u "$SERVICE_NAME" -n 40 --no-pager >> "$LOG" 2>&1 || true
     # its start check refused it (ConditionResult=no): an ERROR with the check's own line (docs/TROUBLESHOOTING.md)
     if [[ "$(systemctl show -p ConditionResult --value "$SERVICE_NAME" 2>/dev/null)" = no ]]; then
-      why="$(sudo journalctl -u "$SERVICE_NAME" -n 50 --no-pager -o cat 2>/dev/null | grep '^Looking Glass not started' | tail -1)"
+      why="$(sudo journalctl -u "$SERVICE_NAME" -n 50 --no-pager -o cat 2>/dev/null | grep '^Looking Glass not started' | tail -1 || true)"
       gauge_close; fail "ERROR: the $SERVICE_NAME service was skipped due to exec condition (its start check refused it). ${why:-See journalctl -u $SERVICE_NAME.} docs/TROUBLESHOOTING.md, 'skipped due to exec condition'."
     fi
     gauge_close; fail "The $SERVICE_NAME service did not start."
@@ -2590,6 +2625,16 @@ check() {  # LABEL command...
   log "\$ check: $label"
   if bg_wait "$@"; then RESULTS+=("PASS  $label"); else RESULTS+=("FAIL  $label"); fi
 }
+check_protections() {  # command...   the security self-test. NOT COMPLETE only by its own last line (security_retest.py,
+  # only_waiting: nothing failed, and what was not checked waits for records, with the reason); any other end is a FAIL.
+  local label="platform security protections (security_testing/security_retest.py)" rc=0
+  log "\$ check: $label"
+  bg_wait "$@" || rc=$?
+  if [[ $rc = 0 ]]; then RESULTS+=("PASS  $label")
+  elif [[ $rc = 1 ]] && [[ "$(tail -n 1 "$LOG")" =~ ^NOT\ COMPLETE:\ ([0-9]+\ not\ checked),\ (no\ reports\ are\ loaded\ yet|reports\ are\ loaded,\ but\ none\ about\ services\ for\ the\ two\ shown\ days)$ ]]; then
+    RESULTS+=("NOT COMPLETE  $label: ${BASH_REMATCH[1]} (${BASH_REMATCH[2]}), not confirmed until it has run again")
+  else RESULTS+=("FAIL  $label"); fi
+}
 check_signature() {  # command...   verify_install.py --fetch: exit 2 is "not checked" (no release tag here, GitHub not
   # reached), not a bad signature: listed as NOT CHECKED with its reason, never as passed. Anything else is a FAIL.
   local label="release signature (deploy/verify_install.py --fetch, connects to GitHub)" rc=0 why
@@ -2616,7 +2661,7 @@ if [[ "$RUN_CHECKS" = yes ]]; then
     gauge 88 "Checking the platform's security protections (about 10 minutes)..."
     # the security self-test writes to the service it tests (its own self-test accounts, sign-ins, audit entries), so
     # it refuses without LG_LIVE_RETEST=1: the installer's end step is the operator's own approved run
-    check "platform security protections (security_testing/security_retest.py)" bash -c 'cd "$1" && LG_LIVE_RETEST=1 security_testing/security_retest.py' _ "$PF_DIR"
+    check_protections bash -c 'cd "$1" && LG_LIVE_RETEST=1 security_testing/security_retest.py' _ "$PF_DIR"
     # read only: the full test suite (tests/run_all_checks.sh) runs on a test system with made-up data, never on a
     # live server (the user, 2026-12-01); envcheck.sh prints its findings and exits 0, so a finding it names fails here
     gauge 94 "Checking the platform's environment (Python, its libraries' folder, the database connection)..."
@@ -2673,15 +2718,14 @@ if [[ "$(stat -c %Y "$ROOT/suspected-packages.json" 2>/dev/null || echo 0)" != "
 WARNING: a library file from one source did not match the lock (suspected tampering). It was refused and a
       matching copy from another source was installed. Details: suspected-packages.txt in this folder.
       Please report it: docs/INSTALLATION.md, \"When a library file does not match\"."; fi
-# the self-test's last line says whether a protection failed, or only could not be tried yet (security_retest.py verdict:
-# no reports loaded, as on every first installation); the row stays a FAIL either way, for both mean "not all passed"
-if printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL.*security_retest'; then
-  sec="$(grep -E '^[0-9]+ (FAILED|NOT CHECKED \(a skipped check fails the run\))' "$LOG" | tail -n 1 || true)"
-  if [[ "$sec" =~ ^([0-9]+)\ NOT\ CHECKED ]]; then OUT+="
-Note: FAIL beside the security protections: none of them failed; ${BASH_REMATCH[1]} could not be checked because there are no
-      reports yet, so once your reports are loaded, run the check again (it must end with ALL PASSED):"
+# not complete (no records to check with yet, as on a first installation) or failed: both mean "not all passed", and exit 2 below
+if sec="$(printf '%s\n' "${RESULTS[@]}" | grep -E '^(FAIL|NOT COMPLETE) .*security_retest')"; then
+  if [[ "$sec" = "NOT COMPLETE "* ]]; then OUT+="
+Note: NOT COMPLETE beside the security protections: some can only be checked with records of the day Looking Glass shows
+      or the day before, and there are none yet. They are not confirmed until you run the check again, once the next daily
+      report is loaded (it must end with ALL PASSED):"
   else OUT+="
-Note: FAIL beside the security protections: at least one did not pass, or the check stopped; the log names it. Solve
+Note: FAIL beside the security protections: one did not pass or was not checked, or the check stopped; the log names it. Solve
       it before others use this installation, then run the check again (it must end with ALL PASSED):"; fi
   OUT+="
       cd platform && LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py"
@@ -2758,5 +2802,5 @@ if [[ "$UI" = dialog ]] && [[ "$INTERACTIVE" = 1 ]] && [[ "$ASSUME_YES" = 0 ]]; 
   clear
 fi
 printf '\n%s✔ Looking Glass is installed%s\n%s\n' "$GRN$B" "$R" "$OUT"
-printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL' && exit 2
+printf '%s\n' "${RESULTS[@]}" | grep -qE '^(FAIL|NOT COMPLETE) ' && exit 2
 exit 0

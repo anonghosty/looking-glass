@@ -74,6 +74,12 @@ def span_seconds(text):
     return total
 
 
+def _last(text, key):
+    """The value of a unit file's last KEY= line, "" when it is empty or there is none."""
+    pairs = (line.partition("=") for line in text.split("\n"))
+    return ([v.strip() for k, eq, v in pairs if eq and k.strip() == key] or [""])[-1]
+
+
 def interval_of(unit_file):
     """The interval of a rendered timer unit (its last OnUnitActiveSec=), else None (a path unit, or no such unit)."""
     try:
@@ -81,8 +87,7 @@ def interval_of(unit_file):
             text = fh.read()
     except OSError:
         return None
-    vals = re.findall(r"^\s*OnUnitActiveSec\s*=\s*(.+?)\s*$", text, re.M)
-    return span_seconds(vals[-1]) if vals else None
+    return span_seconds(_last(text, "OnUnitActiveSec"))
 
 
 def calendar_of(unit_file):
@@ -94,13 +99,10 @@ def calendar_of(unit_file):
         mtime = os.stat(unit_file).st_mtime
     except OSError:
         return None
-    cal = re.findall(r"^\s*OnCalendar\s*=\s*(.+?)\s*$", text, re.M)
-    m = _CAL.fullmatch(cal[-1]) if cal else None
+    m = _CAL.fullmatch(_last(text, "OnCalendar"))
     if not m or int(m.group(1)) > 23:
         return None
-    rnd = re.findall(r"^\s*RandomizedDelaySec\s*=\s*(.+?)\s*$", text, re.M)
-    delay = span_seconds(rnd[-1]) if rnd else 0
-    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0), delay or 0, mtime
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0), span_seconds(_last(text, "RandomizedDelaySec")) or 0, mtime
 
 
 def next_daily(at_s, after):

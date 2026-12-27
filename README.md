@@ -155,7 +155,7 @@ flowchart TD
 
 ## Quick start
 
-**You need:** Ubuntu 24.04 or later, Desktop or Server (on the computer, in a virtual machine, or on WSL 2 on Windows
+**You need:** Ubuntu 24.04 LTS or 26.04 LTS, [never an interim release](docs/INSTALLATION.md#what-you-need), Desktop or Server (also in a virtual machine or WSL 2 on Windows
 10/11) · your Shadowserver API key, or the mailbox that receives the reports · at least 6 GB RAM · about 250 MB of disk
 plus room for your reports · a free [Mapbox](https://account.mapbox.com/) token · optionally a
 [Malpedia](https://malpedia.caad.fkie.fraunhofer.de/) token. No reports yet?
@@ -240,7 +240,7 @@ auditor's permission is fixed. Administrators can build custom roles ([User guid
 - **Control checks LG-01 to LG-15**, each mapped to **NIST SP 800-53 Rev. 5** and, through CIS's official mapping, to
   **CIS Controls v8.1** safeguards, with evidence and no verdict. **The CIS Controls are used here as a map: voluntary best
   practice, not a law or a requirement, and CIS issues no certificate for meeting them.** They apply to your whole
-  environment, and Looking Glass's servers have not been scored against the CIS Benchmarks.
+  environment: score your own servers against the CIS Benchmarks if you need that.
 - **Report intake checked:** Shadowserver's DKIM signature, or the report API; zip bombs refused. Making the pipeline
   less strict from the web app needs confirming on the server (`./confirm_request.sh`).
 - **Hardened web layer:** HTTPS, a strict content security policy, CSRF tokens, HttpOnly / SameSite=Strict / Secure
@@ -265,8 +265,8 @@ scale ([docs/COMPARISON.md](docs/COMPARISON.md)).
 | | |
 |---|---|
 | Countries | **every country and territory** (ISO 3166-1), chosen by continent; regions maps for about 200 of them |
-| Operating system | **Ubuntu 24.04 or later, Desktop or Server**, only: on the computer, in a virtual machine, or on WSL 2 on Windows 10/11 |
-| Python and processor | **Python 3.12, 3.13 or 3.14** (Ubuntu's own), on **x86_64** or **aarch64**; the installer refuses anything else first |
+| Operating system | **Ubuntu 24.04 LTS or 26.04 LTS** only, [never an interim release](docs/INSTALLATION.md#what-you-need), Desktop or Server; also in a virtual machine or WSL 2 on Windows 10/11 |
+| Python and processor | **Python 3.12 or 3.14** (Ubuntu's own), on **x86_64** or **aarch64**; the installer checks first |
 | Libraries | only from the lock files, each checked against its sha256 value ([When a library file does not match](docs/INSTALLATION.md#when-a-library-file-does-not-match)) |
 | Memory and disk | **6 GB RAM minimum**, enough for about 50,000 records a day ([How much memory](docs/INSTALLATION.md#how-much-memory)). Disk: about 70 MB to download, 70 MB of files, 115 MB of Python environments, plus your reports |
 | Network | the mailbox (IMAP, Gmail API or Microsoft Graph) or Shadowserver's report API, Mapbox; optional Malpedia, RIPEstat, PeeringDB, NVD, CISA KEV and EPSS |

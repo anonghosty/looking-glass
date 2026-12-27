@@ -30,6 +30,7 @@ from flask import Flask, g  # noqa: E402
 import beacon_decode as B  # noqa: E402
 import beacon_findings as BF  # noqa: E402
 import findings as F  # noqa: E402
+import much_viewed  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from beacon_samples import encode, line, made_up, rkey  # noqa: E402
@@ -147,19 +148,26 @@ ok("it holds the selection, never a device", item["beacon"] == WT and "192.0.2" 
 ok("the hand-over is in the audit log", any("finding_created" in a for a, k in audit))
 ok("the Findings page marks it as carrying beacons", fnd.shown(item)["beacon"] is True)
 
+counted = set()
+much_viewed.saw_ips = lambda ips, masked: counted.update(ips)         # what the count of viewed hosts is given
+
 print("2. Opening it, per role")
 code, a0 = call(ANA, "GET", f"/api/beacon/finding/{fid}")
 ok("the Findings page shows the analyst no address until asked (Show the devices)", code == 200 and a0["can_records"]
    and "records_list" not in a0 and "192.0.2" not in json.dumps(a0) and a0["selection"])
+ok("... and no host is counted as viewed", not counted, counted)
 code, a = call(ANA, "GET", f"/api/beacon/finding/{fid}?records=1")
 recs = a.get("records_list") or []
+ok("every host in the record list is counted as viewed", bool(recs) and counted == {r["host"] for r in recs}, counted)
 ok("the analyst gets every record: host, time, report's readable name", code == 200 and len(recs) == 6
    and {r["host"] for r in recs} == {f"192.0.2.{20 + i}" for i in range(6)} and all(r["report"] == "Sinkhole HTTP" for r in recs))
 ok("... with the decoded JSON of each device", sorted(r["beacons"][0]["json"]["mac"] for r in recs) == sorted(x["mac"] for x in made[:6]))
 # it is sent on to a manager (a hand-over names the person); then the manager opens it
 it, err = fnd.set_status(fid, "management", "Please decide.", RITA, "researcher", to=MAX, is_manager=True)
 ok("sent on to a manager", it is not None and MAX in it["participants"], err)
+counted.clear()
 code, m = call(MAX, "GET", f"/api/beacon/finding/{fid}")
+ok("a manager's answer counts no host", not counted, counted)
 text = json.dumps(m)
 ok("the manager gets counts and the selection", code == 200 and m["records"] == 6 and m["devices"] == 6 and m["reports"] == ["Sinkhole HTTP"]
    and {x["value"] for x in m["selection"]} == {"WT", "WT:1.0.0", "Windows"} and not m["held"])

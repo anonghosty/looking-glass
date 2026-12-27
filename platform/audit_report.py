@@ -15,12 +15,15 @@ from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape
 
+import audit_verifier
+import shares
 from control_map import CERTIFICATION_NOTE as CERT_NOTE
 
-INK, MUTED, LINE, OK, BAD, ACCENT = (colors.HexColor(c) for c in ("#16161a", "#5f5f69", "#d9d9df", "#1f7a4d", "#b42318", "#3b6fd8"))
+INK, MUTED, LINE, OK, WARN, BAD, ACCENT = (colors.HexColor(c) for c in ("#16161a", "#5f5f69", "#d9d9df", "#1f7a4d", "#9a5b00", "#b42318",
+                                                                       "#3b6fd8"))
 
 
 def _styles():
@@ -35,6 +38,7 @@ def _styles():
         "cellb": ParagraphStyle("cb", parent=base, fontName="Helvetica-Bold"),
         "ok": ParagraphStyle("ok", parent=base, fontName="Helvetica-Bold", textColor=OK),
         "bad": ParagraphStyle("bad", parent=base, fontName="Helvetica-Bold", textColor=BAD),
+        "warn": ParagraphStyle("warn", parent=base, fontName="Helvetica-Bold", textColor=WARN),
     }
 
 
@@ -51,6 +55,12 @@ def _table(rows, widths, head=True):
         style += [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f1f4")), ("LINEBELOW", (0, 0), (-1, 0), 0.8, MUTED)]
     t.setStyle(TableStyle(style))
     return t
+
+
+def _headed(title, table, st, note=()):
+    """A heading with its table: the table's titles and its first row are on the heading's page, never the heading alone."""
+    table.wrap(0, 0)                                       # its columns have their widths; this works out the rows
+    return [CondPageBreak(sum(table._rowHeights[:2]) + (40 if note else 30)), _p(title, st["h"]), *note, table]
 
 
 def build(d):
@@ -91,24 +101,26 @@ def build(d):
               "operating system, its clock synchronisation, backups and network. "
               + (f"The system started on {d['started']}. " if d.get("started") else "") + "All times are UTC.", st["b"]),
            Spacer(1, 8)]
+    if d.get("unread"):
+        out += [_p(d["unread"], st["bad"]), Spacer(1, 6)]
     figs = [("Events", k["events"]), ("Sign-ins", k["signins"]), ("Failed sign-ins", f"{k['failed']} ({k['failure_rate']} %)"),
-            ("Lockouts", k["lockouts"]), ("Privileged changes", k["privileged"]), ("Exports", k["exports"]),
+            ("Refused while locked", k["lockouts"]), ("Privileged changes", k["privileged"]), ("Exports", k["exports"]),
             ("People signed in", k["people"]), ("Sign-ins outside working hours", k["after_hours"])]
     cells = [[_p(n, st["small"]) for n, _ in figs], [_p(x, st["cellb"]) for _, x in figs]]
     out += [_table(cells, [W / len(figs)] * len(figs), head=False), Spacer(1, 8)]
     out.append(_p("Integrity of the audit log", st["h"]))
-    state = "Chain whole: no entry was changed, inserted or removed." if v["ok"] else \
-        f"BROKEN at entry {v['break']['entry']}: {v['break']['what']}."
-    rows = [[_p("Hash chain", st["cellb"]), _p(state, st["ok"] if v["ok"] else st["bad"])],
+    word = audit_verifier.word(v)
+    state = "Chain whole: no entry was changed, inserted or removed." if word == "whole" else audit_verifier.told(v)
+    rows = [[_p("Hash chain", st["cellb"]), _p(state, st["bad"] if not v["ok"] else st["ok"] if word == "whole" else st["warn"])],
             [_p("Entries", st["cellb"]), _p(f"{v['entries']} kept ({v['chained']} chained, {v['before_chain']} written before the chain started), "
-                                            f"from {d['first']} to {d['last']}; {v['archives']} archive file(s); "
-                                            f"{v['removed_archives']} removed by the retention of {v['retention_days']} days"
+                                            f"from {d['first']} to {d['last']}; {shares.count(v['archives'], 'archive file')}; "
+                                            f"{v['removed_archives']} removed by the retention of {shares.count(v['retention_days'], 'day')}"
                                             + (", each recorded in the chain" if v['removed_archives'] and not v.get('removals_pending') else
                                                f", {v.get('removals_pending')} to be recorded in the chain with the next entry" if v.get('removals_pending') else ""),
                                             st["b"])],
             [_p("Head", st["cellb"]), _p(f"entry {v.get('head_entry', v['entries'])}: {v['head']}", st["mono"])],
             *([[_p("Before the chain", st["cellb"]),
-                _p(f"{v['seal']['entries']} entries written before the chain started were sealed on "
+                _p(f"{shares.count(v['seal']['entries'], 'entry', 'entries')} written before the chain started {'was' if v['seal']['entries'] == 1 else 'were'} sealed on "
                    f"{d.get('sealed_at', '')} with SHA-256 {v['seal']['sha256']} (the seal is recorded in the chain). State: "
                    f"{v['seal']['state']}. Changes after the seal are detected; nothing can prove these entries were unchanged before it.",
                    st["b"])]] if v.get("seal") else []),
@@ -130,25 +142,25 @@ def build(d):
     removals, gaps, hist = v.get("removals") or [], v.get("removal_gaps") or [], v.get("retention_history") or []
     utc = lambda t: time.strftime("%Y-%m-%d %H:%M", time.gmtime(float(t))) if t else "–"
     if hist:
-        out.append(_p("Retention setting, as recorded in the chain: " + " · ".join(f"{h['days']} days from {utc(h['t'])} UTC" for h in hist)
+        out.append(_p("Retention setting, as recorded in the chain: " + " · ".join(f"{shares.count(h['days'], 'day')} from {utc(h['t'])} UTC" for h in hist)
                       + ". A removal is judged by the setting in force when it was recorded, never by its own note.", st["small"]))
     if removals or gaps:
-        out.append(_p("Archives removed by the retention", st["h"]))
+
         rows = [[_p(h, st["cellb"]) for h in ("Archive", "Entries", "Oldest to newest entry (UTC)", "Removed (UTC)", "Retention", "Finding")]]
         for x in removals:
             rows.append([_p(x.get("archive"), st["mono"]), _p(x.get("entries"), st["b"]),
                          _p(f"{utc(x.get('oldest'))} to {utc(x.get('newest'))}", st["b"]), _p(utc(x.get("removed_at")), st["b"]),
-                         _p(f"{x.get('retention_days')} days", st["b"]),
+                         _p(f"{x.get('retention_days')} day{'' if x.get('retention_days') == 1 else 's'}", st["b"]),
                          _p(f"NOT ALLOWED: {x.get('why')}" if x.get("early") else
                             "old enough: as the retention allows" + ("" if x.get("retention_recorded", True) else
                                                                       " (setting not yet recorded in the chain then)"),
                             st["bad"] if x.get("early") else st["b"])])
-        out.append(_table(rows, [62 * mm, 18 * mm, 62 * mm, 32 * mm, 22 * mm, W - 196 * mm]))
+        out += _headed("Archives removed by the retention", _table(rows, [62 * mm, 18 * mm, 62 * mm, 32 * mm, 22 * mm, W - 196 * mm]), st)
         for g in gaps:
-            out.append(_p(f"Attention: {g['days']} days without any entry after {g['after']} ({utc(g['from'])} to {utc(g['to'])} UTC). "
+            out.append(_p(f"Attention: {shares.count(g['days'], 'day')} without any entry after {g['after']} ({utc(g['from'])} to {utc(g['to'])} UTC). "
                           "Real use writes more often: ask why, or whether entries were removed and the retention note's dates "
                           "changed (the first entry still kept carries its own time inside the chain).", st["bad"]))
-    out.append(_p("Control checks", st["h"]))
+
     # evidence only, no result column: whether a control is effective is the auditor's conclusion
     rows = [[_p(h, st["cellb"]) for h in ("Check", "Control", "NIST SP 800-53 Rev. 5 (5.2.0)", "CIS Controls v8.1 (CIS's mapping)", "Evidence")]]
     for c in d["checks"]:
@@ -165,11 +177,11 @@ def build(d):
         cis = Paragraph("<br/>".join(cis_lines) or "–", st["small"])
         rows.append([_p(c["id"], st["mono"]), Paragraph(f"{escape(c['control'])}<br/><font size='7' color='#5f5f69'>{escape(c['area'])}</font>", st["b"]),
                      nist, cis, _p(c["evidence"], st["b"])])
-    out.append(_table(rows, [15 * mm, 46 * mm, 50 * mm, 72 * mm, W - 183 * mm]))
+    out += _headed("Control checks", _table(rows, [15 * mm, 46 * mm, 50 * mm, 72 * mm, W - 183 * mm]), st)
     if d.get("cis_attribution"):
         out.append(_p(d["cis_attribution"], st["small"]))
     out += [PageBreak(), _p("Access review: every account", st["h"]),
-            _p("Role, permissions, authenticator, last sign-in and who approved the account. Flags show what needs attention.", st["small"])]
+            _p('Role, permissions, authenticator, last sign-in and who approved the account. Flags show what needs attention; "–": nothing.', st["small"])]
     rows = [[_p(h, st["cellb"]) for h in ("Account", "Role", "Permissions", "Status", "Two factors", "Last sign-in", "Approved", "Flags")]]
     for a in d["accounts"]:
         who = f"{a['full_name']} ({a['name']})" if a["full_name"] else a["name"]
@@ -180,26 +192,24 @@ def build(d):
     out.append(_table(rows, [46 * mm, 24 * mm, 56 * mm, 16 * mm, 20 * mm, 40 * mm, 34 * mm, W - 236 * mm]))
     # cut lists are never silent (audit 2026-11-27): how many are shown of how many, and where the rest are
     tot = d.get("totals") or {}
-    out.append(_p("Privileged changes (most recent first)", st["h"]))
     n_priv = int(tot.get("privileged_recent") or len(d["privileged"]))
-    if n_priv > len(d["privileged"]):
-        out.append(_p(f"The {len(d['privileged'])} most recent of {n_priv} in the period. The audit log's CSV export of the "
-                      "period holds every one.", st["small"]))
+    note = [_p(f"The {len(d['privileged'])} most recent of {n_priv} in the period. The audit log's CSV export of the "
+               "period holds every one.", st["small"])] if n_priv > len(d["privileged"]) else []
     if d["privileged"]:
         rows = [[_p(h, st["cellb"]) for h in ("Time", "Change", "By", "Account", "Detail")]]
         for r in d["privileged"]:
             rows.append([_p(r["when"], st["small"]), _p(r["label"], st["b"]), _p(r["user_label"], st["b"]), _p(r["target_label"] or "–", st["b"]),
                          _p(r["detail"], st["small"])])
-        out.append(_table(rows, [34 * mm, 40 * mm, 46 * mm, 46 * mm, W - 166 * mm]))
+        out += _headed("Privileged changes (most recent first)", _table(rows, [34 * mm, 40 * mm, 46 * mm, 46 * mm, W - 166 * mm]), st, note)
     else:
-        out.append(_p("None in the period.", st["b"]))
+        out.append(KeepTogether([_p("Privileged changes (most recent first)", st["h"]), *note, _p("None in the period.", st["b"])]))
     n_src = int(tot.get("fail_sources") or len(d["fail_sources"]))
     cut = ([_p(f"The {len(d['fail_sources'])} addresses with the most of {n_src} in the period. The audit log's CSV export "
                 "of the period holds every failed sign-in.", st["small"])] if n_src > len(d["fail_sources"]) else [])
     # the header, then the rows or "None" (the "None" row was never shown: `+` comes before `or`; audit 2026-11-27)
     out.append(KeepTogether([_p("Failed sign-ins by address", st["h"])] + cut + [
-                             _table([[_p(h, st["cellb"]) for h in ("Address", "Location", "Failed sign-ins and lockouts")]] +
+                             _table([[_p(h, st["cellb"]) for h in ("Address", "Location", "Failed and refused sign-ins")]] +
                                     ([[_p(s["ip"], st["mono"]), _p(s["location"], st["b"]), _p(s["n"], st["b"])] for s in d["fail_sources"]]
-                                     or [[_p("None", st["b"]), _p("", st["b"]), _p("", st["b"])]]), [50 * mm, 80 * mm, W - 130 * mm])]))
+                                     or [[_p("None", st["b"]), _p("", st["b"]), _p("", st["b"])]]), [70 * mm, 80 * mm, W - 150 * mm])]))
     doc.build(out, onFirstPage=foot, onLaterPages=foot)
     return buf.getvalue()

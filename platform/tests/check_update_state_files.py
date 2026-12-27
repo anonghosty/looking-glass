@@ -173,10 +173,10 @@ try:
         g("commit", "-q", "-m", "one")
         g("tag", "-a", "-m", "release", "v2026.11.01")
         obj = g("rev-parse", "refs/tags/v2026.11.01").stdout.strip()
-        g("update-ref", "refs/tags/v2026.12.24", obj)          # the same tag object under a newer name
+        g("update-ref", "refs/tags/v2099.12.24", obj)          # the same tag object under a newer name
         ok("the tag object behind v2026.11.01 names v2026.11.01: taken", getattr(VI, "tag_name_ok", lambda *a: False)(repo, "v2026.11.01"))
-        ok("the same tag object under the name v2026.12.24: refused (it names v2026.11.01)",
-           hasattr(VI, "tag_name_ok") and not VI.tag_name_ok(repo, "v2026.12.24"))
+        ok("the same tag object under the name v2099.12.24: refused (it names v2026.11.01)",
+           hasattr(VI, "tag_name_ok") and not VI.tag_name_ok(repo, "v2099.12.24"))
         g("tag", "v2026.11.02")                                  # a lightweight tag: no tag object at all
         ok("a tag without a tag object: refused", hasattr(VI, "tag_name_ok") and not VI.tag_name_ok(repo, "v2026.11.02"))
         nt = getattr(UR, "nearest_tag", None)

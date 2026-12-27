@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from flask import g, jsonify
 
 import across_tally
+import much_viewed
 import report_day
 from combos import asks_calls, calls_of_day
 
@@ -363,8 +364,9 @@ def install(app, ctx):
             # an advisor gets a finding's addresses only once management approved it, as on the advisory pages
             # (Security Reviewer, 2026-11-14: a finding from before channels is visible to every team role)
             return jsonify(error="No such finding."), 404
-        r = result(str(x["id"]))
-        return jsonify(r or {"state": "none"})
+        r = result(str(x["id"])) or {"state": "none"}
+        much_viewed.saw_ips(iter(r.get("again_ips") or ()), False)
+        return jsonify(r)
 
     class Api:
         pass

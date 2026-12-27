@@ -16,6 +16,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 checks, fails = 0, []
 
 
@@ -123,6 +125,30 @@ try:
     ok("a state that is not a record at all: nothing moved, said, exit 2 (no traceback)",
        os.path.exists(os.path.join(plat, "shipped.py")) and r.returncode == 2 and "nothing was moved" in r.stdout
        and "Traceback" not in r.stderr, (r.returncode, r.stdout + r.stderr))
+    print("== the pipeline's code check published again: its shared_files.py is loaded only when no further account can change it")
+    import contextlib
+    import io
+
+    import quarantine_run as QR
+    db, mark = os.path.join(tmp, "database"), os.path.join(tmp, "mark")
+    os.mkdir(db, 0o755)
+    for n, text in (("shadowserver_pipeline.py", ""), ("shared_files.py", f"open({mark!r}, 'w').close()\nwrite_json = code_check = lambda *_a: None\n")):
+        with open(os.path.join(db, n), "w") as fh:
+            fh.write(text)
+    was, QR.PLATFORM = QR.PLATFORM, plat
+    try:
+        for bits, want in ((0o644, True), (0o666, False)):
+            os.chmod(os.path.join(db, "shared_files.py"), bits)
+            with contextlib.redirect_stdout(io.StringIO()) as text:
+                got = QR.republish(db)
+            ran = os.path.exists(mark)
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(mark)
+            ok("one account: loaded, and published" if want else "…every account can write it: not loaded, and the place is said",
+               got == ran == want and (want or f"can change {os.path.join(db, 'shared_files.py')}" in text.getvalue()), (got, ran, text.getvalue()))
+    finally:
+        QR.PLATFORM = was
+        shutil.rmtree(db)
     print("== a file with two names marked Not ours (review 2026-12-15, set L reread)")
     with open(os.path.join(plat, "twin.py"), "w") as fh:
         fh.write("T = 1\n")

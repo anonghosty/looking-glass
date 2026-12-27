@@ -41,6 +41,7 @@ from flask import Response, g, jsonify
 import beacon_decode as B
 import ip_find
 import reqjson
+import stored_text
 
 # decoding requests go to their own repository, apart from the platform, and only through GitHub's private reporting
 # (only the sender and the maintainer see a report; public issues there are switched off): the user, 2026-11-16
@@ -215,7 +216,7 @@ class Unknown:
     def states(self):
         try:
             with open(self.path, encoding="utf-8") as f:
-                return json.load(f).get("families") or {}
+                return stored_text.load(f).get("families") or {}
         except (OSError, ValueError):
             return {}
 

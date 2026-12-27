@@ -114,6 +114,8 @@ SWITCHES = {
     "MAIL_AUTH_DOMAIN": ("another expected signer", (DBENV, INST, WEB), True, "a change is confirmed on the server"),
     "MAIL_AUTH_DNS_SERVERS": ("other resolvers for the signer's key", (DBENV,), True, "DNS over HTTPS only"),
     "QUARANTINE_KEEP_DAYS": ("quarantined mail purged sooner", (DBENV, WEB), True, "shortening it is confirmed on the server"),
+    "QUARANTINE_MAX_MB": ("small: held mail recorded without its files; large: more disk for strangers' mail", (DBENV,), True,
+                          "every record is kept whatever the number; ZIP_KEEP_FREE_MB holds all the same; not a web field"),
     "REPORT_SOURCE": ("email instead of the API: reports by mail", (DBENV, INST, WEB), True, "a change is confirmed on the server"),
     "ZIP_MAX_UNPACKED_MB": ("larger unpacked reports", (DBENV, WEB), True, "web: a range, loosening confirmed on the server"),
     "ZIP_MAX_RATIO": ("higher packing ratio", (DBENV, WEB), True, "web: a range, loosening confirmed on the server"),
