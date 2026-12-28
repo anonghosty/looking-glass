@@ -538,6 +538,14 @@
    "auditor"
   ]
  },
+ "GET /api/audit/visitors/memory": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
  "GET /api/audit/visitors/requests": {
   "open_to_any_signed_in": false,
   "opened_by": [],
@@ -2321,6 +2329,24 @@
   "open_to_any_signed_in": false,
   "opened_by": [
    "users"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/visitors/exceptions": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/visitors/unlock": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
   ],
   "roles": [
    "admin"

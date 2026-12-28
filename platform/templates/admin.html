@@ -15,6 +15,7 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/admin-visitors.css') }}" rel="stylesheet">
 </head>
 <body class="settings-page admin-page" data-perms="{{ lg_perms|join(',') }}">
   <header class="hud">
@@ -115,6 +116,24 @@
         </div>
         <p class="muted" id="decoyNote" role="status" hidden></p>
       </div>
+      {% if "settings" in lg_perms %}
+      <div id="visLocks">
+        <h2>Locked visitors</h2>
+        <p class="muted">Who behaved like a scanner and stands on the list of locks (Audit portal, Visitors, shows everybody remembered). The website is closed to them only if the server's administrator set up the lock on the server. <span id="visLockCount"></span></p>
+        <div class="table-wrap"><table class="hosts adm-table keep-last" id="visLockTable"><thead><tr>
+          <th>Address</th><th>Why</th><th>Locked until</th><th>Last sign</th><th></th></tr></thead><tbody></tbody></table></div>
+        <h2>Exceptions: these may scan</h2>
+        <p class="muted">Never locked: addresses and ranges you add here, and scanners of Shadowserver without being added.</p>
+        <div class="table-wrap"><table class="hosts adm-table keep-last" id="excTable"><thead><tr>
+          <th>Address or range</th><th>Who is it</th><th>Added</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="st-row st-tools">
+          <input class="search adm-newrole" id="newException" aria-label="Address or range that may scan" placeholder="Address or range" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <input class="search adm-newrole" id="newExceptionNote" aria-label="Who is it" placeholder="Who is it" maxlength="80" autocomplete="off">
+          <button class="pill-btn" id="addException" type="button">Add exception</button>
+        </div>
+        <p class="muted" id="visLockNote" role="status" hidden></p>
+      </div>
+      {% endif %}
       {% endif %}
     </section>
 
@@ -143,6 +162,7 @@
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/peace.js') }}"></script>
   <script src="{{ url_for('static', filename='js/admin-decoys.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/admin-visitors.js') }}"></script>
   <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
   <script src="{{ url_for('static', filename='js/invites-admin.js') }}"></script>
   <script src="{{ url_for('static', filename='js/signup-conflicts-admin.js') }}"></script>

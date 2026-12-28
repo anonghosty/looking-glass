@@ -68,6 +68,7 @@ button.au-check:focus-visible { outline: 2px solid var(--accent); outline-offset
 @media (max-width: 640px) { .au-check, button.au-check { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .au-check code { white-space: normal; overflow-wrap: anywhere; } }   /* a long code wraps on a phone, not the page */
 .au-table td.adm-detail { max-width: 420px; }
+#visTable th { white-space: normal; } #visTable:not(.row-cards) td:nth-child(2) { min-width: 180px; }      /* ten columns: the titles take two lines, the reasons keep their room */
 .au-priv td:nth-child(2) { color: #9fbaf5; }
 .au-flags { color: #f5b54a; }
 .au-roles td.au-dot { text-align: center; color: #5b8def; }

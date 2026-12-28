@@ -150,6 +150,7 @@ def live_servers(folder=None):
 SERVER_WRITES = (
     "data/sessions.json", "data/login_counters.json",       # auth.py: every request, sign-in counters, session-prune
     "data/known_browsers.json",                             # known_browsers.py: each finished sign-in
+    "data/visitor_memory.json", "data/visitor_locks.txt",   # visitor_memory.loop, once a minute
     "data/tried_names.json",                                # tried_names.py: the bell's thread, lists past 30 days
     "data/lock_lifts.json",                                 # ...which also drops lifts older than 7 days (lock_lift_watch)
     "data/much_viewed.json",                                # the same, for much_viewed.py

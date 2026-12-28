@@ -116,11 +116,25 @@
     <section class="st-card adm-pane au-pane" id="pane-visitors" hidden>
       <h2>Visitors</h2>
       <p class="st-hint">Who asked for what from outside, from the log Caddy keeps (30 days at most; not the period chosen above), also
-        what never reached Looking Glass. "Worth a look" gives the reason; it blocks nobody. Press an address for its newest requests.
-        Your view is in the audit log. Read only.</p>
+        what never reached Looking Glass. "Worth a look" gives the reason; files of other systems count among the pages that do not exist. Press an address for its newest requests.
+        Your view is in the audit log.</p>
       <div id="visTop"></div>
       <div id="visList" hidden><div class="table-wrap"><table class="hosts adm-table au-table" id="visTable"><thead><tr>
-        <th>Address</th><th>Worth a look</th><th>Requests</th><th>Refused</th><th>Pages that do not exist</th><th>Connections without a request</th><th>Someone signed in from it</th><th>First</th><th>Last</th></tr></thead><tbody></tbody></table></div></div>
+        <th>Address</th><th>Worth a look</th><th>Requests</th><th>Refused</th><th>Files of other systems</th><th>Pages that do not exist</th><th>Connections without a request</th><th>Someone signed in from it</th><th>First</th><th>Last</th></tr></thead><tbody></tbody></table></div></div>
+      <div id="visMemory" hidden>
+        <h3>What is remembered</h3>
+        <p class="st-hint">Who behaved like a scanner, 30 days after the last sign; one locked for good until Unlock. The rules put an address on the list of locks; the website is closed
+          to it only if the server's administrator set up the lock on the server. Nobody is locked by a rule who signed in from there, who is an
+          exception, or who is a scanner of Shadowserver. Administrators unlock on Admin, Locked sign-ins.</p>
+        <p class="muted" id="visMemSaid" role="status"></p>
+        <div class="table-wrap"><table class="hosts adm-table au-table" id="visMemTable"><thead><tr>
+          <th>Address</th><th>State</th><th>Why</th><th>Last sign</th></tr></thead><tbody></tbody></table></div>
+        <div id="visExc" hidden>
+          <h3>Exceptions: these may scan</h3>
+          <div class="table-wrap"><table class="hosts adm-table au-table" id="visExcTable"><thead><tr>
+            <th>Address or range</th><th>Who is it</th><th>Added</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
       <div id="visAsked" hidden>
         <h3 id="visAskedTitle">What this address asked for</h3>
         <p class="muted" id="visAskedSaid" role="status"></p>

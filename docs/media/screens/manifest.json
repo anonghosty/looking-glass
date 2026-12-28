@@ -12,7 +12,7 @@
    "page": "/login"
   },
   "10-overview.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -26,7 +26,7 @@
     "platform/static/js/beacon-handover.js": "d888d3a137790eed4f6b897cada1941ee9912701285741b15e0de2d3a9b02491",
     "platform/static/js/beacon.js": "e4797deed743cb27cd46912c22b6bdc5e500d050d23c7b38296b27cd7342539d",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/hud-fit.js": "e846cf761b43f37d275e25524a03e340d8501357c262b17db125510c5d8a4e2d",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-fields.js": "0f35010ff950422f5e770cec9bbae140c24a508e4ef63775e565feb24947c646",
@@ -46,14 +46,14 @@
    "page": "/"
   },
   "11-overview-roles.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/overview.css": "1b32884952241248d578ab486762370a44b4a208cde148b3e97b25899eaefe55",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/localtime.js": "c65b03919f74b30270f561c50090f4afbc022b7e53a851780554678eda823382",
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
@@ -69,7 +69,7 @@
    "page": "/overview"
   },
   "12-overview-reports.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -83,7 +83,7 @@
     "platform/static/js/beacon-handover.js": "d888d3a137790eed4f6b897cada1941ee9912701285741b15e0de2d3a9b02491",
     "platform/static/js/beacon.js": "e4797deed743cb27cd46912c22b6bdc5e500d050d23c7b38296b27cd7342539d",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/hud-fit.js": "e846cf761b43f37d275e25524a03e340d8501357c262b17db125510c5d8a4e2d",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-fields.js": "0f35010ff950422f5e770cec9bbae140c24a508e4ef63775e565feb24947c646",
@@ -103,7 +103,7 @@
    "page": "/"
   },
   "20-comms-map.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -117,7 +117,7 @@
     "platform/static/js/beacon-handover.js": "d888d3a137790eed4f6b897cada1941ee9912701285741b15e0de2d3a9b02491",
     "platform/static/js/beacon.js": "e4797deed743cb27cd46912c22b6bdc5e500d050d23c7b38296b27cd7342539d",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/hud-fit.js": "e846cf761b43f37d275e25524a03e340d8501357c262b17db125510c5d8a4e2d",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-fields.js": "0f35010ff950422f5e770cec9bbae140c24a508e4ef63775e565feb24947c646",
@@ -137,7 +137,7 @@
    "page": "/network-communications"
   },
   "21-comms-insight.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -151,7 +151,7 @@
     "platform/static/js/beacon-handover.js": "d888d3a137790eed4f6b897cada1941ee9912701285741b15e0de2d3a9b02491",
     "platform/static/js/beacon.js": "e4797deed743cb27cd46912c22b6bdc5e500d050d23c7b38296b27cd7342539d",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/hud-fit.js": "e846cf761b43f37d275e25524a03e340d8501357c262b17db125510c5d8a4e2d",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-fields.js": "0f35010ff950422f5e770cec9bbae140c24a508e4ef63775e565feb24947c646",
@@ -171,7 +171,7 @@
    "page": "/network-communications"
   },
   "23-comms-event.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -185,7 +185,7 @@
     "platform/static/js/beacon-handover.js": "d888d3a137790eed4f6b897cada1941ee9912701285741b15e0de2d3a9b02491",
     "platform/static/js/beacon.js": "e4797deed743cb27cd46912c22b6bdc5e500d050d23c7b38296b27cd7342539d",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/hud-fit.js": "e846cf761b43f37d275e25524a03e340d8501357c262b17db125510c5d8a4e2d",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-fields.js": "0f35010ff950422f5e770cec9bbae140c24a508e4ef63775e565feb24947c646",
@@ -205,7 +205,7 @@
    "page": "/network-communications"
   },
   "26-comms-demo.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -219,7 +219,7 @@
     "platform/static/js/beacon-handover.js": "d888d3a137790eed4f6b897cada1941ee9912701285741b15e0de2d3a9b02491",
     "platform/static/js/beacon.js": "e4797deed743cb27cd46912c22b6bdc5e500d050d23c7b38296b27cd7342539d",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/hud-fit.js": "e846cf761b43f37d275e25524a03e340d8501357c262b17db125510c5d8a4e2d",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-fields.js": "0f35010ff950422f5e770cec9bbae140c24a508e4ef63775e565feb24947c646",
@@ -386,13 +386,15 @@
    "page": "/management"
   },
   "50-admin-users.png": {
-   "confirmed": "2026-12-27",
+   "confirmed": "2026-12-28",
    "files_sha256": {
+    "platform/static/css/admin-visitors.css": "4b6c3ada5d70f330e830b1605f6afa279a0d88e6c4c515fea747b23931cd9923",
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
     "platform/static/js/admin-decoys.js": "d7d97659fb92cdca42f3fd9eca97e89d895a155e9abd3574ec7e6d47784802f5",
-    "platform/static/js/admin.js": "b24318b36928bfca46dbbe232f89cba72df42781f035cd7ce63155732415da07",
+    "platform/static/js/admin-visitors.js": "4e047f8454686866c7ce7585a7d2a37c95feefcf0affcecc346db3d66f0b19cc",
+    "platform/static/js/admin.js": "b92de371a6d9ce1c8cfc5490efbc138616dd07a5d347a86f3a630be79e9f5a91",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
     "platform/static/js/confirm-list.js": "760289bb3f285b33d856ddf73abc6ccead46eed32b4e5faf1709a133e39b1f36",
     "platform/static/js/invites-admin.js": "41c6ad7f826703ba295a64653d01528aafe1a9a6c022f0509d6ca33089daeefa",
@@ -400,19 +402,19 @@
     "platform/static/js/lg-select.js": "e2e79e4fd28537bc054ae4a9869b65e617377a45055722e1cf1da19c7c4d084e",
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
     "platform/static/js/peace.js": "f94e7426c7a7704c0af85fc9e184d11fc23f20b6d1e8c798694aa3043a9a5273",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/signup-conflicts-admin.js": "55ae9a846917374d800e17cc3f58347a5421ccce82dd192bfcaf4b4d682744e8",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
-    "platform/templates/admin.html": "0cbe96599d01d4311e1b824ffd1763beb42b89d3e465594abf523acb5f72aa1b"
+    "platform/templates/admin.html": "ac05366733c356faded7a026dbcf6010c3a675335542fc0f2044baacd4d82922"
    },
    "image_sha256": "fbbfa8fea77d0d823dfd5ba7efb4a298ef2472e6a233a190a2010435e9d1d90a",
    "page": "/admin"
   },
   "52-admin-audit.png": {
-   "confirmed": "2026-12-27",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
-    "platform/static/css/audit.css": "3acd982ad45bac370a968921240610717222639848e945a5d121256a4a7982fc",
+    "platform/static/css/audit.css": "0d66d6872392eea0458f263e78b21772cacd133db7770080d480f63f609f2bc5",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/sender-audit.css": "0f86b5db27c3b422ce02acb1e428398b52093ce5a39fdc79718329506cfa14b7",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
@@ -421,24 +423,26 @@
     "platform/static/js/leak-trace.js": "84e9555e5c11d438d507d76583fe2853e3df7f1181ebab5de636513a47c11fb6",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/sender-audit.js": "3d346e7e205a52717cd8803bdc3d4730b156b199be755bda8d7ef4ad5d92e5e6",
     "platform/static/js/signup-conflicts-audit.js": "ec7c5f722d699aa81e36bce6299530bf9c029118b86fa5bb3e9095349c65350c",
-    "platform/static/js/visitors-audit.js": "7ebc81c7aee67edb59906f562c3d56f2bd8641f80b4d047623e05394085546fc",
+    "platform/static/js/visitors-audit.js": "6f699860ffd7a91268aa40e97c6a51faba4d224e9d693b77e88e9b88ba253f4b",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
-    "platform/templates/audit.html": "b0ce08d979f93053cf326d08d4879972173d62983ea4ef81be394e2ab033b745"
+    "platform/templates/audit.html": "d3abd3f29c0d1774c6ed2e848f72e7d7523c1ab3566c9fb1f4b80824ba52280d"
    },
    "image_sha256": "0278242c3a13cfd945ee279cee6aa99a19c604684f48e77a3ce439fafc8171f1",
    "page": "/audit"
   },
   "53-admin-roles.png": {
-   "confirmed": "2026-12-27",
+   "confirmed": "2026-12-28",
    "files_sha256": {
+    "platform/static/css/admin-visitors.css": "4b6c3ada5d70f330e830b1605f6afa279a0d88e6c4c515fea747b23931cd9923",
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
     "platform/static/js/admin-decoys.js": "d7d97659fb92cdca42f3fd9eca97e89d895a155e9abd3574ec7e6d47784802f5",
-    "platform/static/js/admin.js": "b24318b36928bfca46dbbe232f89cba72df42781f035cd7ce63155732415da07",
+    "platform/static/js/admin-visitors.js": "4e047f8454686866c7ce7585a7d2a37c95feefcf0affcecc346db3d66f0b19cc",
+    "platform/static/js/admin.js": "b92de371a6d9ce1c8cfc5490efbc138616dd07a5d347a86f3a630be79e9f5a91",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
     "platform/static/js/confirm-list.js": "760289bb3f285b33d856ddf73abc6ccead46eed32b4e5faf1709a133e39b1f36",
     "platform/static/js/invites-admin.js": "41c6ad7f826703ba295a64653d01528aafe1a9a6c022f0509d6ca33089daeefa",
@@ -446,19 +450,19 @@
     "platform/static/js/lg-select.js": "e2e79e4fd28537bc054ae4a9869b65e617377a45055722e1cf1da19c7c4d084e",
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
     "platform/static/js/peace.js": "f94e7426c7a7704c0af85fc9e184d11fc23f20b6d1e8c798694aa3043a9a5273",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/signup-conflicts-admin.js": "55ae9a846917374d800e17cc3f58347a5421ccce82dd192bfcaf4b4d682744e8",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
-    "platform/templates/admin.html": "0cbe96599d01d4311e1b824ffd1763beb42b89d3e465594abf523acb5f72aa1b"
+    "platform/templates/admin.html": "ac05366733c356faded7a026dbcf6010c3a675335542fc0f2044baacd4d82922"
    },
    "image_sha256": "2f531c3be076aa93fda39b65f744e782d0a5bcc42890381cd91692d15c30e110",
    "page": "/admin"
   },
   "55-audit-sessions.png": {
-   "confirmed": "2026-12-27",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
-    "platform/static/css/audit.css": "3acd982ad45bac370a968921240610717222639848e945a5d121256a4a7982fc",
+    "platform/static/css/audit.css": "0d66d6872392eea0458f263e78b21772cacd133db7770080d480f63f609f2bc5",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/sender-audit.css": "0f86b5db27c3b422ce02acb1e428398b52093ce5a39fdc79718329506cfa14b7",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
@@ -467,18 +471,18 @@
     "platform/static/js/leak-trace.js": "84e9555e5c11d438d507d76583fe2853e3df7f1181ebab5de636513a47c11fb6",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/sender-audit.js": "3d346e7e205a52717cd8803bdc3d4730b156b199be755bda8d7ef4ad5d92e5e6",
     "platform/static/js/signup-conflicts-audit.js": "ec7c5f722d699aa81e36bce6299530bf9c029118b86fa5bb3e9095349c65350c",
-    "platform/static/js/visitors-audit.js": "7ebc81c7aee67edb59906f562c3d56f2bd8641f80b4d047623e05394085546fc",
+    "platform/static/js/visitors-audit.js": "6f699860ffd7a91268aa40e97c6a51faba4d224e9d693b77e88e9b88ba253f4b",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
-    "platform/templates/audit.html": "b0ce08d979f93053cf326d08d4879972173d62983ea4ef81be394e2ab033b745"
+    "platform/templates/audit.html": "d3abd3f29c0d1774c6ed2e848f72e7d7523c1ab3566c9fb1f4b80824ba52280d"
    },
    "image_sha256": "8bca9a66f7fa43739fedef15a221f0f31f617bb3f1673a40db5df7cb535b88c6",
    "page": "/audit"
   },
   "56-peace-of-mind.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -492,7 +496,7 @@
     "platform/static/js/beacon-handover.js": "d888d3a137790eed4f6b897cada1941ee9912701285741b15e0de2d3a9b02491",
     "platform/static/js/beacon.js": "e4797deed743cb27cd46912c22b6bdc5e500d050d23c7b38296b27cd7342539d",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
-    "platform/static/js/glossary.js": "46368116969196b60af7b3cad6f1f53a18046a1c52638c1750de7d957d1db897",
+    "platform/static/js/glossary.js": "e9fa876775b3f673241d22c37cb93f90df7f917f4820494a1458000871cdae35",
     "platform/static/js/hud-fit.js": "e846cf761b43f37d275e25524a03e340d8501357c262b17db125510c5d8a4e2d",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-fields.js": "0f35010ff950422f5e770cec9bbae140c24a508e4ef63775e565feb24947c646",
@@ -512,10 +516,10 @@
    "page": "/"
   },
   "57-audit-cis.png": {
-   "confirmed": "2026-12-27",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
-    "platform/static/css/audit.css": "3acd982ad45bac370a968921240610717222639848e945a5d121256a4a7982fc",
+    "platform/static/css/audit.css": "0d66d6872392eea0458f263e78b21772cacd133db7770080d480f63f609f2bc5",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/sender-audit.css": "0f86b5db27c3b422ce02acb1e428398b52093ce5a39fdc79718329506cfa14b7",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
@@ -524,18 +528,18 @@
     "platform/static/js/leak-trace.js": "84e9555e5c11d438d507d76583fe2853e3df7f1181ebab5de636513a47c11fb6",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/sender-audit.js": "3d346e7e205a52717cd8803bdc3d4730b156b199be755bda8d7ef4ad5d92e5e6",
     "platform/static/js/signup-conflicts-audit.js": "ec7c5f722d699aa81e36bce6299530bf9c029118b86fa5bb3e9095349c65350c",
-    "platform/static/js/visitors-audit.js": "7ebc81c7aee67edb59906f562c3d56f2bd8641f80b4d047623e05394085546fc",
+    "platform/static/js/visitors-audit.js": "6f699860ffd7a91268aa40e97c6a51faba4d224e9d693b77e88e9b88ba253f4b",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
-    "platform/templates/audit.html": "b0ce08d979f93053cf326d08d4879972173d62983ea4ef81be394e2ab033b745"
+    "platform/templates/audit.html": "d3abd3f29c0d1774c6ed2e848f72e7d7523c1ab3566c9fb1f4b80824ba52280d"
    },
    "image_sha256": "7cc4964c3f86ec81b68666da4693e4631689f7b04f6d1300cddfa76cc1552718",
    "page": "/audit"
   },
   "60-settings.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
@@ -560,7 +564,7 @@
     "platform/static/js/quarterly.js": "839b1e7ed0457ace7862293eea0df14f1a47b071269a3cfd4a019038852b00a6",
     "platform/static/js/regions.js": "dc3497b0d42edb53ec99e201f66f79d7a731859b16a3df094d4cf330420e52b0",
     "platform/static/js/reports-not-loaded.js": "8025f801eea5cc49cfb06333e5c48ed591efc7dfbe283db828aa0acc40cf629e",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/settings.js": "30d838aeb8d3b13019b7b07333ad29ad226955b2fd1d9ad62134cceaaf9657ff",
     "platform/static/js/task-monitor.js": "03e2a7ef070fb9aaeb1f9a37dab4287a6a08b97e45716baa7946aeded17ce8c8",
     "platform/templates/_net_card.html": "abe3ae7f0dad538ffcf129e0de7b05ef5ced10e364c4a03387e8728c173f562d",
@@ -571,7 +575,7 @@
    "page": "/settings"
   },
   "61-definitions.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -598,7 +602,7 @@
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
     "platform/static/js/org-patterns.js": "4e5f4e9e0feb00ee16fd48e824d153e963702578654cc52adda5740ef91e0b15",
     "platform/static/js/people-pick.js": "7df66c2febba8df6a1fc6c274b4004614d31e82ac44c1cb003e8b07ed81d7d68",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/severity-map.js": "bb31a0bc71762d24bb0beeec9b2ccf9a6dcc0070ee58f28b3dad9d6782f188b7",
     "platform/templates/_kb_cards.html": "3d4a4e0638f32acdd2a4696d05e81f3f5ee64bb4ff64d39c8deb432d4c0e8890",
     "platform/templates/_net_card.html": "abe3ae7f0dad538ffcf129e0de7b05ef5ced10e364c4a03387e8728c173f562d",
@@ -611,7 +615,7 @@
    "page": "/definitions"
   },
   "62-definitions-leads.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-28",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/beacon.css": "e773cf69fd7cadbc193c86ec237aabbf0243cb0c170accd59ac213fde6bc7588",
@@ -638,7 +642,7 @@
     "platform/static/js/notifications.js": "eb434ccd5422fb0fe4562bb72cf15c832dd1ec2aa893eebc4c8cde0551aa8639",
     "platform/static/js/org-patterns.js": "4e5f4e9e0feb00ee16fd48e824d153e963702578654cc52adda5740ef91e0b15",
     "platform/static/js/people-pick.js": "7df66c2febba8df6a1fc6c274b4004614d31e82ac44c1cb003e8b07ed81d7d68",
-    "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
+    "platform/static/js/row-cards.js": "d7e7e1616fde4cc46b101ab277937375cd79179fa39f4643cd25ca7c1029aaf2",
     "platform/static/js/severity-map.js": "bb31a0bc71762d24bb0beeec9b2ccf9a6dcc0070ee58f28b3dad9d6782f188b7",
     "platform/templates/_kb_cards.html": "3d4a4e0638f32acdd2a4696d05e81f3f5ee64bb4ff64d39c8deb432d4c0e8890",
     "platform/templates/_net_card.html": "abe3ae7f0dad538ffcf129e0de7b05ef5ced10e364c4a03387e8728c173f562d",

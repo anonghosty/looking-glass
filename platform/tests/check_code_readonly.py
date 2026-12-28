@@ -224,6 +224,7 @@ INVENTORY = {
                                          "per-process temp file (2026-12-08)"),
     "signin_check.py::_write": (3, "data: data/signin_check.json (the administrators' sign-in check, owner-only)"),
     "person_code.py::_key": (4, "data: data/person_code.key (the per-account codes' key, made once, owner-only)"),
+    "visitor_memory.py::Memory._write": (2, "data: data/visitor_locks.txt (a temporary file of its own beside it, then replaced)"),
     "person_code.py::_write_json": (2, "data: data/person_code.made and data/person_code_new.json (a key made again, for the bell)"),
     "platform_update.py::install.api_admin_update": (3, "data: data/update/request.json (Settings → Update's request for the helper, owner-only)"),
     "lock_lift_watch.py::_write": (2, "data: data/lock_lifts.json (beside the sign-in counters) and data/much_viewed.json (much_viewed.py)"),

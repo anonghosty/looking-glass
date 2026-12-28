@@ -67,6 +67,7 @@ RULES = [
     ({"POST"}, r"/api/settings/region-matches", None, "settings", False),
     ({"POST"}, r"/api/settings/asn-ranges", None, "settings", False),
     ({"POST"}, r"/api/admin/config", None, "settings", False),
+    ({"POST"}, r"/api/admin/visitors/(unlock|exceptions)", None, "settings", False),      # visitor_memory.py
     # restarting the service (Configuration): it makes saved values apply, so it is a settings change like saving them
     ({"POST"}, r"/api/admin/config/restart", None, "settings", False),
     # the whole-codebase audit (2026-11-27, the user: "add to all"): the pipeline's API key, settings and held release,
@@ -119,7 +120,7 @@ NEEDS_PERM = {"/api/settings": "settings", "/api/pipeline/apikey": "settings", "
 NEEDS_PERMS = [
     (r"/api/admin/users/[^/]+(/passkeys/reset)?", ("users",)),
     (r"/api/admin/(roles|invites(/[^/]+/revoke)?|sessions/[^/]+/end|lockouts/unlock)", ("users",)),
-    (r"/api/admin/(config(/restart)?|signin-check|signin-name|update|quarterly/purge)", ("settings",)),
+    (r"/api/admin/(config(/restart)?|visitors/(unlock|exceptions)|signin-check|signin-name|update|quarterly/purge)", ("settings",)),
     (r"/api/(pipeline/(apikey|settings|release|mail-certificate)|organisation|password-policy(/force)?)", ("settings",)),
     (r"/api/connectors(/.*)?", ("settings",)),
     (r"/api/audit/trace", ("audit",)),

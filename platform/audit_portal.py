@@ -105,6 +105,10 @@ LABEL["intelligence_export"], TAB_OF["intelligence_export"] = "Abused or Comprom
 # one entry (the counts). No "conflict" in its name, so ALERT below does not mark a routine removal (answer 4, 12-09)
 LABEL["signup_values_viewed"], TAB_OF["signup_values_viewed"] = "Sign-ups that made no account viewed, with what was typed", "data"
 LABEL["visitors_viewed"], TAB_OF["visitors_viewed"] = "Visitors viewed (Caddy's log)", "data"      # visitors.py: counts, no address
+for _k, _v in (("visitor_locked", "Visitors to lock (by rule)"), ("visitor_locks_full", "List of locks for visitors is full"),
+               ("visitor_unlocked", "Visitor unlocked"),      # visitor_memory.py
+               ("visitor_exception_added", "Exception for visitors added"), ("visitor_exception_removed", "Exception for visitors removed")):
+    LABEL[_k], TAB_OF[_k] = _v, "data"
 LABEL["signup_entries_purged"], TAB_OF["signup_entries_purged"] = "Sign-up conflict entries removed (past their keeping time or beyond the newest 200)", "accounts"
 # copies recorded before they happen, and the leak traces (insider.py, 2026-11-19): who, what, how many, never the text
 LABEL["copied"], TAB_OF["copied"] = "Copied", "copies"

@@ -154,6 +154,12 @@ def install(app, core):
     if all(k in A for k in ("has_perm", "audit")) and "visitor" in core:      # Audit portal -> Visitors, from Caddy's own log
         import visitors
         out["visitors"] = visitors.install(app, {"has_perm": A["has_perm"], "audit": A["audit"], **core["visitor"]})
+        if all(k in A for k in ("csrf_ok", "fresh")):              # what is remembered about them, locks and exceptions (visitor_memory.py)
+            import visitor_memory
+            out["visitor_memory"] = visitor_memory.install(app, {
+                **{k: A[k] for k in ("has_perm", "audit", "csrf_ok", "fresh")}, **core["visitor"], **out["visitors"], "throttle": A.get("throttle"),
+                "data_dir": os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+                "serving": core.get("serving"), "logger": core["app_logger"]})
 
     # what someone not signed in can learn about the server: as little as possible (neutral.py, anti-fingerprinting):
     # plain status lines and error pages, neutral file tags, a short policy before sign-in, /healthz for this computer

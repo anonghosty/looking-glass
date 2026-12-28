@@ -1149,7 +1149,9 @@ days, 90 days, 12 months, or any two dates, in UTC) applies to every tab.
   typed), even with `DATA_ACCESS_LOG=0`. Self-test entries are left out.
 - **Visitors:** who asked for what from outside, from Caddy's own log (30 days at most, not the period at the top), whether or
   not anyone signed in. Each address with its requests, refusals and pages that do not exist, and whether someone signed in
-  from it; those *Worth a look* come first, with the reason. Press an address for its newest 200 requests. It blocks nobody.
+  from it; those *Worth a look* come first, with the reason. Press an address for its newest 200 requests. **What is
+  remembered** lists who behaved like a scanner and who is on the list of locks, with the reason; administrators
+  unlock and add exceptions that may scan on Admin → Locked sign-ins. The list alone blocks nobody.
   Without Looking Glass's Caddy in front, the tab says so.
 - **Sender check:** the pipeline's DKIM results for the period: mode, reports checked, passed, failed, held back or
   released, per day, the signing keys seen, and settings changes. **Not from Shadowserver** counts the quarantined

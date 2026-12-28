@@ -202,7 +202,9 @@ be listed or ticked. Give the researcher role only to people you trust with deta
     kept off the server ([How the audit log proves itself](AUDIT_LOG_PROOF.md)).
   - **Audit portal** (`audit_portal.py`): tabs per event kind, dashboard, 15 control checks (evidence, no pass or fail),
     access review, Verify, evidence exports, each audited. Self-test entries stay in the chain. *Visitors* shows Caddy's
-    own log: strangers' text, shown as plain text only, read from plain files and never through a link.
+    own log: strangers' text, shown as plain text only, read from plain files and never through a link. Addresses that
+    behaved like a scanner are remembered for 30 days, one locked for good until Unlock (personal data in many
+    countries); before one is put on the list of locks, the name service is asked for its name.
   - **Control checks LG-01…LG-15** map to NIST SP 800-53 Rev. 5 (Release 5.2.0): IA-2(1), IA-2(2), AC-2, AC-2(3),
     AC-2(7), AC-5, AC-6(5), AC-6(9), AC-7, AC-12, SC-23, SC-8, SC-8(1), AU-2, AU-3, AU-6, AU-8, AU-9, AU-9(3), AU-9(4),
     AU-11, AU-12, each with the related CIS Controls v8.1 safeguards (CIS's official mapping) and our reading: backed,

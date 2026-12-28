@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
-/* Looking Glass · Audit portal → Visitors (visitors.py): who asked the front door for what, from Caddy's log. Read only.
+/* Looking Glass · Audit portal → Visitors (visitors.py): who asked the front door for what, from Caddy's log, and what is
+   remembered about them (visitor_memory.py). Read only: Unlock and the exceptions are on Admin -> Locked sign-ins.
    All of it is what strangers sent: set as text (textContent), never as markup and never as a link. An address is a button
    that shows its newest requests below the list. audit.js calls LGVisitors.load() when the tab opens. */
 (() => {
@@ -61,16 +62,40 @@
         for (const s of r.signs) ul.append(el("li", null, s));
         box.append(ul); why.append(box);
       } else why.textContent = "–";
-      tr.append(who, why, el("td", null, fmt(r.requests)), el("td", null, fmt(r.refused)), el("td", null, fmt(r.missing)), el("td", null, fmt(r.unsaid)),
+      tr.append(who, why, el("td", null, fmt(r.requests)), el("td", null, fmt(r.refused)), el("td", null, fmt(r.others)), el("td", null, fmt(r.missing)), el("td", null, fmt(r.unsaid)),
         el("td", null, r.signed_in ? "yes" : "no"), window.lgWhole(el("td", null, r.first)), window.lgWhole(el("td", null, r.last)));
       body.append(tr);
     }
   }
 
+  const STATE = { good: "locked for good", time: "locked until", watch: "watched" };
+  function address(text) { const td = el("td", "mono", text); if (text.includes(":")) window.lgBreak(td, /(:)/); return td; }
+  async function memory() {
+    const j = await ask("/api/audit/visitors/memory"), body = $("visMemTable").tBodies[0], exc = $("visExcTable").tBodies[0];
+    body.replaceChildren(); exc.replaceChildren(); $("visMemory").hidden = false; $("visExc").hidden = !j.exceptions.length;
+    $("visMemSaid").textContent = `${fmt(j.addresses)} remembered, ${fmt(j.locked)} on the list of locks.${j.addresses > j.rows.length ? ` ${fmt(j.rows.length)} are listed, locks first.` : ""}${j.full ? ` The list of locks is full (${fmt(j.full)}): nobody new is locked until some end or are unlocked.` : ""}`;
+    for (const r of j.rows) {
+      const tr = el("tr", r.state === "watch" ? "" : "adm-alert");
+      tr.append(address(r.key), el("td", null, STATE[r.state] + (r.state === "time" ? ` ${r.until}` : "") + (r.spared ? `; not locked: ${r.spared}` : "")),
+        el("td", null, r.why.join("; ") || "–"), window.lgWhole(el("td", null, r.last)));
+      body.append(tr);
+    }
+    for (const x of j.exceptions) {
+      const tr = el("tr");
+      tr.append(address(x.net), el("td", null, x.note || "–"), window.lgWhole(el("td", null, x.at)));
+      exc.append(tr);
+    }
+  }
+
+  function unread(e) {      // the list above stays
+    for (const id of ["visMemTable", "visExcTable"]) $(id).tBodies[0].replaceChildren();
+    $("visMemory").hidden = false; $("visExc").hidden = true; $("visMemSaid").textContent = window.LGLoader.errorText(e);
+  }
+
   async function load() {
-    $("visList").hidden = $("visAsked").hidden = true;
+    $("visList").hidden = $("visAsked").hidden = $("visMemory").hidden = true;
     $("visTop").replaceChildren(el("div", "st-loading", "Reading Caddy's log…"));
-    try { draw(await ask("/api/audit/visitors")); } catch (e) { $("visTop").replaceChildren(el("p", "muted", window.LGLoader.errorText(e))); }
+    try { const j = await ask("/api/audit/visitors"); draw(j); if (j.state === "ok") await memory().catch(unread); } catch (e) { $("visTop").replaceChildren(el("p", "muted", window.LGLoader.errorText(e))); }
   }
 
   window.LGVisitors = { load };

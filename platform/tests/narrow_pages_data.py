@@ -101,10 +101,17 @@ def conflicts(_q, own):
 
 
 def visitors(_q, _own):
-    row = {"ip": IPS[0], "first": f"{DAY} 00:00:05 UTC", "last": f"{DAY} 14:55:09 UTC", "requests": 12345, "refused": 1234, "missing": 56, "unsaid": 7, "signed_in": False,
+    row = {"ip": IPS[0], "first": f"{DAY} 00:00:05 UTC", "last": f"{DAY} 14:55:09 UTC", "requests": 12345, "refused": 1234, "missing": 56, "others": 12, "unsaid": 7, "signed_in": False,
            "signs": ["asked for 12 files of other systems", "asked for 56 pages that do not exist", "refused 1234 times"]}
     return {"state": "ok", "read": f"{DAY} 14:56:00 UTC", "from": f"{DAY} 00:00:05 UTC", "older": True, "passed_over": 3, "addresses": 3, "requests": 12347, "unsaid": 7, "with_signs": 1, "cut": False,
             "rows": [row, *({**row, "ip": ip, "signed_in": True, "signs": []} for ip in (*IPS[1:], "2001:db8:1234:5678:9abc:def0:1234:5678"))]}
+
+
+def visitor_memory(_q, _own):
+    row = {"key": IPS[0], "state": "good", "until": "", "why": ["offered only protocols that no browser uses any more (12)"], "spared": "", "last": f"{DAY} 14:55:09 UTC"}
+    return {"rows": [row, {**row, "key": "2001:db8:1234:5678::/64", "state": "time", "until": f"{DAY} 23:55:09 UTC", "why": ["asked for files of other systems (1234)", "asked for pages that do not exist (56)"]},
+                     {**row, "key": IPS[1], "state": "watch", "spared": "a scanner of Shadowserver"}], "addresses": 3, "locked": 2, "full": 0,
+            "exceptions": [{"net": "2001:db8:1234:5678::/64", "note": "The yearly test of the example organisation's security partner", "at": f"{DAY} 09:14:00 UTC"}]}
 
 
 MARKUP = "/<img src=x onerror=document.title=1><b>made-up</b>"
@@ -337,7 +344,7 @@ MADE = {
     "/api/intel": intel, "/api/kb/service": lambda _q, _o: SERVICE, "/api/kb/service/fields": lambda _q, _o: SERVICE,
     "/api/admin/code-check": code_check, "/api/pipeline/sender-week": sender_week, "/api/pipeline/held": held_back, "/api/intel/patterns": patterns, "/api/intel/patterns/asks": pattern_asks,
     f"/api/beacon/finding/{FINDING['id']}": lambda _q, _o: BEACON, "/api/kb/unresolved": names_seen, "/api/networks": networks, "/api/kb/services": services_kb, "/api/kb/severity-map": severity_map, "/api/settings/region-matches": region_matches, "/api/connectors": connectors, "/api/audit/connectors": sent_out,
-    "/api/audit/visitors": visitors, "/api/audit/visitors/requests": visitor_requests,
+    "/api/audit/visitors": visitors, "/api/audit/visitors/requests": visitor_requests, "/api/audit/visitors/memory": visitor_memory,
     "/api/audit/events": events, "/api/audit/overview": audit_overview, "/api/audit/access": access, "/api/audit/sender": sender, "/api/admin/sessions": sessions, "/api/admin/users": users, "/api/audit/signup-conflicts": conflicts, "/api/admin/signup-conflicts": conflicts,
     "/api/admin/invites": lambda _q, o: {**o, "open": [{"id": "i1", "role": "analyst", "email": "example.researcher.longname@example.org", "note": "for the new analyst", "by": PEOPLE[1], "made": AT, "created": AT, "expires": AT + 9e4, "at": AT}]},
     "/api/admin/tried-names": lambda _q, _o: {"lists": [{**TRIED, "ip": ip} for ip in IPS]},

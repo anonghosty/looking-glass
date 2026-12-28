@@ -174,7 +174,8 @@ class Visitors:
         with self.lock:                                          # a second asker waits and gets the same reading
             now = time.monotonic() if now is None else now
             if self.at is None or now - self.at >= KEEP_READ or self.got["state"] in ("update", "none", "closed"):      # nothing was read: asked again
-                self.got, self.at = {**self._make(), "read": when(time.time())}, now
+                t = time.time()                                  # before the reading: a later line is in the next one
+                self.got, self.at = {**self._make(), "read": when(t), "t": t}, now
             return self.got
 
     def row(self, ip, es, signed_in):
@@ -190,7 +191,7 @@ class Visitors:
         signs += [f"refused {refused} times"] if refused >= REFUSED else []
         signs += [f"connected {unsaid} times without a request"] if unsaid >= UNSAID else []
         return {"ip": ip, "first": when(es[0][0]), "last": when(es[-1][0]), "last_t": es[-1][0], "requests": len(asked), "refused": refused,
-                "missing": len(missing), "unsaid": unsaid, "signed_in": signed_in, "signs": signs}
+                "missing": len(missing), "others": len(others), "unsaid": unsaid, "signed_in": signed_in, "signs": signs}
 
     def view(self, signed_in):
         """The list, worked out once for each reading. signed_in(first time): the addresses an account signed in from since then."""
@@ -221,12 +222,17 @@ class Visitors:
             for t, _ip, m, p, s in reversed(es[-REQUESTS_MAX:])]}
 
 
+def no_page(path):
+    """What browsers and programs ask for by themselves, and paths Caddy cut: no sign of a scanner, and no page opened either."""
+    return path.startswith(CUT_BY_CADDY) or bool(ASKED_BY_BROWSERS.fullmatch(path))
+
+
 def install(app, ctx):
     """ctx: has_perm, audit (auth's Audit), host_ref (an address's reference), public_demo (), and for checks folder, conf."""
     hp, audit = ctx["has_perm"], ctx["audit"]
 
     def exists(path):
-        if path.startswith(CUT_BY_CADDY) or ASKED_BY_BROWSERS.fullmatch(path):
+        if no_page(path):
             return True
         try:
             app.url_map.bind("").match(path)
@@ -273,4 +279,4 @@ def install(app, ctx):
         note(f"{len(out['rows'])} requests of host {ctx['host_ref'](ip)} shown")
         return jsonify(out)
 
-    return {"visitors": seen}
+    return {"visitors": seen, "signed_in": signed_in, "refused": refused}

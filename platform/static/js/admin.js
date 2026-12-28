@@ -239,6 +239,7 @@
     drawLocks(d.locked || [], d.limits || {}, refresh);
     await loadTried(quiet, refresh);
     await window.LGDecoys?.load(quiet, refresh);
+    await window.LGVisitorLocks?.load(quiet, refresh);
   }
   // the names an attack tried (tried_names.py), whole: the Audit portal shows them and changes nothing, a list is removed here
   async function loadTried(quiet, refresh) {

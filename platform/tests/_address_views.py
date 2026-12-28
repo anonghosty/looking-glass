@@ -75,7 +75,7 @@ NO_ADDRESS = {
         GET /api/organisation GET /api/passkeys GET /api/password-policy GET /api/peace GET /api/pipeline/settings
         GET /api/stepup/status GET /api/tour GET /healthz""",
     "who came to the front door, from Caddy's log: visitors, not devices of a report": """
-        GET /api/audit/visitors GET /api/audit/visitors/requests""",
+        GET /api/audit/visitors GET /api/audit/visitors/memory GET /api/audit/visitors/requests""",
     "the audit log: what a person did, and from where": """
         GET /api/admin/audit GET /api/audit/access GET /api/audit/continuity GET /api/audit/events
         GET /api/audit/export.csv GET /api/audit/overview GET /api/audit/proof.zip GET /api/audit/report.pdf
@@ -94,7 +94,7 @@ NO_ADDRESS = {
         POST /api/admin/monitor/cache POST /api/admin/quarterly/make POST /api/admin/quarterly/purge
         POST /api/admin/roles POST /api/admin/sessions/<sid>/end POST /api/admin/signin-check
         POST /api/admin/signin-name POST /api/admin/tried-names/remove POST /api/admin/update POST /api/admin/users/<name>
-        POST /api/admin/users/<name>/passkeys/reset POST /api/analyst-codes POST /api/asns/identify
+        POST /api/admin/users/<name>/passkeys/reset POST /api/admin/visitors/exceptions POST /api/admin/visitors/unlock POST /api/analyst-codes POST /api/asns/identify
         POST /api/attack/ctid-trust POST /api/attack/mapping POST /api/attack/mapping/bulk POST /api/audit/trace
         POST /api/beacon/decode POST /api/beacon/finding POST /api/beacon/unknown/<fid>/state
         POST /api/combo-codes/new POST /api/combos/search POST /api/combos/search/<jid>/acode

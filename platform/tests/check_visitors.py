@@ -235,7 +235,7 @@ const mk = (tag) => ({ tag, children: [], textContent: "", hidden: false, tBodie
   addEventListener(_kind, f) { this.press = f; } });
 const at = (id) => { if (!made[id]) { made[id] = mk("div"); made[id].tBodies = [mk("tbody")]; } return made[id]; };
 globalThis.window = globalThis;
-globalThis.document = { getElementById: at, createElement: mk };
+globalThis.document = { getElementById: at, createElement: mk, querySelector: () => null };
 window.lgWhole = (e) => e; window.lgBreak = (e) => e; window.LGLoader = { errorText: (e) => e.message };
 globalThis.fetch = (u) => new Promise((done) => { waiting[new URL(u, "http://x").searchParams.get("ip") || "list"] = (status, j) => done({ ok: status === 200, status, json: async () => j }); });
 const soon = () => new Promise((r) => setTimeout(r, 5));
