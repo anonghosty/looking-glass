@@ -225,6 +225,12 @@ FEATURES = {
         "glossary": ["visitors"],
         "docs": [("docs/USER_GUIDE.md", "- **Visitors:**"), ("docs/TECHNICAL_REFERENCE.md", "visitors.py")],
     },
+    # 2026-12-28: what is remembered about visitors, the list of locks, Unlock and exceptions
+    "visitor_memory": {
+        "tour": [("/audit", "#pane-visitors")],
+        "glossary": ["visitors"],
+        "docs": [("docs/USER_GUIDE.md", "Admin → Locked sign-ins. The list alone blocks nobody."), ("docs/TECHNICAL_REFERENCE.md", "visitor_memory.py")],
+    },
     # 2026-12-21: Audit portal -> Authentication -> Suspicious (read by audit_portal.py; not a module features.py installs)
     "signin_watch": {
         "tour": [("/audit", "#logOdd")],

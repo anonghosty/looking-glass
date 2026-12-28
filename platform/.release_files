@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 1623
+# files: 1627
 .env.example
 .gitignore
 README.md
@@ -251,6 +251,7 @@ special_reports.py
 spike_notice.py
 ss_attack.py
 static/css/acode.css
+static/css/admin-visitors.css
 static/css/advisory.css
 static/css/app.css
 static/css/audit.css
@@ -796,6 +797,7 @@ static/js/acode.js
 static/js/across-tally.js
 static/js/address-blocks.js
 static/js/admin-decoys.js
+static/js/admin-visitors.js
 static/js/admin.js
 static/js/advisory-portal.js
 static/js/advisory.js
@@ -1518,6 +1520,7 @@ tests/check_verifier_signature_run.py
 tests/check_verify_constituency_rule.py
 tests/check_verify_rules_mirror.py
 tests/check_view_cache.py
+tests/check_visitor_memory.py
 tests/check_visitors.py
 tests/check_warm_jobs.py
 tests/check_warmup.py
@@ -1619,6 +1622,7 @@ unusual.py
 unusual_detect.py
 unusual_worker.py
 user_words.py
+visitor_memory.py
 visitors.py
 warm_views.py
 warmup.py

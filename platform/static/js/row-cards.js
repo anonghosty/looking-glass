@@ -6,7 +6,7 @@
    written out: display: block takes them away from a screen reader. */
 (() => {
   "use strict";
-  const TABLES = [["#usersTable, #locksTable, #triedTable, #decoyTable", 700], ["#logTable, #visTable, #visAskedTable", 900], [".dz-table .keep-last", 1024]];      // which, and up to how many px
+  const TABLES = [["#usersTable, #locksTable, #triedTable, #decoyTable, #visLockTable, #excTable", 700], ["#logTable, #visTable, #visAskedTable, #visMemTable, #visExcTable", 900], [".dz-table .keep-last", 1024]];      // which, and up to how many px
   const role = (e, name) => { if (!e.hasAttribute("role")) e.setAttribute("role", name); };
   const shown = (cells) => [...cells].filter((c) => !c.hidden);      // a column a role does not get: its title is hidden, its cell hidden or not there
   function name(table) {

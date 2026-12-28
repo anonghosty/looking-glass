@@ -199,7 +199,7 @@ REACH = (*(("definitions.html", "", f"#{t} .dz-act button", w, 0) for t in ("svc
          ("definitions.html", "", "#netEdTable .dz-act button", 1024, 0), ("unusual.html", "Looking Glass asks", "#patAsks .op-openbtn", 1024, 0),
          ("unusual.html", "Known patterns", "#patKnown .op-openbtn", 1024, 0), ("unusual.html", "Organisational patterns", "#patTable .op-openbtn", 768, 0), ("unusual.html", "Abnormal issue counts", "#patShared .op-openbtn", 1024, 0),
          ("unusual.html", "Abnormal issue counts", "#patShared .op-openbtn", 1440, 0), ("account.html", "", "#pkList table button", 390, 0),
-         *(("admin.html", "Locked sign-ins", f"#{t} button", w, 0) for t in ("triedTable", "decoyTable") for w in (360, 768, 1280)),
+         *(("admin.html", "Locked sign-ins", f"#{t} button", w, 0) for t in ("triedTable", "decoyTable", "visLockTable", "excTable") for w in (360, 768, 1280)),
          *(("admin.html", tab, f"#{t} button", w, 0) for tab, t in (("Users", "invTable"), ("Locked sign-ins", "locksTable")) for w in (360, 390, 700)))
 # how neighbours stand to each other: what is wrong, one line each, None where the page did not show the thing. What needs its own data (the bell, the quarterly report, a checksum) is a made-up piece of the page, drawn with the page's own style
 BOX = "const all = (s) => [...document.querySelectorAll(s)].filter((e) => e.checkVisibility()), box = (e) => e.getBoundingClientRect(), wrong = [];"
@@ -291,7 +291,7 @@ def carded(table, most):
   if (innerWidth > {most}) {{ if (getComputedStyle(t).display !== "table" || rows.some((x) => getComputedStyle(x.cells[0]).display !== "table-cell" || [...x.cells].slice(0, -1).some((c) => getComputedStyle(c, "::before").content !== "none"))) wrong.push("no table any more"); return wrong; }}
   const left = box(f).left + f.clientLeft, end = left + f.clientWidth, r = document.createRange(), heads = [...t.tHead.rows[0].cells].filter((h) => !h.hidden), out = (e) => box(e).left < left - 1 || box(e).right > end + 1;
   if (f.scrollWidth > f.clientWidth + 1) wrong.push(`${{f.scrollWidth - f.clientWidth}} px hidden sideways`);
-  const press = [...t.querySelectorAll("tbody :is(button, select, input, a)")].filter((e) => e.checkVisibility()); if (!press.length && !["logTable", "visAskedTable"].includes(t.id)) wrong.push("nothing to press");
+  const press = [...t.querySelectorAll("tbody :is(button, select, input, a)")].filter((e) => e.checkVisibility()); if (!press.length && !["logTable", "visAskedTable", "visMemTable", "visExcTable"].includes(t.id)) wrong.push("nothing to press");
   for (const e of [...press, ...t.querySelectorAll("th[data-sort]")]) if (out(e) || e.matches("button, th") && box(e).width < 2) wrong.push(`out of sight: ${{e.textContent.trim().slice(0, 20) || e.tagName}}`);
   const sorts = [...t.querySelectorAll("th[data-sort]")].map(box); if (sorts.some((s) => !sorts.some((q) => Math.abs(q.top - s.top) < 2 && q.right > end - 2))) wrong.push("a line of the titles that sort ends before the frame does");
   for (const [e, role] of [[t, "table"], [t.tHead, "rowgroup"], [t.tBodies[0], "rowgroup"], [rows[0], "row"], [heads[0], "columnheader"], [rows[0].cells[0], "cell"]]) if (e.getAttribute("role") !== role) wrong.push(`no role ${{role}}`);
@@ -305,7 +305,7 @@ def carded(table, most):
 
 
 # the people's tables on a phone, the audit and the settings' tables on a tablet too (row-cards.js)
-CARDED = (("admin.html", "Users", "usersTable", 700), *(("admin.html", "Locked sign-ins", t, 700) for t in ("locksTable", "triedTable", "decoyTable")), *(("audit.html", tab, "logTable", 900) for tab in LOG_TABS), ("audit.html", "Visitors", "visTable", 900),
+CARDED = (("admin.html", "Users", "usersTable", 700), *(("admin.html", "Locked sign-ins", t, 700) for t in ("locksTable", "triedTable", "decoyTable", "visLockTable", "excTable")), *(("audit.html", tab, "logTable", 900) for tab in LOG_TABS), *(("audit.html", "Visitors", t, 900) for t in ("visTable", "visMemTable", "visExcTable")),
           *(("definitions.html", "", t, 1024) for t in ("sevTable", "infTable", "issTable", "svcTable", "netEdTable")), ("settings.html", "General", "netEdTable", 1024),
           *(("unusual.html", tab, t, 1024) for tab, t in (("Looking Glass asks", "patAsks"), ("Known patterns", "patKnown"), ("Organisational patterns", "patTable"), ("Abnormal issue counts", "patShared"))))
 ASK_ONE = "() => document.querySelector('#visTable .au-cut-go')?.click()"      # the first address's requests below the list
@@ -517,7 +517,7 @@ async def at_widths(browser, give, path, tab, widths, script, value=None, act=""
 
 # the refresh Administration makes every 30 seconds, kept so that it can be run at once; its tables; what makes each of them "in use" (admin.js inUse)
 REFRESH = "(() => { const real = window.setInterval; window.lgRefresh = []; window.setInterval = (f, ms, ...more) => { if (ms === 30000) window.lgRefresh.push(f); return real(f, ms, ...more); }; })()"
-IN_USE = (("Users", "usersTable"), ("Locked sign-ins", "locksTable"), ("Locked sign-ins", "triedTable"), ("Locked sign-ins", "decoyTable"))
+IN_USE = (("Users", "usersTable"), ("Locked sign-ins", "locksTable"), ("Locked sign-ins", "triedTable"), ("Locked sign-ins", "decoyTable"), ("Locked sign-ins", "visLockTable"), ("Locked sign-ins", "excTable"))
 USES = {"the keyboard": lambda b: b.focus(), "the pointer": lambda b: b.hover(), "a request": lambda b: b.evaluate("(e) => { e.disabled = true; }"), "nothing": lambda b: b.evaluate("() => {}")}
 
 

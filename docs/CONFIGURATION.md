@@ -352,6 +352,7 @@ Private to the service's user, never committed.
   file and run `deploy/reload.sh`: the start makes a new one, which the scripts read. After a restore, replace it the
   same way.
 - **Known browsers:** `known_browsers.json`, 90 days, in no backup ([Security](SECURITY.md#known-browsers)).
+- **Visitors remembered:** `visitor_memory.json` (addresses, 30 days after the last sign; a lock for good until Unlock) and `visitor_locks.txt`.
 - **Tried names:** `tried_names.json`, 30 days, in no backup ([Security](SECURITY.md#tried-names)).
 - **Decoy names:** `decoy_names.json` ([Security](SECURITY.md#decoy-names)).
 - **Audit:** `audit.log`, `audit.head`, `audit_archive/`; `copy_seals.jsonl` (keyed fingerprints only, kept as long

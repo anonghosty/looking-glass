@@ -2,6 +2,11 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-28
+
+### Added
+- Audit portal, Visitors: what is remembered about visitors that behave like scanners, with the reason, and who is on the list of locks. Admin → Locked sign-ins: Unlock, and exceptions for addresses that may scan. Scanners of Shadowserver are never put on it. Files of other systems have their own column.
+
 ## 2026-12-27
 
 ### Before updating

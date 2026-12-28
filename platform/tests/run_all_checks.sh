@@ -248,6 +248,7 @@ run "deleted accounts' e-mail as a keyed hash, the matched state, the approval w
 run "every setting the code reads is in .env.example and CONFIGURATION.md (shrink-only known gaps)" $PY tests/check_env_documented.py
 run "Sign-up conflicts: the auditor's view, the keeping time (SIGNUP_CONFLICT_KEEP_DAYS) from the audit log, with what was typed" $PY tests/check_signup_conflicts_audit.py
 run "Visitors: Caddy's log read as strangers' text, the signs, who may see it, each view logged" $PY tests/check_visitors.py
+run "Visitors remembered: the rules, who is never locked, unlock and exceptions, who may change them" $PY tests/check_visitor_memory.py
 run "Sign-up conflicts: what was typed for the auditor only, the keeping time (SIGNUP_CONFLICT_KEEP_DAYS), removed by the purge, each view logged" $PY tests/check_audit_tab_values.py
 run "Held docs say what the code does: sign-up conflicts kept, reset requests, settings NOT in use, start messages, data folder (static)" $PY tests/check_held_docs_truth.py
 run "An unreadable people-codes key: the bell and one log line, the problem only (no key bytes or hash); a short key as before (temporary keys)" $PY tests/check_person_key_unreadable.py
