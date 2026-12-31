@@ -68,7 +68,7 @@ OLD, NEW = "planted-old-0123456789-abcdef", "planted-new-0123456789-abcdef"
 GOOD = {"mapbox": ["pk.planted-new-0123456789"], "malpedia": [NEW], "nvd": [NEW], "greynoise": [NEW], "abuseipdb": [NEW], "geolite": ["91827364", "planted_new_0123456789"]}
 HOSTS = {"mapbox": "api.mapbox.com", "malpedia": "malpedia.caad.fkie.fraunhofer.de", "nvd": "services.nvd.nist.gov", "greynoise": "api.greynoise.io",
          "abuseipdb": "api.abuseipdb.com", "geolite": "geolite.info"}
-YES = {"mapbox": {"code": "TokenValid"}, "malpedia": {}, "nvd": {"totalResults": 1}, "greynoise": {"message": "pong", "expiration": "2027-01-01", "plan": "made up"},
+YES = {"mapbox": {"code": "TokenValid"}, "malpedia": {}, "nvd": {"totalResults": 1}, "greynoise": {"message": "pong", "offering": "enterprise", "plan": "made up"},
        "abuseipdb": {"data": {"ipAddress": "8.8.8.8", "abuseConfidenceScore": 0, "totalReports": 0, "numDistinctUsers": 0, "lastReportedAt": None, "usageType": "", "isp": "", "domain": "", "isTor": False, "reports": []}},
        "geolite": {"country": {"iso_code": "US", "names": {"en": "United States"}}, "subdivisions": [{"iso_code": "CA", "names": {"en": "California"}}]}}
 
@@ -357,7 +357,7 @@ def saves():
             wire.back = back
             r = press("save", {"source": source, "key": key})
             ok(f"{source}, {name}: not saved, the key before stays", r.status_code == 400 and BOX.parts(source) == kept, r.get_json())
-    for source, d in (("mapbox", {"code": "TokenRevoked"}), ("mapbox", {}), ("greynoise", {"message": "pong"}), ("greynoise", {"message": "pong", "expiration": ""}), ("greynoise", {}), ("abuseipdb", {}), ("geolite", [])):
+    for source, d in (("mapbox", {"code": "TokenRevoked"}), ("mapbox", {}), ("greynoise", {"message": "pong"}), ("greynoise", {"message": "pong", "expiration": "2027-01-01"}), ("greynoise", {"message": "pong", "plan": " "}), ("greynoise", {"message": "pong", "plan": 1}), ("greynoise", {"plan": "made up"}), ("greynoise", {}), ("abuseipdb", {}), ("geolite", [])):
         fresh()
         wire.back = lambda *_a, d=d: (200, d)
         r = press("save", {"source": source, "key": GOOD[source]})

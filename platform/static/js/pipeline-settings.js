@@ -389,7 +389,7 @@
     if (locked) { c.append(el("p", "muted", "Edit (with your password) to enter or replace the key.")); return; }
     const f = el("form", "wk-api"); f.autocomplete = "off";
     const k = el("input", "wk-in mono"); k.placeholder = "API key"; k.autocomplete = "off"; k.spellcheck = false;
-    const s = el("input", "wk-in mono"); s.type = "password"; s.placeholder = "Secret"; s.autocomplete = "new-password";
+    const s = el("input", "wk-in mono"); s.placeholder = "Secret"; window.LGDialogs.secret(s);
     const go = el("button", "lg-btn", "Check with Shadowserver and save"); go.type = "submit";
     f.append(k, s, go);
     f.addEventListener("submit", async (ev) => {

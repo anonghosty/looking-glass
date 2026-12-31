@@ -701,21 +701,37 @@ def register(app, ctx):
                     "port": "port", "network": "asn", "city": "city", "vendor": "vendor", "device_type": "device_type",
                     "product": "product", "sector": "sector", "industry": "industry", "protocol": "protocol", "region": "region"}
 
+    BY_HOST = ("service", "family", "issue")      # with a tick of its own, such a list counts what else the hosts are in
+
+    def shared_rows(pool, name, demo):
+        """A ticked list, counted as what else the chosen hosts are in (the user, 2026-12-31; the map's infections:
+        facets.overlap): each choice with how many hosts of the matching records have a record of it too. One that none
+        of them has stays, with 0, so it can still be ticked. Most first, then by name."""
+        key, label, drop = breakdown_spec(demo)[name]
+        chosen, records = {e["ip"] for e in pool.passed if e["ip"]}, pool.of(name)
+        also = {r["value"]: r["hosts"] for r in top([e for e in records if e["ip"] in chosen], key, demo, 0, label, drop)}
+        rows = [dict(r, count=also.get(r["value"], 0), hosts=also.get(r["value"], 0)) for r in top(records, key, demo, 0, label, drop)]
+        return sorted(finish_lists({"severity": [], name: rows}, demo)[name], key=lambda r: (-r["count"], str(r["label"]).lower()))
+
     def facet_counts(day, args, demo):
-        """(the drop-downs' lists, whether filters shaped them): each list counted over the records matching every
-        other filter (facets.py), from one pass over the records in scope."""
+        """(the drop-downs' lists, whether filters shaped them, the lists that count hosts): each list counted over the
+        records matching every other filter (facets.py), from one pass over the records in scope; a ticked list of
+        BY_HOST counts hosts (shared_rows)."""
         evs, flt = facet_scope(day, args)
         # every value of every list (n=0): a value past a cut of 400 could not be chosen, and nothing said so
         # (2026-11-26). They are names with two counts, so even a large country's networks stay small.
         if not flt and evs is day.events:
-            return breakdowns(evs, demo, 0), False
+            return breakdowns(evs, demo, 0), False, []
         pool = _facets.pools(evs, flt, test=lambda e, f, vals: matches(e, {f: vals}))
         whole = breakdowns(pool.passed, demo, 0)
         out = {}
         for name, rows in whole.items():
             f = FACET_FILTER.get(name)
-            out[name] = breakdowns(pool.of(f), demo, 0)[name] if f in flt else rows
-        return out, True
+            if name in BY_HOST and f in flt:
+                out[name] = shared_rows(pool, name, demo)
+            else:
+                out[name] = breakdowns(pool.of(f), demo, 0)[name] if f in flt else rows
+        return out, True, [n for n in BY_HOST if n in flt]
 
     @app.route("/api/svc/facets")
     def svc_facets():
@@ -726,8 +742,9 @@ def register(app, ctx):
         # with filters, each list's counts follow every OTHER filter (facets.py; the user, 2026-11-19), cached per set
         key = (day_key(day), viewer_key(demo), ctx["country_name"](), asns.mtime, registry.version, region_version(),
                cache_args(request.args))
-        b, filtered = facets_cache.get(key, lambda: facet_counts(day, request.args, demo))
-        return jsonify(day=day.start.date().isoformat(), total=len(day.events), facets=b, filtered=filtered, awaited=schedule.awaited(day.start),
+        b, filtered, by_host = facets_cache.get(key, lambda: facet_counts(day, request.args, demo))
+        return jsonify(day=day.start.date().isoformat(), total=len(day.events), facets=b, filtered=filtered, by_host=by_host,
+                       awaited=schedule.awaited(day.start),
                        reports=[{"name": s["name"], "label": s["label"], "family": s["family"],
                                  "rows": day.per_source.get(s["name"], 0), "warnings": s["diagnostic"]["warnings"]}
                                 for s in sorted(registry.items, key=lambda s: (-day.per_source.get(s["name"], 0), s["label"]))],

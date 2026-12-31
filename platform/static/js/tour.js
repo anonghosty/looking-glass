@@ -41,7 +41,7 @@
       ["#stage", "The view", "One bubble per service, sized by its records, pulsing as records are replayed. Click a bubble to analyse it."],
       ["#viewSeg", "Bubbles or regions", "Switch between the bubbles and the map of regions."],
       ["#kpis", "Key figures", "Records, replayed, exposed hosts, reports, hosts with issues and critical ones. Click a tile for its breakdown."],
-      ["#drawer, #btnDrawer", "Filters", "Only hosts with issues, several issues or several reports; report family, service, severity, issue, region, city, network, port, vendor and device type."],
+      ["#drawer, #btnDrawer", "Filters", "Only hosts with issues, several issues or several reports; report family, service, severity, issue, region, city, network, port, vendor and device type. Tick a report to see how many of its hosts are in each other one."],
       ["#intelCol", "Intel", "The day's activity, report families, severity and the top issues, services, networks, regions, vendors, products and ports."],
       ["#stream", "Record stream", "The replayed records. Click one for its details, with the certificate and TLS facts when the scan has them, to analyse the host or service, or to filter the view."],
     ],

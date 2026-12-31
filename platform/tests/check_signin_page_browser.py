@@ -11,6 +11,7 @@ e. an account is made on /register to its last step, the recovery codes. Its e-m
    name service's answers are made up here, and nothing is asked outside this computer
 f. management opens a review: the Executive view is drawn in its frame, under the headers the platform itself sends (security.py), and the
    console names no policy. The figures are made up (narrow_pages_data.py)
+g. the page right after the sign-in when none of its scripts comes, or the Overview does not answer: black, and after 6 s "Still loading" with a link that opens the Overview
 Planted: a server that forgets the page (a), one that judges nothing (d), a page that notes nothing (b), one that does not look who it is (c),
 an Executive that nobody may frame (f).
 A step of the sign-in that does not come is red with what the page says instead.
@@ -178,6 +179,12 @@ def framed(b, origin, tell, name):
         t.ctx.close()
 
 
+def word_of(t):
+    """What the page right after the sign-in says when it has stood too long, as far as it is seen."""
+    word = t.pg.locator(".lg-slow:visible")
+    return word.inner_text() if word.count() else ""
+
+
 def rows(b, origin, tell, one, two, manager):
     print("a. The page asked for")
     for still in (False, True):
@@ -256,6 +263,39 @@ def rows(b, origin, tell, one, two, manager):
     tell("plant", "")
     ok("planted, an Executive that nobody may frame: its frame stays empty, for that reason, and the row above would say so",
        opened == (REVIEW, 200) and not drawn and bool(said) and all("frame-ancestors" in x or "X-Frame-Options" in x for x in said), (opened, drawn, said))
+
+    print("g. Right after the sign-in, and no script comes")
+    t = Tab(b, origin, tell)
+    t.ask("/findings?x=1")
+    t.signs_in(one)
+    t.ctx.route("**/static/js/**", lambda route: route.fulfill(status=401, body=""))
+    t.ask("/welcome")
+    early = word_of(t)
+    t.pg.wait_for_timeout(6500)
+    late = (t.here(), word_of(t))
+    ok("not at once; after 6 s the page says so, with a link", not early and late == ("/welcome", "Still loading. Go to the Overview"), (early, late))
+    t.ctx.unroute("**/static/js/**")
+    if late[1]:
+        t.pg.locator(".lg-slow a").click()
+        t.pg.wait_for_url("**/", wait_until="load")
+    ok("…and the link opens the Overview", t.here() == "/", t.here())
+    t.ctx.close()
+    t = Tab(b, origin, tell, still=False)
+    t.ask("/")                                         # a page asked for before the sign-in would be opened instead of the Overview
+    t.signs_in(one)
+    held, said = [], []
+    t.pg.on("console", lambda m: said.append(m.text) if m.text.startswith("slow: ") else None)       # the page says it itself: while the next page is awaited it cannot be asked
+    t.ctx.add_init_script("if (location.pathname === '/welcome') setTimeout(() => { const p = document.querySelector('.lg-slow'); console.log(`slow: ${p ? getComputedStyle(p).visibility : 'no words'}`); }, 8000)")
+    t.ctx.route(lambda url: url == origin + "/", lambda route: held.append(route))
+    t.ask("/welcome")
+    t.pg.wait_for_timeout(9000)
+    late = (len(held), t.here(), said)
+    ok("the scripts are there, and the Overview does not answer: the same words over the black", late == (1, "/welcome", ["slow: visible"]), late)
+    if held:
+        held[0].continue_()
+        t.pg.wait_for_url("**/", wait_until="load")
+    ok("…and when its answer comes after all, it opens by itself", t.here() == "/", t.here())
+    t.ctx.close()
 
 
 def main():

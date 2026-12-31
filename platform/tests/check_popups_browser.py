@@ -68,7 +68,8 @@ PASSWORDS = {      # by name: (template, the window, the steps, its field, after
     "Pipeline settings": ("settings.html", ASKS, [("click", "[data-st-tab=workers]", ""), ("click", "#wkBody .wk-lock button", "Edit")], "password", "current-password", "selected", True),
     "the quarterly purge": ("settings.html", ".q-modal", [("click", "[data-st-tab=quarterly]", ""), ("click", "#qPurgeBtn", "")], "password", "current-password", "emptied", True),
     "the fresh check": ("security.html", FRESH, [("call", STEP_UP, "")], "text", "one-time-code", "selected", False),
-    "a source's key": ("settings.html", ".kx-win", [("click", "[data-st-tab=keys]", ""), ("click", "#kxBody [data-k='key malpedia']", "")], "password", "new-password", "emptied", False),
+    # a key is no password (LGDialogs.secret): text drawn as dots here; a browser that cannot draw them gets "password", "new-password" (check_connector_key_field.py)
+    "a source's key": ("settings.html", ".kx-win", [("click", "[data-st-tab=keys]", ""), ("click", "#kxBody [data-k='key malpedia']", "")], "text", "off", "emptied", False),
 }
 WINDOWS = {
     "index.html": [("the details of an event", "#modal", 860, [("call", shows("modalScrim", "modal"), "")]),

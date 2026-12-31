@@ -127,7 +127,7 @@ def ok(label, cond, info=""):
 
 
 def tried(p, key, words):
-    p.locator(".kx-win input[type=password]").fill(key)
+    p.locator(".kx-win input[data-secret]").fill(key)
     p.locator(".kx-win .cl-foot .primary").click()
     p.locator(".kx-out", has_text=words).wait_for(timeout=8000)
     return p.evaluate(HOLDS, [RIGHT, WRONG])
@@ -151,9 +151,11 @@ def one(browser, where, width):
     ok("Mapbox's card says that its token goes to the browsers", "give it to the browser" in p.locator(".kx-card", has_text="Mapbox").inner_text())
     ok("nothing is wider than the screen", p.evaluate(WIDER) <= 0, p.evaluate(WIDER))
     p.locator('[data-k="key malpedia"]').click()
-    field = p.locator(".kx-win input[type=password]")
+    field = p.locator(".kx-win input[data-secret]")
     field.wait_for(timeout=8000)      # the window opens when the list has been asked for
-    ok("the window: one password field, new-password, with the focus; Test and save waits for it", field.count() == 1 and field.get_attribute("autocomplete") == "new-password"
+    ok("the window: one field for the key, its letters drawn as dots, no password field a browser would fill in", field.count() == 1 and p.locator("input[type=password]").count() == 0
+       and field.evaluate("(e) => [e.type, e.autocomplete, e.spellcheck, getComputedStyle(e).webkitTextSecurity]") == ["text", "off", False, "disc"], field.evaluate("(e) => e.outerHTML"))
+    ok("...it has the focus; Test and save waits for it", field.count() == 1
        and p.evaluate(AT) == "INPUT" and p.locator(".kx-win .cl-foot .primary").is_disabled())
     r = p.locator(".kx-win").bounding_box()
     ok("the window fits the screen", r["x"] >= 0 and r["x"] + r["width"] <= width and r["height"] <= 900, r)
@@ -168,8 +170,8 @@ def one(browser, where, width):
     ok("...the card: saved, by whom, no part of the key", "Saved, encrypted" in card and "Check Person" in card and "planted" not in card, card)
     p.locator('[data-k="key geolite"]').click()
     p.locator(".kx-win").wait_for(timeout=8000)
-    ok("MaxMind asks for both, the account as text", p.locator(".kx-win input[type=text]").count() == 1 and p.locator(".kx-win input[type=password]").count() == 1)
-    p.locator(".kx-win input[type=password]").fill(RIGHT)
+    ok("MaxMind asks for both, the account as text", p.locator(".kx-win input:not([data-secret])").count() == 1 and p.locator(".kx-win input[data-secret]").count() == 1)
+    p.locator(".kx-win input[data-secret]").fill(RIGHT)
     p.locator(".kx-win .cl-foot .ghost").click()
     gone(p, ".kx-win")
     ok("cancelled with a key typed in: no copy, the focus back", p.evaluate(HOLDS, [RIGHT]) == [] and p.evaluate(AT) == "key geolite", p.evaluate(AT))

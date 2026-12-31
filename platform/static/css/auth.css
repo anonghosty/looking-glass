@@ -186,6 +186,9 @@ body.lg-welcome .auth-bg { transform-origin: 50% 48%; transition: transform 2s c
 body.lg-welcome.diving .auth-bg { transform: scale(14); }
 .lg-black { position: fixed; inset: 0; z-index: 4; background: #000; opacity: 0; transition: opacity 1.1s ease-in .7s; pointer-events: none; }   /* fully black by ~1.9 s, before the logo (2.05 s) */
 body.lg-welcome.diving .lg-black { opacity: 1; }
+.lg-slow { position: fixed; inset: auto 0 12vh; z-index: 2501; margin: 0; text-align: center; color: #fff; visibility: hidden; animation: lgSlow 0s 6s forwards; }      /* over the logo (.lg-transition, 2500) */
+.lg-slow a { color: #9db5ff; }
+@keyframes lgSlow { to { visibility: visible; } }
 @media (max-width: 960px) { body.lg-welcome .auth-bg { transform-origin: 50% 40%; } }
 .st-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* the last step sent: the card and the name beside it leave together, the globe stays (then /welcome dives into it) */

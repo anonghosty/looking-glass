@@ -2,6 +2,16 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-31
+
+### Fixed
+- **Settings → Keys:** a good key of GreyNoise's free plan was refused.
+- Fields for a key or an API secret are no longer password fields.
+- A session tied to its computer was refused for up to 10 minutes after its network address changed.
+- The page right after signing in could stay black: after 6 seconds it now says "Still loading", with a link to the Overview.
+- LG Activity: a filter set or removed shows at once, before the new figures are in.
+- Publicly accessible / vulnerable services: with a report, family or issue ticked, its list kept counting the whole day. It now counts how many of the chosen hosts are in each other one too, as the map does for infections, and **Show their other reports** turns the bubbles to those.
+
 ## 2026-12-30
 
 ### After updating

@@ -58,7 +58,7 @@ sessions.path = os.path.join(tmp, "sessions.json")
 sessions.s.clear()
 audit.add = lambda *a, **k: None
 ANA, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-facets-analyst", "lg-check-facets"   # lg-test-<random>, once per run
-users.get = lambda n: {"status": "active", "role": "lg-facets-ana", "changed": 0} if n == ANA else saved["get"](n)
+users.get = lambda n: {"status": "active", "role": "lg-facets-ana", "changed": 0} if n == ANA else {"status": "active", "role": n[len(ANA) + 1:], "changed": 0} if n.startswith(ANA + "-") else saved["get"](n)
 roles.perms = lambda r: {"view", "unmasked", "export"} if r == "lg-facets-ana" else saved["perms"](r)
 H = {"User-Agent": UA}
 
@@ -195,6 +195,9 @@ try:
         return True
 
     SVC_SETS = [
+        {"service": {"HTTP"}},
+        {"service": {"RDP"}, "city": {"ACCRA"}, "severity": {"high", "medium"}},
+        {"family": {"Vulnerable"}, "issue": {"CVE-2024-0001"}, "city": {"TEMA", "KUMASI"}},
         {"severity": {"high"}},
         {"service": {"HTTP", "RDP"}, "city": {"ACCRA"}},
         {"tag": {"vulnerable", "ssl-freak"}, "port": {"443", "80"}, "protocol": {"tcp"}},
@@ -209,21 +212,48 @@ try:
         for name_, val in PLAIN.items():
             others = {k: v for k, v in flt.items() if FKEY[k] != name_}
             exp = collections.Counter(v for e in sday.events if s_pass(e, others) for v in set(val(e)))
+            if name_ in ("service", "family", "issue") and name_ in flt:       # ticked: how many of the chosen hosts are in each
+                chosen = {e["ip"] for e in sday.events if s_pass(e, flt)}
+                exp = {v: len({e["ip"] for e in sday.events if s_pass(e, others) and v in val(e)} & chosen) for v in exp}
             got = {r["value"]: r["count"] for r in fac.get(name_) or []}
             if got != dict(exp):
                 wrong.append(f"{name_}: got {got} want {dict(exp)}")
+        hosts_in = [n for n in ("service", "family", "issue") if n in flt]
         nm = ", ".join(f"{k}={'/'.join(sorted(v))}" for k, v in flt.items())
-        ok(f"{nm}: every list counted over the records matching the other filters", st == 200 and d.get("filtered") and not wrong, wrong[:2])
+        ok(f"{nm}: every list counted over the records matching the other filters, a ticked one by the hosts it shares", st == 200 and d.get("filtered") and not wrong, wrong[:2])
+        ok(f"{nm}: the answer names the lists that count hosts", d.get("by_host") == hosts_in, d.get("by_host"))
         off = []
         FILTER_OF = {"network": "asn"}
         for name_, rows in fac.items():
             f = FILTER_OF.get(name_, name_)
             others = [(k, v) for k, v in args if k != f]
-            for row in rows:
+            for row in rows if name_ not in hosts_in else []:
                 s2, tot = get("/api/svc/stats", others + [(f, str(row["value"]))])
                 if tot.get("total") != row["count"]:
                     off.append(f"{name_}={row.get('label') or row['value']!r}: {row['count']} shown, {tot.get('total')} found ({s2})")
         ok(f"{nm}: each row picked finds the records its count says", not off, off[:5])
+
+    # ------------------------------------------------------------------ 3. a ticked report, for every built-in role
+    print("3. A ticked report: the same counts for every role that opens the page, and nothing that names a host")
+    LISTS = ("service", "family", "issue")
+    pick = [("service", "HTTP"), ("family", "Accessible")]
+    _, mine = get("/api/svc/facets", pick)
+    counts = lambda d: {n: [(r["value"], r["count"]) for r in d["facets"][n]] for n in LISTS}      # noqa: E731
+    opens = []
+    for role in auth.DEFAULT_ROLES:
+        c2 = A.app.test_client()
+        c2.set_cookie("lg_session", sessions.create(f"{ANA}-{role}", "127.0.0.1", UA))
+        r = c2.get("/api/svc/facets", query_string=pick, headers=H)
+        if r.status_code != 200:
+            ok(f"{role}: refused, as without a tick", r.status_code == 403 and c2.get("/api/svc/facets", headers=H).status_code == 403, r.status_code)
+            continue
+        opens.append(role)
+        text = r.get_data(as_text=True)
+        ok(f"{role}: the counts an analyst gets", counts(r.json) == counts(mine) and r.json["by_host"] == ["service", "family"], counts(r.json))
+        hosts = {e["ip"] for e in sday.events} | {str(e["id"]) for e in sday.events} | {e["hostname"] for e in sday.events if e["hostname"]}
+        ok(f"{role}: no address, host name or record id anywhere in the answer", hosts and "192.0.2." not in text and not [h for h in hosts if h and h in text])
+        ok(f"{role}: a row has these four and no more", all(set(x) == {"value", "label", "count", "hosts"} for n in LISTS for x in r.json["facets"][n]))
+    ok("the analyst, the administrator and the external account open it", set(opens) >= {"analyst", "admin", "external"}, opens)
 finally:
     users.get, roles.perms, audit.add = saved["get"], saved["perms"], saved["add"]
     sessions.path = saved["spath"]

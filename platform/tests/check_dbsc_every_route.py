@@ -10,12 +10,14 @@ key registered through POST /api/dbsc/start, and then the session cookie used fr
 once together with the bound cookie, on every GET and POST (and every other method a route takes), with the route's
 parameters filled with made-up values and the page's form token sent along. Every answer must be 401 (or, on the few
 pages anyone may open, the same page a signed-out visitor gets), and no route's own code may run for the session.
+With the bound cookie the first answer is the same request once more (307) without that cookie, which is then the walk before it.
 The only exceptions are the two DBSC routes themselves and /logout.
 Each route's own code is replaced by a stand-in that records that it ran (and for whom) before any request is sent,
 so nothing is changed and nothing is looked up. The same walk from the device itself (both cookies, its own address)
 reaches the stand-ins: the gates, not a missing route, are what refuse the other address.
 Run: .venv/bin/python tests/check_dbsc_every_route.py"""
 import base64, json, os, re, secrets, sys, tempfile, time
+from urllib.parse import unquote
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
 import lg_inproc  # noqa: E402
@@ -157,6 +159,8 @@ try:
     SESSION = dev.get_cookie("lg_session").value
     BOUND = dev.get_cookie("lg_bound").value if dev.get_cookie("lg_bound") else ""
     ok("…and its bound cookie handed to the device", bool(BOUND))
+    with sessions.lock:
+        sessions.s[KEY]["dbsc"]["at"] -= dbsc.ARRIVING + 1       # the first moments after the key was stored are over
 
     print(f"The route table: {len(targets)} route and method pairs")
     ok("every route reached with made-up values for its parameters", not unfilled, "; ".join(unfilled[:8]))
@@ -172,7 +176,10 @@ try:
             if meth != "GET":
                 kw["json"] = {}
             resp = client.open(path, method=meth, **kw)
-            out[(meth, rule)] = (resp.status_code, any(signed for e, signed in RAN), bool(RAN))
+            again = (resp.status_code == 307 and unquote(resp.headers["Location"]) == path and client.get_cookie("lg_bound") is None)
+            if again:
+                client.set_cookie("lg_bound", BOUND)
+            out[(meth, rule)] = ("once more, without the cookie" if again else resp.status_code, any(signed for e, signed in RAN), bool(RAN))
         return out
 
     print("A signed-out visitor from the other address (what anyone gets)")
@@ -190,15 +197,15 @@ try:
             c.set_cookie("lg_bound", BOUND)
         return c
 
-    def judge(label, answers):
+    def judge(label, answers, refused=401):
         wrong, by_status = [], {}
         for (meth, rule), (status, signed, _ran) in sorted(answers.items(), key=lambda x: (x[0][1], x[0][0])):
             by_status.setdefault(status, []).append(f"{meth} {rule}")
             if signed:
                 wrong.append(f"{meth} {rule}: its code ran for the session")
-            elif status != 401 and status != anon[(meth, rule)][0]:
+            elif status != refused and status != anon[(meth, rule)][0]:
                 wrong.append(f"{meth} {rule}: {status} (a signed-out visitor: {anon[(meth, rule)][0]})")
-        for status in sorted(by_status):
+        for status in sorted(by_status, key=str):
             print(f"    {label}, answer {status} ({len(by_status[status])}): {', '.join(by_status[status])}")
         return wrong
 
@@ -209,8 +216,8 @@ try:
        not w1 and len(a1) >= 50, "; ".join(w1[:10]) or str(len(a1)))
     print("The session cookie with the bound cookie, from another address")
     a2 = walk(thief(True), FAR)
-    w2 = judge("both cookies", a2)
-    ok(f"every route ({len(a2)}): the same", not w2 and len(a2) >= 50, "; ".join(w2[:10]))
+    w2 = judge("both cookies", a2, "once more, without the cookie")
+    ok(f"every route ({len(a2)}): the cookie taken away and the request sent once more, which is the walk above; no route's code ran", not w2 and len(a2) >= 50, "; ".join(w2[:10]))
     ok("…the session itself is kept for its device (refused, not ended: the device may still confirm)", KEY in sessions.s)
 
     print("Control: the device itself, both cookies, its own address")

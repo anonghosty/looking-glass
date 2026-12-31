@@ -221,9 +221,9 @@ try:
         thief.set_cookie(SECURE, t.get_cookie(SECURE).value, secure=True)
         if bound is not None:
             thief.set_cookie("__Host-lg_bound", bound.value, secure=True)
-        st = via_proxy(thief, "GET", "/api/me", OTHER, VISITOR).status_code
-        ok("both cookies through the proxy from another address, writing the device's address: refused (401), the session kept",
-           st == 401 and k in sessions.s, str(st))
+        st = [via_proxy(thief, "GET", "/api/me", OTHER, VISITOR).status_code for _ in range(2)]
+        ok("both cookies through the proxy from another address, writing the device's address: once more without the bound one, then refused (401), the session kept",
+           st == [307, 401] and k in sessions.s, str(st))
 
     print("From this computer without the proxy's X-Forwarded-For")
     paths = set()

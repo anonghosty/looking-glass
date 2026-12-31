@@ -22,6 +22,8 @@
   <div class="lg-black" aria-hidden="true"></div>
   <p class="st-sr" role="status">Signed in. Opening Looking Glass.</p>
   <noscript><p class="lg-noscript">Signed in. <a href="{{ place or "/" }}">Continue</a></p></noscript>
+  {#- still here after 6 seconds (a script that never came, the next page not answering): never black without a word. No script needed (auth.css) -#}
+  <p class="lg-slow">Still loading. <a href="/">Go to the Overview</a></p>
   {#- welcome.js first: it clears an earlier page's "arriving" mark before loader.js reads it -#}
   <script src="{{ url_for('static', filename='js/welcome.js') }}"></script>
   <script src="{{ url_for('static', filename='js/auth-bg.js') }}"></script>

@@ -32,6 +32,7 @@
       <button type="button" data-view="ghana" aria-pressed="false">Regions</button>
     </div>
     <span class="stage-hint" id="stageHint">one bubble per service · click to analyse</span>
+    <button type="button" class="pill-btn" id="btnOthers" hidden>Show their other reports</button>
     <div class="region-notice" id="regionNotice" role="status" hidden><span></span><button type="button" class="pill-btn primary" id="regionNoticeBtn">Open Settings</button></div>
   </div>
   <div class="stage-legend" id="legend"></div>
@@ -118,7 +119,7 @@
         <label class="check-row issues-only"><input type="checkbox" id="fCross"> <span data-term="cross">Only hosts in several reports</span></label>
       </section>
       <section class="fg">
-        <h3 data-term="family">Report family</h3>
+        <h3 data-term="family">Report family <span class="muted" id="famCount"></span></h3>
         <div class="chips" id="fFamily"></div>
       </section>
       <section class="fg">

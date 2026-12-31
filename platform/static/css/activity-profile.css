@@ -11,6 +11,8 @@
 .lga-intel .lga-chips2 { margin-top: 8px; }
 .lga-intel > .lga-outs { grid-column: 1 / -1; }
 #pHost[aria-busy="true"] { opacity: .6; }      /* the profile from before, until the new one is read */
+#pane-activity { transition: opacity .15s ease; }
+#pane-activity[aria-busy="true"] { opacity: .6; }      /* a filter was pressed: the figures from before it, until the new ones are read */
 .lga-verdict { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .lga-big { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
 .lga-big b { font-size: 34px; font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
