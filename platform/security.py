@@ -195,6 +195,9 @@ def install(app, logger=None):
     # which stays the outermost wrapper (the method does not matter to it)
     import head_as_get
     head_as_get.install(app)
+    # too many requests from one address: refused before the app sees them; inside ProxyFix, so by the visitor's address
+    import abuse_gate
+    abuse_gate.install(app, hsts_value())
     import proxy_guard
     proxy_guard.install(app, switches.on("TRUST_PROXY"))
 
@@ -288,12 +291,14 @@ def install(app, logger=None):
         csp = CSP.format(nonce=getattr(g, "csp_nonce", ""))
         # one exception to "never framed": the Executive portal embedded in this site's own review page (combo_review.py),
         # framed by the same origin only; and the review page may frame this site, nothing else
-        embed = request.path == "/management" and request.args.get("embed") == "1"
+        # (a page only: the redirect to the sign-in is the same for every address, and so is a refusal without a sign-in)
+        doc = is_document(resp)
+        ours = doc and (resp.status_code < 400 or bool(getattr(g, "user", None)))
+        embed = ours and request.path == "/management" and request.args.get("embed") == "1"
         if embed:
             csp = csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-        if request.path.startswith("/review/"):
+        if ours and request.path.startswith("/review/"):
             csp = csp.replace("child-src blob:;", "child-src blob:; frame-src 'self';")
-        doc = is_document(resp)
         if doc:
             h.setdefault(csp_header, csp)
         h.setdefault("X-Content-Type-Options", "nosniff")

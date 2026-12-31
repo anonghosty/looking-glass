@@ -49,6 +49,11 @@
     $("itLoading")?.remove(); window.LGLoader?.ready();
     if (!r.ok) { main.append(el("p", "fd-empty", d.error || `Could not open Abused or Compromised (HTTP ${r.status})`)); return; }
     S = d; draw();
+    // come back to: the report that was open and its day (page-back.js); what was chosen or searched in it is chosen again
+    window.LGBack?.keep("report", () => ({ name: view.name, day: view.day }), (v) => {
+      if (!S.days.includes(v?.day) || !S.groups.some((gr) => gr.reports.some((x) => x.name === v.name))) return;
+      Object.assign(view, { name: v.name, day: v.day }); showView(false);
+    });
   }
 
   function draw() {
@@ -175,7 +180,7 @@
     const close = el("button", "pill-btn", "Close"); close.type = "button";
     close.addEventListener("click", () => { pane.hidden = true; pane.replaceChildren(); });
     right.append(sel, close); head.append(t, right); pane.append(head);
-    pane.append(el("p", "it-range", d.total ? `Records reported by Shadowserver on ${dayLabel(d.day)}, inside the constituency` : `No records for ${dayLabel(d.day)} with this selection`));
+    pane.append(el("p", "it-range", d.total ? `Records reported by Shadowserver on ${dayLabel(d.day)}, inside the constituency` : window.LGLoader.none(d.awaited, `No records for ${dayLabel(d.day)} with this selection`)));
     // which day the figures are of: the report's file date, and the days its records carry (count audit round 2)
     const dated = String((d.dated && d.dated.text) || "").trim();
     if (dated) pane.append(el("p", "it-range it-dated", dated));
@@ -288,7 +293,7 @@
     rh.append(acts); rec.append(rh);
     if (d.masked) rec.append(el("p", "drill-intro", "Accounts are masked (first letter and domain). “Show the accounts” shows them in full; that is written to the audit log."));
     if (d.masked_view) rec.append(el("p", "drill-intro", "Masked view: IP addresses are shown as host labels, networks by their alias, and host names, organisations, accounts and e-mail addresses are hidden."));
-    if (!d.rows.length) rec.append(el("p", "drill-empty", "No record on this day with this selection."));
+    if (!d.rows.length) rec.append(el("p", "drill-empty", window.LGLoader.none(d.awaited, "No record on this day with this selection.")));
     else rec.append(table(d));
     pane.append(rec);
     // an analyst code and finding from this view
@@ -374,20 +379,21 @@
     let box = document.querySelector(".it-host");
     if (box) box.remove();
     if (hostKey) { document.removeEventListener("keydown", hostKey); hostKey = null; }
-    box = el("aside", "it-host"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", `What ${ip} carries`);
-    const head = el("header"); head.append(el("b", null, ip));
-    const shut = () => { box.remove(); from?.focus(); if (hostKey === onKey) { document.removeEventListener("keydown", onKey); hostKey = null; } };
+    const back = el("div", "pop-back"), { head, x } = window.LGDialogs.head({ kind: "Host", title: ip, icon: "host" });
+    box = el("aside", "pop pop-m pop-in it-host"); box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", `What ${ip} carries`);
+    const shut = () => { window.LGDialogs.leave(box, back); from?.focus(); if (hostKey === onKey) { document.removeEventListener("keydown", onKey); hostKey = null; } };
     const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); shut(); } };
-    const x = el("button", "lg-btn sm", "Close"); x.type = "button"; x.addEventListener("click", shut);
-    head.append(x); box.append(head, el("div", "st-loading", "Following this host through the week's reports…"));
-    document.body.append(box); x.focus();
+    x.addEventListener("click", shut); back.addEventListener("click", shut);
+    const parts = el("div", "pop-body"); parts.append(el("div", "st-loading", "Following this host through the week's reports…")); box.append(head, parts);
+    window.scrollTo({ top: window.scrollY, behavior: "instant" });      // a glide to the records still under way ends here: the page behind the window stands still
+    window.LGDialogs.show(box, back); x.focus();
     document.addEventListener("keydown", onKey); hostKey = onKey;
     let r, d;
     window.LGLoader?.busy("Following this host through the week's reports");
     try { r = await postJSON("/api/intelligence/host", { ip }); d = await r.json().catch(() => ({})); }
-    catch (e) { window.LGLoader?.ready(); box.lastChild.replaceWith(el("p", "fd-empty", `Could not read it: ${window.LGLoader.errorText(e)}`)); return; }
+    catch (e) { window.LGLoader?.ready(); parts.replaceChildren(el("p", "fd-empty", `Could not read it: ${window.LGLoader.errorText(e)}`)); return; }
     window.LGLoader?.ready();
-    if (!r.ok) { box.lastChild.replaceWith(el("p", "fd-empty", d.error || `HTTP ${r.status}`)); return; }
+    if (!r.ok) { parts.replaceChildren(el("p", "fd-empty", d.error || `HTTP ${r.status}`)); return; }
     const body = el("div", "it-hbody");
     body.append(el("h4", null, "In the Intelligence reports this week"));
     if (!d.intelligence.length) body.append(el("p", "fd-empty", "In none (inside the constituency)."));
@@ -403,7 +409,7 @@
     if (svc.length) body.append(el("p", null, `Services reports: ${svc.map((s) => s.title || s.report).join(", ")}`));
     if ((d.issues || []).length) body.append(el("p", null, `CVEs and issues: ${d.issues.map((i) => i.name).join(", ")}`));
     if ((d.infections || []).length) body.append(el("p", null, `In the network communications reports as: ${d.infections.map((i) => i.name).join(", ")}`));
-    box.lastChild.replaceWith(body);
+    parts.replaceChildren(body);
   }
 
   // ------------------------------------------------------------------ an analyst code and finding from the view

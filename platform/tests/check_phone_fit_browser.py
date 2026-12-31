@@ -12,6 +12,7 @@ browser (touch; its viewport grows to the content, so the checks compare with th
   edge (the card cuts it off);
 - an Audit check with a long made-up code: the page stays the device's width;
 - Settings, Update with a command to run on the server: no text under another text or box, the whole command in sight;
+- Settings as the app gives it: the offer of the tour ("New here?") stands above the bar with Apply, on one line or several;
 - desktop: the same pages fit as before;
 - the real pages: every page that loads settings.css, as the app gives it to each role that may open it (page_render.py:
   made-up accounts, no database), at 375 and 768 px: every control of the header, asked for by its name, is in the
@@ -21,7 +22,7 @@ browser (touch; its viewport grows to the content, so the checks compare with th
 - the Combinations page on a phone, on made-up answers: a selection with its analysis is no wider than the window,
   and the list across reports names each report by its title;
 - the tables whose last column is kept in view (.keep-last), filled (narrow_pages_data.py), at 390 px: that column covers no
-  cell's words for good, and in the tables of the accounts, the locks and the settings (.dz-table), whose rows are cards, nothing is hidden sideways;
+  cell's words for good, and in the tables of the accounts, the locks, the settings (.dz-table) and the code check, whose rows are cards, nothing is hidden sideways;
 - the map with a library that neither comes nor fails: 30 s after the start the page can be left; with the
   library's style file held it is painted all the same, and the map waits for the file; the Overview of each
   role while a script that every page has never comes: the link opens Your account, which does without.
@@ -42,7 +43,7 @@ PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLAT)
 import unit_check  # noqa: E402
 from narrow_pages_data import made_up  # noqa: E402
-from sees_letters import LETTERS, letters  # noqa: E402
+from sees_letters import LETTERS, NOT_LOOSE, Kept, Loose, letters  # noqa: E402
 PLATFORM_PY = os.environ.get("LG_PLATFORM_PY") or sys.executable      # the app runs in it; this file may run in the test tools'
 try:
     from playwright.sync_api import sync_playwright
@@ -194,8 +195,8 @@ OVERLAP = """(sel) => { const card = document.querySelector(sel), out = [];
 STATIC_FILES = {"/" + os.path.relpath(os.path.join(d, f), PLAT).replace(os.sep, "/"): os.path.join(d, f)
                 for d, _dirs, files in os.walk(os.path.join(PLAT, "static")) for f in files}
 TYPES = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png"}
-# the header's own scripts: the bell, the Tutorial button, the menus and hover labels, and the arrival's cover
-HEADER_JS = {"arrive-fade.js", "loader.js", "lg-copy.js", "header-tips.js", "notifications.js", "tour.js"}
+# the header's own scripts: the bell, the Tutorial button, the menus and hover labels, the arrival's cover, the one that takes the Back button out of the header, and the Glossary's, which finds it a place
+HEADER_JS = {"arrive-fade.js", "loader.js", "lg-copy.js", "header-tips.js", "notifications.js", "tour.js", "page-back.js", "glossary-window.js"}
 # a notification with long words, one of them without a place to break
 NOTE = {"id": "made-up", "number": "F-0001", "case": False, "waiting": False, "network": "Example Network with a long made-up name", "by": "Check Manager",
         "title": "A made-up finding with a title as long as a real one, " + "example" * 12 + ".example.org", "when": "2026-12-20 09:14 UTC", "status_label": "Back with the researcher",
@@ -477,7 +478,7 @@ KEPT = """() => [...document.querySelectorAll(".keep-last")].filter((t) => t.che
       if (at.some((x) => x.width > room + 1) || first && at.some((x) => x.right > q.left + 1)) wrong.push(c.textContent.trim().slice(0, 40));
       first = false; } }
   return { name, rows: rows.length, kept, hidden: f.scrollWidth - f.clientWidth, wrong }; })"""
-KEPT_PAGES = ("admin.html", "definitions.html", "unusual.html", "account.html", "settings.html", "security.html", "intelligence.html")
+KEPT_PAGES = ("admin.html", "activity.html", "definitions.html", "unusual.html", "account.html", "settings.html", "security.html", "intelligence.html")
 KEPT_TABS = "main [role=tab], .st-tabs button"
 SCRIPTS_KEEP = {"st-table", "ci-table", "it-table"}      # those the scripts build: passkeys, Code check, a report of Intelligence
 
@@ -512,7 +513,7 @@ def kept_rows(b, origin, own):
                     seen[t["name"]] = t
         pg.close()
     ctx.close()
-    marked, cards = set(), {"usersTable", "locksTable", "triedTable", "decoyTable"}
+    marked, cards = set(), {"usersTable", "locksTable", "triedTable", "decoyTable", "ci-table"}
     for f in os.listdir(os.path.join(PLAT, "templates")):
         with open(os.path.join(PLAT, "templates", f), encoding="utf-8") as fh:
             for box, tag in re.findall(r'(\bdz-table\b[^>]*>)?<table([^>]*\bkeep-last\b[^>]*)>', fh.read()):
@@ -525,14 +526,62 @@ def kept_rows(b, origin, own):
         got = seen.get(name)
         ok(f"{name}, at 390 px: no kept column covers the words of a cell", got and not got["wrong"], got)
     wide = {n: seen.get(n) for n in sorted(cards) if n not in seen or seen[n]["kept"] or seen[n]["hidden"] > 1}
-    ok("the tables of the accounts, the locks and the settings, at 390 px: a row is a card, nothing hidden sideways", not wide, wide)
+    ok("the tables of the accounts, the locks, the settings and the code check, at 390 px: a row is a card, nothing hidden sideways", not wide, wide)
+
+
+def incident_rows(b, origin, own):
+    """Incident assessment, a made-up case assessed: tiles, figures, the choice and every button inside the screen; an entry is a card on a phone."""
+    print("\n== Incident assessment, a case assessed")
+    for w, h, cards in ((375, 812, True), (768, 1024, False)):
+        ctx = b.new_context(viewport={"width": w, "height": h}, is_mobile=True, has_touch=True, reduced_motion="reduce")
+        ctx.add_init_script(f"window.__lgVW = {w};")
+        ctx.route("**/api/**", filled(own))
+        pg = ctx.new_page()
+        pg.goto(f"{origin}/filled/incident.html", wait_until="networkidle")
+        pg.evaluate("() => document.getElementById('incForm').requestSubmit()")
+        pg.wait_for_selector("#incPanel tbody tr", timeout=8000)
+        out = pg.evaluate(OUTSIDE, "main button, main input, .inc-tile, .inc-fig, #incTime svg")
+        ok(f"at {w} px: every tile, figure, field and button inside the screen, the page the device's width", not out and pg.evaluate("document.documentElement.scrollWidth") <= w, out)
+        ok(f"at {w} px: an entry is {'a card' if cards else 'a row'}", pg.evaluate("() => Boolean(document.querySelector('#incPanel table.row-cards'))") == cards)
+        ctx.close()
+
+
+# the bar with Apply and the offer of the tour: the bar's height, the room between the two, and what lies over the middle of a part of the bar
+FOOT = """() => { const bar = document.getElementById("applyBar"), b = bar.getBoundingClientRect(), o = document.querySelector(".lg-tour-offer").getBoundingClientRect();
+  const over = [...bar.querySelectorAll("b, span, button")].filter((e) => e.checkVisibility() && e.textContent).flatMap((e) => { const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return e.contains(at) ? [] : [`${e.id}: ${at?.className || at?.tagName}`]; });
+  return { bar: b.height, room: Math.round((b.height ? b.top : innerHeight) - o.bottom), top: o.top, over }; }"""
+CHANGED = """() => { document.getElementById("revert").hidden = false; document.getElementById("applyState").textContent = "Unsaved changes";
+  document.getElementById("applyDetail").textContent = "Apply to use: " + "Example Telecommunications Company Limited, ".repeat(4); }"""
+
+
+def offer_rows(b, origin, own):
+    """Settings on a first visit: "New here?" stands above the bar with Apply while that bar shows, else at the foot of the page."""
+    print("\n== Settings, the offer of the tour and the bar with Apply")
+    for w, h in ((1280, 900), (768, 1024), (375, 812)):
+        ctx = b.new_context(viewport={"width": w, "height": h}, is_mobile=w < 1000, has_touch=w < 1000, reduced_motion="reduce")
+        ctx.route("**/api/**", filled({**own, "/api/tour": {"pages": [], "never": False}}))
+        ctx.route(f"{origin}/settings", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=PAGES["/filled/settings.html"]))      # at its own address: the tour goes by it
+        pg = ctx.new_page()
+        pg.goto(f"{origin}/settings", wait_until="networkidle")
+        pg.wait_for_selector(".lg-tour-offer", timeout=25000)
+        got = pg.evaluate(FOOT)
+        ok(f"at {w} px: the offer stands above the bar, nothing over its words and buttons", got["bar"] > 0 and got["room"] == 20 and got["top"] >= 0 and not got["over"], got)
+        pg.evaluate(CHANGED)
+        more = pg.evaluate(FOOT)
+        ok(f"at {w} px: ...also with a change to apply, the bar taller", more["bar"] > got["bar"] and more["room"] == 20 and more["top"] >= 0 and not more["over"], more)
+        pg.evaluate("() => document.querySelector('[data-st-tab=\"workers\"]').click()")
+        away = pg.evaluate(FOOT)
+        ok(f"at {w} px: on a tab without the bar the offer is at the foot of the page", away["bar"] == 0 and away["room"] == 20, away)
+        ctx.close()
 
 
 def held_rows(b, origin):
     """The map while its libraries neither come nor fail: the connection is held, nothing is answered."""
     print("\n== the map, a library that neither comes nor fails, 390x844")
     ctx = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce")
-    ctx.route(lambda url: not url.startswith(origin), lambda route: None if route.request.resource_type == "script" else route.abort())
+    kept = Kept()
+    ctx.route(lambda url: not url.startswith(origin), lambda route: kept.hold(route) if route.request.resource_type == "script" else route.abort())
     ctx.route("**/api/**", answers())
     pg = ctx.new_page()
     pg.goto(origin + "/filled/index.html", wait_until="commit")
@@ -544,7 +593,7 @@ def held_rows(b, origin):
         out.click()
         pg.wait_for_url(origin + "/", timeout=5000)
     ok("...and it leads to the Overview", pg.url == origin + "/", pg.url)
-    ctx.close()
+    kept.close(ctx)
 
 
 # before any script of the page: made-up libraries. The map notes what it finds of the style file when it is built, and ends there
@@ -562,12 +611,12 @@ def held_style_rows(b, origin):
     # the made-up file is not the one the page's integrity names: taken out here, the link's place and media stay
     page = re.sub(r'(<link [^>]*href=")https://api\.mapbox\.com/[^"]+("[^>]*?) integrity="[^"]+"', r"\1/made-up.css\2", page)
     for end in ("never", "comes", "fails"):
-        held = []
+        held = Kept()
         ctx = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce")
         ctx.add_init_script(MADE_MAP)
         ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
         ctx.route("**/api/**", answers())
-        ctx.route("**/made-up.css", kept_in(held))
+        ctx.route("**/made-up.css", held.hold)
         # the page's own later style says the same thing: it comes after the library's, so it must win
         ctx.route(origin + "/network-communications", page_of(page.replace("</head>", "<style>:root { --who: page; }</style></head>")))
         pg = ctx.new_page()
@@ -576,9 +625,9 @@ def held_style_rows(b, origin):
         seen = pg.evaluate("[performance.getEntriesByName('first-paint').length, document.readyState !== 'loading', window.__built]")
         ok(f"{end}: 3 s after the start the page is painted and read to its end, the map not built", len(held) == 1 and seen == [1, True, []], [len(held), seen])
         if held and end == "comes":
-            held[0].fulfill(status=200, content_type="text/css", headers={"Access-Control-Allow-Origin": "*"}, body=":root { --who: library; --lib: 1; }")
+            held.pop().fulfill(status=200, content_type="text/css", headers={"Access-Control-Allow-Origin": "*"}, body=":root { --who: library; --lib: 1; }")
         elif held and end == "fails":
-            held[0].abort()
+            held.pop().abort()
         pg.wait_for_timeout(7000 if end == "never" else 1500)
         built, box = pg.evaluate("window.__built"), pg.locator(".map-missing h1")
         if end == "never":
@@ -589,12 +638,7 @@ def held_style_rows(b, origin):
             want = [[["all", "page"]], "1", 0] if end == "comes" else [[["print", "page"]], "", 0]
             ok(f"{end}: the map is built then, once; " + ("the file is on, and the page's own style still wins over it" if end == "comes" else "without the file, as before"),
                [built, lib, box.count()] == want, [built, lib, box.count()])
-        ctx.close()
-
-
-def kept_in(held):
-    """Keeps each request in the list, unanswered."""
-    return lambda route: held.append(route)
+        held.close(ctx)
 
 
 def page_of(body):
@@ -612,24 +656,25 @@ def held_overview_rows(b, origin, app):
         for held in ("lg-copy.js", "loader.js"):              # in the header, and after the page's last line
             ctx = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce")
             ctx.route("**/api/**", answers())
-            ctx.route(f"**/static/js/{held}*", lambda route: None)
+            kept = Kept()
+            ctx.route(f"**/static/js/{held}*", kept.hold)
             for path, name in (("/", "overview.html"), ("/account", "account.html")):
                 ctx.route(origin + path, page_of(html.get((name, role), "")))
             pg = ctx.new_page()
             pg.goto(origin + "/", wait_until="commit")
-            opened.append((f"{role}, {held}", ctx, pg))
+            opened.append((f"{role}, {held}", ctx, pg, kept))
     opened[-1][2].wait_for_timeout(30000)
-    for who, _ctx, pg in opened:
+    for who, _ctx, pg, _kept in opened:
         out = pg.locator("#lgTransition a")
         said = [pg.evaluate("document.readyState"), out.count() and out.inner_text()]
         ok(f"{who}: 30 s after the start the one link says 'Go to Your account'", said == ["loading", "Go to Your account"], said)
         if out.count():
             out.click(no_wait_after=True)
     opened[-1][2].wait_for_timeout(15000)
-    for who, ctx, pg in opened:
+    for who, ctx, pg, kept in opened:
         there = [pg.url.removeprefix(origin), pg.locator("#pkCard").is_visible(), pg.locator("#lgTransition.on").count(), pg.locator("header.hud a[href='/']").count() > 0]
         ok(f"{who}: ...and Your account opens without that script, the loading screen gone", there == ["/account", True, 0, True], there)
-        ctx.close()
+        kept.close(ctx)
 
 
 def main():
@@ -640,6 +685,7 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     origin = f"http://127.0.0.1:{srv.server_address[1]}"
+    loose = Loose()
     try:
         with sync_playwright() as p:
             b = p.chromium.launch()
@@ -686,12 +732,15 @@ def main():
             combination_rows(b, origin, app)
             step3_rows(b, origin, app)
             kept_rows(b, origin, full.get("answers", {}))
+            incident_rows(b, origin, full.get("answers", {}))
+            offer_rows(b, origin, full.get("answers", {}))
             held_rows(b, origin)
             held_style_rows(b, origin)
             held_overview_rows(b, origin, app)
             b.close()
     finally:
         srv.shutdown()
+    ok(NOT_LOOSE, not loose.all(), loose.said)
     print(f"\n{checks - len(fails)}/{checks} passed")
     sys.exit(1 if fails else 0)
 

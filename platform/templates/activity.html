@@ -1,0 +1,138 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="csrf-token" content="{{ lg_csrf }}">
+  <meta name="referrer" content="same-origin">
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
+  <title>Looking Glass · LG Activity</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
+  <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/audit.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/motion.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/activity.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/activity-profile.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/source-keys.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/visitor-report.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/admin-visitors.css') }}" rel="stylesheet">
+</head>
+{#- the route opens this page for administrators and the auditor alone (activity.py); data-perms only leaves out what the server
+    would refuse; data-session: which of the open sessions is this one, by the id auth.py's list of sessions gives it, never the key.
+    data-lg-hold-arrival: the loading screen stays until the first answer is drawn (loader.js) -#}
+<body class="settings-page admin-page audit-page lga-page" data-perms="{{ lg_perms|join(',') }}"{% if "users" in lg_perms %} data-session="{{ (g.user.key or '')[:16] }}"{% endif %} data-lg-hold-arrival
+  data-world="{{ url_for('static', filename='data/world-outline.json') }}" data-regions="{{ url_for('static', filename='data/adm1/') }}">
+  <svg class="lga-defs" aria-hidden="true"><defs><pattern id="lgaHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="rgba(255,255,255,.03)"/><rect width="2.5" height="6" fill="rgba(255,255,255,.16)"/></pattern></defs></svg>
+  <header class="hud">
+    <div class="hud-left">
+      <img class="brand-mark" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="32" height="32">
+      <div class="brand"><div class="brand-title">Looking Glass</div><div class="brand-sub"><span>LG Activity · signed in as {{ lg_name }} ({{ lg_role_name }})</span></div></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="hud-right">
+      <div class="level"><span class="kpi-label">Threat level</span><div class="level-row"><div class="level-bar" id="levelBar" role="img" aria-label="Threat level: not known yet"><i></i><i></i><i></i><i></i><i></i></div></div></div>
+      <div class="clocks">
+        <span class="kpi-label">Data as of (UTC)</span><span class="clock-time" id="clkData">---------- --:--:--</span>
+        <span class="kpi-label now-clock">Current time (UTC)</span><span class="clock-time now-clock" id="clkNow">---------- --:--:--</span>
+      </div>
+      <select class="speed lg-enhance" id="lgxPeriod" aria-label="Period"></select>
+      {% set nav_here = "activity" %}{% set nav_go = false %}{% include "_page_nav.html" %}
+    </div>
+  </header>
+  <main class="st-main au-main">
+    <section class="lgx-panel" aria-label="Views and filters">
+      <div class="au-tabs" role="tablist" aria-label="LG Activity" id="tabs">
+        {% for key, name, icon in [("activity", "Activity", "M3 12h4l3-8 4 16 3-8h4"), ("locked", "Access locks", "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 14.5v2.5"), ("abuse", "Abuse protection", "M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6zM9 12l2.2 2.2L15.4 10"), ("sources", "External sources", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18")] -%}
+        <button type="button" class="vw" role="tab" id="tab-{{ key }}" data-tab="{{ key }}" aria-controls="pane-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}"{% if not loop.first %} tabindex="-1"{% endif %}><span class="vw-ic" aria-hidden="true"><svg class="vw-svg" viewBox="0 0 24 24"><path d="{{ icon }}"/></svg></span><span class="vw-t"><small>{{ name }}</small><i id="s-{{ key }}"></i></span><b id="n-{{ key }}"></b><span class="vw-go" aria-hidden="true">›</span></button>
+        {% endfor -%}
+      </div>
+      <div class="lgx-bar" id="lgxBar" role="group" aria-label="Filters"></div>
+      <div class="lga-chips" id="chips" role="group" aria-label="Current choice" hidden></div>
+    </section>
+    <section class="lgx-head" aria-labelledby="lgaH1">
+      <div><span class="lga-eyebrow" id="lgxEye">LG Activity</span><h1 id="lgaH1">Reading the events…</h1></div>
+      <div class="lga-backrow"><button type="button" class="pill-btn" id="choiceBack" hidden>← Back</button></div>
+    </section>
+    <div class="st-banner" id="banner" role="status" hidden></div>
+    <p class="lga-note1" id="lgaNote" role="status" hidden></p>
+    <p class="st-sr" id="lgaSaid" role="status"></p>
+
+    <div class="lga-pane" id="pane-activity" role="tabpanel" aria-labelledby="tab-activity">
+      <section class="st-card" id="pNumbers" aria-label="Key metrics"><div class="st-loading">Reading the events…</div></section>
+      <section class="st-card" id="pNames" aria-label="Classification of source hosts"></section>
+      <div class="lga-hero">
+        <section class="st-card" id="pStory" aria-label="Attack stories"></section>
+        <section class="st-card" id="pSuccess" aria-label="Impact assessment"></section>
+      </div>
+      <section class="st-card" id="pTime" aria-label="Activity timeline"></section>
+      <section class="st-card" id="pMap" aria-label="Origin of hostile activity"></section>
+      <div class="au-grid2 lga-side2">
+        <section class="st-card" id="pRank" aria-label="Top sources"></section>
+        <section class="st-card" id="pHeat" aria-label="Activity heatmap"></section>
+      </div>
+      <section class="st-card" id="pPatterns" aria-label="Attack patterns"></section>
+      <section class="st-card" id="pHosts" aria-label="Source hosts"></section>
+      <section class="st-card" id="pHost" aria-label="Host profile"></section>
+      <section class="st-card" id="pInside" aria-label="Correlated configuration changes"></section>
+      <section class="st-card" id="pLog" aria-label="Event log"></section>
+      <section class="st-card" id="pHealth" aria-label="Data sources"></section>
+      <p class="lga-foot"><b>Evidential value:</b> that something was asked of this server at a time, and what was answered, as far as its logs reach. It cannot prove who was behind an address, or what happened while there was no log.</p>
+    </div>
+    <div class="lga-pane" id="pane-locked" role="tabpanel" aria-labelledby="tab-locked" hidden>
+      <section class="st-card" id="pLocked">
+        <div class="lga-acts"><button type="button" class="pill-btn" id="locksRefresh">Refresh</button></div>
+        {% include "_locked_signins.html" %}
+        {% include "_locked_visitors.html" %}
+        {% include "_decoy_names.html" %}
+        {% include "_visitors.html" %}
+      </section>
+    </div>
+    {#- outside the view, whose parts move when they come up (activity.css, lgaUp): the bar stands still -#}
+    {% if "users" in lg_perms and "settings" in lg_perms %}<div class="st-apply avl-bar" id="lkBar" role="group" aria-label="Chosen addresses" hidden>
+      <label><input type="checkbox" autocomplete="off" id="lkNone" checked aria-label="Clear the choice"><b id="lkCount"></b></label>
+      <button type="button" class="lg-btn primary" id="lkGo" data-k="lk unlock"></button>
+    </div>{% endif %}
+    <div class="lga-pane" id="pane-abuse" role="tabpanel" aria-labelledby="tab-abuse" hidden><section class="st-card" id="pAbuse"></section></div>
+    <div class="lga-pane" id="pane-sources" role="tabpanel" aria-labelledby="tab-sources" hidden><section class="st-card" id="pSources"></section></div>
+  </main>
+
+  <div class="pop-back modal-scrim" id="scrim" hidden></div>
+  <section class="modal insight pop" id="insight" role="dialog" aria-modal="true" aria-labelledby="iTitle" tabindex="-1" hidden>
+    <header class="m-head">
+      <span class="pop-ic" data-ic="activity"></span>
+      <div class="m-title"><div class="m-kicker" id="iKind"></div><h2 id="iTitle"></h2><div class="m-badges" id="iBadges"></div></div>
+      <button type="button" class="icon-btn" id="btnInsightClose" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
+    </header>
+    <div class="i-body pop-body" id="iBody"></div>
+    <footer class="m-foot"><button type="button" class="pill-btn is-back" id="iBack" hidden>← Back</button></footer>
+  </section>
+
+  <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/row-cards.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/hud-fit.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/motion.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/map-move.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/mp-cards.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/activity-profile-kit.js') }}"></script>
+  {#- the page: what all parts share, the choice and the questions, then one script for each part -#}
+  {% for name in ["base", "windows", "shell", "header", "views", "figures", "names", "drill", "cases", "stories", "impact", "timeline", "geo", "map-draw", "map-flow", "map", "place", "charts", "pattern-print", "patterns", "hosts", "log",
+                  "cve", "sources", "profile", "pattern", "locks", "abuse"] -%}
+  <script src="{{ url_for('static', filename='js/activity-' ~ name ~ '.js') }}"></script>
+  {% endfor -%}
+  <script src="{{ url_for('static', filename='js/outside-sources.js') }}"></script>
+  {% if "settings" in lg_perms %}<script src="{{ url_for('static', filename='js/source-keys.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/people-pick.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/visitor-report.js') }}"></script>{% endif %}
+  {% if "users" in lg_perms %}<script src="{{ url_for('static', filename='js/admin-locks.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/admin-decoys.js') }}"></script>{% endif %}
+  <script src="{{ url_for('static', filename='js/admin-visitors.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/visitors-audit.js') }}"></script>
+</body>
+</html>

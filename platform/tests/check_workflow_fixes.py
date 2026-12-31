@@ -198,16 +198,16 @@ try:
     csrf = sessions.s[auth._h(token)]["csrf"]
     c = A.app.test_client(); c.set_cookie("lg_session", token)
     H = {"User-Agent": "lg-check-workflow", "X-CSRF-Token": csrf}
-    r = c.post(f"/api/admin/users/{ADMIN}", json={"action": "approve", "role": "external"}, headers=H)
+    r = c.post("/api/admin/users/change", json={"name": ADMIN, "action": "approve", "role": "external"}, headers=H)
     ok("the only administrator cannot be 'approved' as an external", r.status_code == 400 and users.get(ADMIN)["role"] == "admin",
        f"{r.status_code} {(r.json or {}).get('error', '')}")
-    r = c.post(f"/api/admin/users/{WAITING}", json={"action": "approve", "role": "analyst"}, headers=H)
+    r = c.post("/api/admin/users/change", json={"name": WAITING, "action": "approve", "role": "analyst"}, headers=H)
     ok("an account waiting for approval is approved with its role", r.status_code == 200 and users.get(WAITING)["status"] == "active"
        and users.get(WAITING)["role"] == "analyst", f"{r.status_code} {(r.json or {}).get('error', '')}")
-    r = c.post(f"/api/admin/users/{WAITING}", json={"action": "approve", "role": "admin"}, headers=H)
+    r = c.post("/api/admin/users/change", json={"name": WAITING, "action": "approve", "role": "admin"}, headers=H)
     ok("…approving it again (an active account) is refused: roles change with Role", r.status_code == 400
        and users.get(WAITING)["role"] == "analyst", str(r.status_code))
-    r = c.post(f"/api/admin/users/{ADMIN}", json={"action": "role", "role": "external"}, headers=H)
+    r = c.post("/api/admin/users/change", json={"name": ADMIN, "action": "role", "role": "external"}, headers=H)
     ok("…and Role still keeps the last administrator", r.status_code == 400 and users.get(ADMIN)["role"] == "admin", str(r.status_code))
 
     print("4. /register: every e-mail domain look-up counts")
@@ -241,7 +241,10 @@ try:
         # sections 5 and 6 run the pages' own scripts under Node: a maintainer's part (tests/page_harness.py)
         PH.no_node(ok, "node runs the advisory and Users pages")
     else:
-        R = advisory_switching(PH, page("LG_ADVISORY_JS", "advisory.js"))
+        # the text buttons are a script of their own since p8r (2026-12-29); both run here in the page's order
+        order = re.findall(r"filename='js/(text-tools|advisory)\.js'", open(os.path.join(PH.PF, "templates", "advisory.html"), encoding="utf-8").read())
+        ok("the advisory page loads its text buttons (text-tools.js) before its own script", order == ["text-tools", "advisory"], str(order))
+        R = advisory_switching(PH, PH.page_src("text-tools.js") + page("LG_ADVISORY_JS", "advisory.js"))
         ok("the advisory page runs (node, made-up organisations)", bool(R) and not R.get("errs") and not R.get("fatal"), str(R)[:400])
         ok("an organisation's data that arrives after another was picked is dropped", R.get("shown") == ["Org B"], str(R.get("shown")))
         ok("the organisation cannot be switched while a save is under way (the menu goes back, nothing is read)",

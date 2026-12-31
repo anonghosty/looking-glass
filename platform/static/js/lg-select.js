@@ -9,6 +9,7 @@
   "use strict";
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   let open = null;                                   // the list that is open
+  let byTouch = false;                               // the last press was a finger or a pen, not the mouse
 
   function label(sel) {
     const o = sel.options[sel.selectedIndex];
@@ -54,7 +55,20 @@
     sync(sel); close(true);
   }
 
-  function openList(sel) {
+  // under the button (or above when there is no room), at least as wide as the button. Opened by touch, the list stays
+  // inside what the keyboard leaves in view (visualViewport)
+  function place() {
+    const { sel, pop, touch } = open, r = sel._lgs.btn.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+    const seen = touch ? window.visualViewport : null, top = seen ? seen.offsetTop : 0, vh = seen ? top + seen.height : window.innerHeight;
+    pop.style.minWidth = `${Math.max(r.width, 200)}px`;
+    if (seen) pop.style.maxHeight = `${Math.min(340, seen.height - 16)}px`;
+    const pw = pop.offsetWidth, ph = Math.min(pop.offsetHeight, 340);
+    const below = vh - r.bottom > ph + 12 || r.top - top < ph + 12, y = below ? r.bottom + 6 : r.top - ph - 6;
+    pop.style.left = `${Math.max(8, Math.min(r.left, vw - pw - 8))}px`;
+    pop.style.top = `${seen ? Math.max(top + 8, Math.min(y, vh - ph - 8)) : y}px`;
+  }
+
+  function openList(sel, touch = false) {
     if (open && open.sel === sel) { close(true); return; }
     close(false);
     const ui = sel._lgs, opts = [...sel.options];
@@ -78,18 +92,12 @@
     };
     draw("");
     (sel.closest("dialog[open]") || document.body).append(pop);      // under a window opened with showModal the page takes no click or key
-    // place it under the button (or above when there is no room), at least as wide as the button
-    const r = ui.btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
-    pop.style.minWidth = `${Math.max(r.width, 200)}px`;
-    const pw = pop.offsetWidth, ph = Math.min(pop.offsetHeight, 340);
-    const below = vh - r.bottom > ph + 12 || r.top < ph + 12;
-    pop.style.left = `${Math.max(8, Math.min(r.left, vw - pw - 8))}px`;
-    pop.style.top = below ? `${r.bottom + 6}px` : `${r.top - ph - 6}px`;
+    open = { sel, pop, touch, width: document.documentElement.clientWidth, outside: false };
+    place();
     ui.btn.setAttribute("aria-expanded", "true"); ui.wrap.classList.add("open");
-    open = { sel, pop };
     const current = items.find((b) => b.classList.contains("on")) || items[0];
     current?.scrollIntoView({ block: "nearest" });
-    (search || current)?.focus();
+    (touch ? current : search || current)?.focus();     // a cursor in the search would open the touch keyboard at once
     const move = (d) => {
       const i = items.indexOf(document.activeElement);
       const n = i < 0 ? (d > 0 ? 0 : items.length - 1) : Math.max(0, Math.min(items.length - 1, i + d));
@@ -130,7 +138,7 @@
     wrap.append(btn, sel);
     sel.classList.add("lgs-native"); sel.tabIndex = -1; sel.setAttribute("aria-hidden", "true");
     sel._lgs = { wrap, btn, value };
-    btn.addEventListener("click", () => openList(sel));
+    btn.addEventListener("click", () => openList(sel, byTouch));
     btn.addEventListener("keydown", (e) => { if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openList(sel); } });
     sel.addEventListener("change", () => sync(sel));
     // code that focuses the select (a picker asking for a choice) reaches the visible button
@@ -149,8 +157,18 @@
     if (root.matches?.("select.lg-enhance")) enhance(root);
   }
   document.addEventListener("click", (e) => { if (open && !open.pop.contains(e.target) && !open.sel._lgs.wrap.contains(e.target)) close(false); }, true);
-  window.addEventListener("resize", () => close(false));
-  document.addEventListener("scroll", (e) => { if (open && !open.pop.contains(e.target)) close(false); }, true);
+  document.addEventListener("pointerdown", (e) => {
+    byTouch = e.pointerType === "touch" || e.pointerType === "pen";
+    if (open) open.outside = !open.pop.contains(e.target);
+  }, true);
+  // a touch keyboard that opens or closes makes the window lower or higher and moves the page: the list is placed anew.
+  // Anything else closes it: a turned device, the page moved by a finger, every resize or scroll with a mouse
+  const moved = () => {
+    if (open?.touch && !open.outside && open.width === document.documentElement.clientWidth) place(); else close(false);
+  };
+  window.addEventListener("resize", moved);
+  document.addEventListener("scroll", (e) => { if (open && !open.pop.contains(e.target)) moved(); }, true);
+  for (const what of ["resize", "scroll"]) window.visualViewport?.addEventListener(what, () => { if (open?.touch) moved(); });
   const start = () => {
     scan(document);
     new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) scan(n); })

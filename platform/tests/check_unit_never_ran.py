@@ -49,13 +49,13 @@ try:
              "ignore_errors=no ; start_time=[Wed 2026-12-16 04:00:01 UTC] ; stop_time=[Wed 2026-12-16 04:00:02 UTC] ; " \
              "pid=4242 ; code=exited ; status=1 }"
 
-    def health(props, line=""):
+    def health(props, line="", unit="lg-x-unusual.service"):
         base = {"LoadState": "loaded", "ActiveState": "inactive", "SubState": "dead", "Result": "success",
                 "NRestarts": "0", "ConditionResult": "no", "ConditionTimestampMonotonic": "0", "ExecCondition": NEVER_EC}
         base.update(props)
         open(show, "w").write("".join(f"{k}={v}\n" for k, v in base.items()))
         open(journal, "w").write(("Looking Glass not started: HIGH: platform/evil.py: a symbolic link (made up)\n" if line else ""))
-        return SU.unit_health("lg-x-unusual.service")
+        return SU.unit_health(unit)
 
     lv, w = health({})
     ok("never ran (no condition time, ExecCondition pid=0 and start_time n/a, Result success, no journal line): a note",
@@ -65,6 +65,8 @@ try:
     lv, w = health({}, line=True)
     ok("refused, the checker's line in the journal: ERROR with the line", lv == "ERROR" and "skipped due to exec condition"
        in w and "platform/evil.py" in w, (lv, w))
+    lv, w = health({"ExecCondition": RAN_EC}, line=True, unit="lg-x-evidence.service")
+    ok("the sender to the second computer, another account: ERROR too, and its journal is named, not repeated", lv == "ERROR" and "journalctl -u lg-x-evidence.service" in w and "evil.py" not in w, (lv, w))
     lv, w = health({"ConditionTimestampMonotonic": "123456789"})
     ok("refused, journal unreadable, the condition's own time set: ERROR", lv == "ERROR" and "skipped due to exec condition" in w, (lv, w))
     lv, w = health({"ExecCondition": RAN_EC})

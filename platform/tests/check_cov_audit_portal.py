@@ -154,13 +154,16 @@ try:
         r = r.json
         ok("alerts only: the failed sign-in, nothing else", r["rows"] and all(x["alert"] for x in r["rows"])
            and any(x["event"] == "login_failed" for x in r["rows"]), str(r["rows"][:2])[:300])
-        r = c.get("/api/audit/events?q=Peace&limit=x&offset=y&selftests=1", headers=H).json
+        def found(q, more=""):                               # a search goes in the body, with the form's token
+            token = next(s["csrf"] for s in sessions.s.values() if s["user"] == AUD and s.get("csrf"))
+            return c.post(f"/api/audit/events?selftests=1{more}", json={"q": q}, headers=dict(H, **{"X-CSRF-Token": token})).json
+        r = found("Peace", "&limit=x&offset=y")
         ok("a search, with paging values that are not numbers: the defaults", r["total"] >= 1 and any(x["detail"] == "Turned off" for x in r["rows"]))
         r = c.get("/api/audit/events?tab=access&from=0001-01-01&to=9999-12-31", headers=H)
         ok("a tab and an out-of-range period: answered, counts per tab", r.status_code == 200 and isinstance(r.json["counts"], dict)
            and r.json["period"]["to"] <= time.strftime("%Y-%m-%d", time.gmtime(now + 86400)), str(r.json.get("period")))
         ok("…roles saved shown as a sentence", any(x["detail"] == "analyst now: view, unmasked" for x in
-                                                  c.get("/api/audit/events?q=roles&selftests=1", headers=H).json["rows"]))
+                                                  found("roles")["rows"]))
         r = c.get("/api/audit/access", headers=H).json
         acc = {a["name"]: a for a in r["accounts"]}
         ok("the access review leaves the self-test account out", SELFTEST not in acc and set(acc) == {DORMANT_ANALYST, ADMIN, PENDING, APPROVED},
@@ -190,7 +193,7 @@ try:
         o = c.get("/api/audit/overview", headers=H).json
         ok("exports and views are counted apart, and the exports are the same number in total, per day and per person",
            o["kpis"]["exports"] == k0["exports"] + 2 == sum(x["exports"] for x in o["per_day"]) == sum(x["n"] for x in o["exports_by"])
-           and o["kpis"]["views"] == k0["views"] + len(AP.DATA_VIEWS) == k0["views"] + 6, (k0, o["kpis"], o["exports_by"]))
+           and o["kpis"]["views"] == k0["views"] + len(AP.DATA_VIEWS) == k0["views"] + 8, (k0, o["kpis"], o["exports_by"]))
         # the log once did not end where audit.head says: whole now, and every place says the past event, never plain "whole"
         os.remove(os.path.join(TMP, "audit.head"))
         audit.add("logout", user="lg-test-past")

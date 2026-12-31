@@ -72,11 +72,7 @@
 .it-code { display: grid; gap: 8px; padding: 14px 16px; border-radius: 14px; border: 1px dashed var(--border-strong); max-width: 760px; }
 .it-code h3 { margin: 0; font-size: 14.5px; }
 /* a host's cross-view */
-.it-host { position: fixed; z-index: 60; top: calc(var(--hud-h) + 10px); right: 12px; bottom: 12px; width: min(420px, calc(100vw - 24px)); display: grid;
-  grid-template-rows: auto 1fr; border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface-solid); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
-.it-host header { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
-.it-host header b { font-family: var(--mono); overflow-wrap: anywhere; }
-.it-hbody { overflow: auto; padding: 12px 14px; display: grid; gap: 8px; align-content: start; font-size: 12.5px; }
+.it-hbody { display: grid; gap: 8px; align-content: start; font-size: 12.5px; }
 .it-hbody h4 { margin: 6px 0 0; font-size: 13px; }
 .it-hbody p { margin: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .it-hrep { display: grid; gap: 3px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); }

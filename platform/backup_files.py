@@ -4,11 +4,12 @@
 
 Kept: the newest BACKUP_KEEP archives (default 7, at least 1) and every archive younger than BACKUP_KEEP_DAYS (default
 14). Only this installation's own archives are touched, by their exact name: <name>-<UTC>.tar.gz[.age|.gpg] (the
-platform) or <name>-db-<UTC>.archive.gz.age|.gpg (the report database), with their .sha256 and .sha256.sig. The age
+platform), <name>-db-<UTC>.archive.gz.age|.gpg (the report database) or <name>-pipeline-<UTC>.tar.gz.age|.gpg (the
+pipeline's settings), with their .sha256 and .sha256.sig. The age
 is the time in the name. A left-over <archive>.part (a run killed outright) is removed once its name is a day old.
 Never through a link: the folder is opened without following one, and a link inside it is left alone.
 
-  python3 -I backup_files.py prune DEST NAME platform|db KEEP KEEP_DAYS     prints each file it removed
+  python3 -I backup_files.py prune DEST NAME platform|db|pipeline KEEP KEEP_DAYS     prints each file it removed
 """
 import calendar
 import os
@@ -25,6 +26,8 @@ def pattern(name, kind):
     """The archive names this installation's backup makes, for one kind."""
     if kind == "db":
         return re.compile(re.escape(name) + "-db-" + STAMP + r"\.archive\.gz\.(?:age|gpg)")
+    if kind == "pipeline":
+        return re.compile(re.escape(name) + "-pipeline-" + STAMP + r"\.tar\.gz\.(?:age|gpg)")
     return re.compile(re.escape(name) + "-" + STAMP + r"\.tar\.gz(?:\.age|\.gpg)?")
 
 
@@ -75,7 +78,7 @@ def prune(dest, name, kind, keep=KEEP_DEFAULT, keep_days=KEEP_DAYS_DEFAULT, now=
 
 
 def main(argv):
-    if len(argv) == 7 and argv[1] == "prune" and argv[4] in ("platform", "db"):
+    if len(argv) == 7 and argv[1] == "prune" and argv[4] in ("platform", "db", "pipeline"):
         try:
             gone = prune(argv[2], argv[3], argv[4], number(argv[5], KEEP_DEFAULT, 1),
                          number(argv[6], KEEP_DAYS_DEFAULT, 0))

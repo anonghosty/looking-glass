@@ -16,9 +16,9 @@ advisories per organisation with their TLP, and a tamper-evident audit trail.
 
 | It is not | Because |
 |---|---|
-| A scanner, a SIEM or an IDS | It reads only Shadowserver's reports and never connects to a constituent's device. |
+| A scanner, a SIEM or an IDS | It reads only Shadowserver's reports and its own server's logs, and never connects to a constituent's device. |
 | A mailer | People send advisories; Looking Glass makes the document and records it was sent. |
-| A data broker | No constituent address goes to any outside service; look-ups send only an AS number, CVE ID, malware name or hash, or place name. |
+| A data broker | Look-ups send only an AS number, CVE ID, malware name or hash, or place name; and, where an administrator enabled an external source, the address of a visitor of this website that the AS numbers or ranges set (else the estimated country) do not place in the constituency. |
 | A replacement for IntelMQ or Elastic | See [Comparison](COMPARISON.md). |
 
 ## 3. How it is built
@@ -38,7 +38,7 @@ One role per person; permissions and **masking are enforced on the server**: hid
 | Researcher/TI (threat intelligence) | Threat data, every constituent address and host name masked |
 | Management | Aggregates and C2 / sinkhole domains, never a constituent address |
 | Advisor | The findings sent to them for an advisory |
-| Auditor | Only the audit log and its evidence, never host data |
+| Auditor | Only the audit log, its evidence and LG Activity, read only; never the data of the reports. LG Activity shows this role visitors' addresses, whoever they belong to, and does not say whether one is a constituent's |
 | External | Everything masked |
 | Admin | Everything, plus settings and accounts |
 

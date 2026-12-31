@@ -46,12 +46,14 @@ from jinja2 import Environment, FileSystemLoader  # noqa: E402
 import auth  # noqa: E402
 import external_access  # noqa: E402
 import finding_rules  # noqa: E402
+import template_names  # noqa: E402
 
 env = Environment(loader=FileSystemLoader(os.path.join(HERE, "templates")))
 env.globals.update(url_for=lambda *a, **k: "/static/" + str(k.get("filename", "")),
                    lg_findings_team=lambda perms: finding_rules.is_team(lambda p: p in (perms or ())),
                    lg_external=external_access.is_external,
                    lg_greeting=lambda: ("Good morning, ", "Grace", ". Welcome to Looking Glass."))
+template_names.fill(env)      # the others, Flask's own too
 ROLES = {k: sorted(v) for k, v in auth.DEFAULT_ROLES.items()}
 MAP = re.compile(r"mapbox-gl|deck\.gl|id=\"map\"|<section class=\"intro\"")
 IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")

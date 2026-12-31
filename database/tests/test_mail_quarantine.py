@@ -960,6 +960,121 @@ with tempfile.TemporaryDirectory(prefix="lg-test-quarantine-r3-") as d:
        hm.get(q.name, {}).get("gone") is True and not got and not any((bx / "attachments_backup").iterdir()),
        f"{hm.get(q.name, {}).get('gone')} {got} {list((bx / 'attachments_backup').iterdir())}")
 
+print("The record itself: for good, or until QUARANTINE_RECORD_DAYS after its last time")
+ok("QUARANTINE_RECORD_DAYS: 0, for good, when unset, no number or out of 90 to 3650; else as set",
+   [mail_auth.record_days({"QUARANTINE_RECORD_DAYS": v}) for v in ("", "0", "x", "-5", "89", "3651", "90", " 400 ", "3650")]
+   == [0, 0, 0, 0, 0, 0, 90, 400, 3650] and mail_auth.record_days({}) == 0)
+
+
+def ago(days):
+    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def record(base, key, days, sub="purged", **more):
+    """The record of an e-mail held so many days ago: its row, and its folder in quarantine/mail_auth/<sub>/."""
+    q = mail_auth.quarantine_root(base) / sub / mail_auth.quarantine_dir(base, key).name
+    q.mkdir(parents=True)
+    at = more.pop("at", ago(days))
+    (q / "meta.json").write_text(json.dumps({"key": key, "at": at, **more}))
+    lg = mail_auth.Log(base / ".mail_state.sqlite")
+    lg.add(key, {"from_domain": "sender-one.example", "signer": "", "result": "none", "reason": "no DKIM signature"}, "Offer", [],
+           "quarantined", [], q.name)
+    lg.db.execute("UPDATE mail_auth SET at = ? WHERE key = ?", (at, key))
+    lg.db.commit()
+    lg.close()
+    return q
+
+
+def record_run(base, days):
+    """The start of a run, with REPORT_SOURCE=api and no mailbox; what it says to the bell."""
+    env = {"REPORT_SOURCE": "api", **({} if days is None else {"QUARANTINE_RECORD_DAYS": str(days)})}
+    os.environ.pop("QUARANTINE_RECORD_DAYS", None)
+    os.environ.update(env)
+    real_pull, stats = sp.report_api.pull, Counter()
+    sp.report_api.pull = lambda *a, **k: None
+    sp.mail_sources.LEARNED = base / "secrets" / sp.mail_sources.LEARNED_NAME
+    try:
+        sp.fetch_reports(settings(base), stats)
+    finally:
+        sp.report_api.pull = real_pull
+        for k in env:
+            os.environ.pop(k, None)
+    return stats
+
+
+def past(base):
+    lg = mail_auth.Log(base / ".mail_state.sqlite")
+    try:
+        return lg.past()
+    finally:
+        lg.close()
+
+
+with tempfile.TemporaryDirectory(prefix="lg-test-quarantine-rec-") as d:
+    b = Path(d)
+    gone_ = {k: record(b, k, 91, sub) for k, sub in (("old", "purged"), ("released", "released"))}
+    (gone_["released"] / "files").mkdir()
+    stays = {"young": record(b, "young", 89), "held": record(b, "held", 91, ""),
+             "asked": record(b, "asked", 91), "files": record(b, "files", 91, "released"),
+             "no time": record(b, "no time", 0, at="??"), "purged late": record(b, "purged late", 200, purged_at=ago(10)),
+             "read again late": record(b, "read again late", 200, read_again_at=ago(10)), "damaged": record(b, "damaged", 91)}
+    (stays["asked"] / mail_auth.READ_AGAIN).write_text("asked")
+    (stays["files"] / "files").mkdir()
+    (stays["files"] / "files" / "left.csv").write_text("timestamp,ip\n")
+    (stays["damaged"] / "meta.json").write_text("{")
+    record(b, "alone", 91).joinpath("meta.json").unlink()
+    (mail_auth.quarantine_root(b) / "purged" / mail_auth.quarantine_dir(b, "alone").name).rmdir()       # a row, no folder
+    everything = set(gone_) | set(stays) | {"alone"}
+    st_ = record_run(b, None)
+    ok("not set: every record stays, however old", set(rows(b)) == everything and past(b) == [] and gone_["old"].exists(), str(sorted(rows(b))))
+    st_ = record_run(b, 90)
+    ok("90 days: the rows past it go, also of a released e-mail and one without a folder; REPORT_SOURCE=api or not",
+       everything - set(rows(b)) == {"old", "released", "alone"}, str(sorted(rows(b))))
+    ok("…and their folders", not any(q.exists() for q in gone_.values()))
+    ok("…what stays: 89 days old, still held, asked to be read again, files left, no readable time, purged or read again later, damaged",
+       set(rows(b)) == set(stays) and all(q.exists() or k == "held" for k, q in stays.items()), str(sorted(rows(b))))
+    ok("…how many went is kept by month, no more than that", sum(n for _, n in past(b)) == 3
+       and [m for m, _ in past(b)] == [ago(91)[:7]] and not st_["quarantine_errors"], str(past(b)))
+    record_run(b, 90)
+    ok("…counted once", sum(n for _, n in past(b)) == 3, str(past(b)))
+with tempfile.TemporaryDirectory(prefix="lg-test-quarantine-rec-stop-") as d:
+    b = Path(d)
+    q_a, q_b = record(b, "a", 91), record(b, "b", 91)
+    for what, sql in (("deleted", "BEFORE DELETE ON mail_auth"), ("counted", "BEFORE INSERT ON mail_auth_past")):
+        con = sqlite3.connect(str(b / ".mail_state.sqlite"))
+        con.execute(f"CREATE TRIGGER stop {sql} BEGIN SELECT RAISE(ABORT, 'made up'); END")
+        con.commit()
+        st_ = record_run(b, 90)
+        ok(f"a stop while they are {what}: rows, counts and folders as they were, said",
+           set(rows(b)) == {"a", "b"} and past(b) == [] and q_a.exists() and q_b.exists() and st_["quarantine_errors"] == 1, str(past(b)))
+        con.execute("DROP TRIGGER stop")
+        con.commit()
+        con.close()
+    with unremovable(q_a):
+        st_ = record_run(b, 90)
+    ok("a folder that cannot be removed: said, the other one goes", q_a.exists() and not q_b.exists() and st_["quarantine_errors"] == 1)
+    record_run(b, 90)
+    ok("…the next run removes it, and nothing is counted twice", not q_a.exists() and sum(n for _, n in past(b)) == 2, str(past(b)))
+with tempfile.TemporaryDirectory(prefix="lg-test-quarantine-rec-many-") as d:
+    b = Path(d)
+    many = getattr(sp, "HELD_RECORDS_MANY", None)
+    ok("the number of kept records the bell speaks of is a generous one", bool(many) and many >= 10_000, str(many))
+    sp.HELD_RECORDS_MANY = 2
+
+    def bell(days=None):
+        return [w for w in sp.run_problems(record_run(b, days))[1] if w["key"] == "held_records_many"]
+    try:
+        record(b, "m1", 91), record(b, "m2", 91)
+        ok("as many as that: nothing said", bell() == [])
+        record(b, "m3", 5)
+        first = bell()
+        ok("one more: the bell says so, and what can be set", len(first) == 1 and "QUARANTINE_RECORD_DAYS" in first[0]["text"], str(first))
+        record(b, "m4", 5)
+        ok("…with more still the same line, so it does not ring again", bell() == first, str(first))
+        ok("…and it is gone once there are fewer", bell(90) == [])
+    finally:
+        sp.HELD_RECORDS_MANY = many
+
 print("The hint names the keep time as set (QUARANTINE_KEEP_DAYS)")
 os.environ["QUARANTINE_KEEP_DAYS"] = "3"
 try:

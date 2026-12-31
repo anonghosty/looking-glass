@@ -22,6 +22,10 @@ shadowserver \- pull Shadowserver reports from e\-mail and load them into MongoD
 .br
 .B shadowserver status
 .br
+.B shadowserver special\-copies
+.RB [ \-\-remove " | " \-\-undo
+.IR TIME ]
+.br
 .B shadowserver logs
 .RB [ \-f ]
 .RI [ N ]
@@ -70,6 +74,14 @@ folders, unfinished loads and the IMAP login. Exit status 1 if anything failed.
 Short overview: mongod service and memory, number of services and rows in the
 database, report files on disk, whether a run is in progress, the summary of
 the last run, and the schedule.
+.TP
+.BR special\-copies " [" \-\-remove " | " \-\-undo " \fITIME\fR]"
+List the Special Reports stored under two names.
+.B \-\-remove
+saves and removes each second copy that is the same,
+.B \-\-undo
+puts it back until the day printed. Both ask first, and refuse while a run or
+the web service is on.
 .TP
 .BR logs " [" \-f "] [" \fIN\fR ]
 Last

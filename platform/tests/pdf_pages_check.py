@@ -12,6 +12,7 @@ Exit 1 when a page has a problem."""
 import os
 import random
 import sys
+from importlib.metadata import version
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -365,5 +366,7 @@ for name, data in docs:
         if pr:
             bad += 1
             print(f"  FAIL {name} page {i + 1}: " + "; ".join(pr))
+whose = "the screenshot tools' Python" if os.environ.get("LG_PDF_REEXEC") else "this installation's own Python"
+print(f"NOTE: the pages were drawn with {whose}, pypdfium2 {version('pypdfium2')}")
 print(f"{pages - bad}/{pages} pages clean in {len(docs)} PDF(s)")
 sys.exit(1 if bad else 0)

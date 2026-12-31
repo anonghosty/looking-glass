@@ -19,6 +19,7 @@
   const SUB = { "Known vulnerability": "named flaws, CVEs", "Should not be open to the internet (remote access, databases, management)": "remote access, databases, management",
     "Can be abused for attacks (amplification, tunnels)": "amplification, tunnels", "Inventory: what is visible (informational)": "what is visible" };
   let data = null, tab = "", again = null;
+  window.LGBack?.keep("services", () => tab, (v) => { tab = v; });      // load() takes it only if it is one of its groups
 
   // svcwarm4: while the figures are worked out after a start the server answers 202 {"working": true, "what",
   // "retry_after"} within 2 s (X-LG-Poll: 1) instead of making the page wait; the card says so and asks again after
@@ -161,7 +162,7 @@
       // the first four of each, "+N more" opens the rest in place
       const iss = el("td", "dz-pills svc-iss");
       const infs = x.infections || [];
-      if (!x.issues.length && !infs.length) iss.append(el("span", "muted", x.hosts ? "none found" : "–"));
+      if (!x.issues.length && !infs.length) iss.append(el("span", "muted", x.hosts ? window.LGLoader.none(data.awaited, "none found", "short") : "–"));
       const all = open.has(x.name);
       const more = (hidden) => {
         const b = el("button", "svc-more", all ? "show fewer" : `+${fmt(hidden)} more`); b.type = "button";
@@ -176,8 +177,8 @@
       for (const i of iv) {
         const b = el("button", `dz-pill svc-ip ${i.exploited ? "bad" : i.cve ? "info" : i.defined ? "ok" : "warn"}`, i.name); b.type = "button";
         b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"}${i.exploited ? " · actively exploited (CISA KEV)" : ""}${i.cvss != null ? ` · CVSS ${i.cvss}` : ""}: show it in Issues`;
-        if (i.exploited) b.prepend(el("i", "svc-kev", "KEV"));
-        b.append(el("em", "svc-n", fmt(i.hosts)));
+        if (i.exploited) b.prepend(el("i", "svc-kev", "KEV"), " ");      // the space is for a copy and a screen reader
+        b.append(" ", el("em", "svc-n", fmt(i.hosts)));
         b.addEventListener("click", () => toIssue(i.name)); iss.append(b);
       }
       if (all && x.issues_total > x.issues.length) iss.append(el("span", "muted", `the ${x.issues.length} with most hosts of ${fmt(x.issues_total)}: all in Intel gathered › About this report`));
@@ -187,7 +188,7 @@
         for (const i of all ? infs : infs.slice(0, 4)) {
           const b = el("button", "dz-pill svc-ip svc-inf", i.name); b.type = "button";
           b.prepend(el("i", "svc-sinkdot", ""));
-          b.append(el("em", "svc-n", fmt(i.hosts)));
+          b.append(" ", el("em", "svc-n", fmt(i.hosts)));
           b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"} of this report ${i.hosts === 1 ? "is" : "are"} also in the network communications reports as ${i.name}: open Intel gathered for ${i.name}`;
           b.addEventListener("click", () => window.LGIntel?.open(i.name, "infections")); iw.append(b);
         }
@@ -196,7 +197,7 @@
       const hiddenN = Math.max(0, Math.min(x.issues.length, x.issues_total) - 4) + Math.max(0, infs.length - 4);
       if (hiddenN) iss.append(more(hiddenN));
       const what = el("td", "dz-def svc-def");
-      what.append(window.lgWhole(el("span", null, x.def || "-")));
+      what.append(window.lgWhole(el("span", null, x.def || "–")));
       const src = el("small", "svc-src");
       if (httpUrl(x.url)) { const a = el("a", null, "Shadowserver's page ↗"); a.href = x.url; a.target = "_blank"; a.rel = "noopener"; src.append(a); }
       if (x.page?.last_updated) src.append(window.lgWhole(el("span", null, ` · updated ${x.page.last_updated}`)));

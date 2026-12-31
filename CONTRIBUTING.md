@@ -63,7 +63,8 @@ The demo data (`lg_demo`) is enough for nearly every change.
   follows the file you change (PEP 8 for new Python modules).
 - **No new code smells:** `platform/tests/check_code_smells.py` fails on the kinds SonarCloud found here that a plain
   reading finds for certain (in shell, `[[ ... ]]` instead of `[ ... ]`; in scripts, `Number.parseInt`, `.sort()` with
-  a compare function). The old places that stay are counted in it, by kind: a number may only go down.
+  a compare function). The old places that stay are counted in it, by kind: a number may only go down. It also fails
+  on characters that show nothing in an editor or a diff: write one as its number (`\u200b`).
 
 ## Checks to run
 

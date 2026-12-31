@@ -15,7 +15,7 @@
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const hdr = (json) => (json ? { "Content-Type": "application/json", "X-CSRF-Token": csrf() } : {});
   const TYPES = {};
-  let rows = [], typeList = [], view = "todo", identifying = false, lastKey = "", isRead = false;
+  let rows = [], typeList = [], view = "todo", identifying = false, lastKey = "", isRead = false, typeWanted = "";
   if (!$("cardNets")) return;
   // Settings shows the networks read-only; they are edited on the Definitions page
   const RO = $("cardNets").dataset.readonly === "1";
@@ -33,7 +33,8 @@
     const f = $("netTypeFilter"), cur = f.value;
     f.replaceChildren(el("option", null, "All types")); f.firstChild.value = "";
     for (const t of list) { const o = el("option", null, t.label); o.value = t.key; f.append(o); }
-    f.value = cur;
+    f.value = cur || typeWanted; typeWanted = "";
+    if (f.selectedIndex < 0) f.value = "";              // a type that is no longer there: all of them
     const own = list.filter((t) => !t.builtin).length;
     $("netN4").textContent = fmt(list.length); $("netN4sub").textContent = own ? `${list.length - own} built-in · ${own} your own` : "built-in sectors";
   }
@@ -256,8 +257,8 @@
         const cell = C ? constituentCell(x, tr, C) : { td: el("td", "dz-act"), sync: () => {} };
         // a network in the reports not looked up yet (Identify networks): listed for review, without a name
         const nm = x.identified === false && !x.name ? el("td", "dz-w-name muted", "not identified yet") : el("td", "dz-w-name", x.name);
-        tr.append(el("td", "mono dz-name", `AS${x.asn}`), nm, el("td", null, TYPES[x.type] || x.type), el("td", "muted", x.note || "-"),
-          el("td", "dz-seen", `${x.holder || "-"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), st, cell.td);
+        tr.append(el("td", "mono dz-name", `AS${x.asn}`), nm, el("td", null, TYPES[x.type] || x.type), el("td", "muted", x.note || "–"),
+          el("td", "dz-seen", `${x.holder || "–"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), st, cell.td);
         tb.append(tr); cell.sync(); continue;
       }
       const name = el("input", "dz-input"); name.value = x.name; name.maxLength = 80; name.setAttribute("aria-label", `Company name for AS${x.asn}`);
@@ -300,7 +301,7 @@
       const td = (node, cls) => { const c = el("td", cls || null); c.append(node); return c; };
       const act = td(save, "dz-act");
       tr.append(el("td", "mono dz-name", `AS${x.asn}`), td(name, "dz-w-name"), td(type, "dz-w-type"), td(note, "dz-w-note"),
-        el("td", "dz-seen", `${x.holder || "-"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), status, act);
+        el("td", "dz-seen", `${x.holder || "–"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), status, act);
       tb.append(tr);
     }
     if (shown.length > 300) { const tr = el("tr", "dz-empty"), td = el("td", null, `Showing 300 of ${fmt(shown.length)}: search or choose a type to narrow the list.`); td.colSpan = 8; tr.append(td); tb.append(tr); }
@@ -308,6 +309,10 @@
   for (const b of document.querySelectorAll("[data-net]")) b.addEventListener("click", () => { view = b.dataset.net; render(); });
   $("netEdSearch").addEventListener("input", render);
   $("netTypeFilter").addEventListener("change", render);
+  window.LGBack?.keep("networks", () => ({ view, type: $("netTypeFilter").value }), (v) => {
+    if (window.LGBack.known("net", v?.view)) view = v.view;
+    typeWanted = v?.type || "";                         // setTypes takes it only if it is one of its types
+  });
 
   // a sector the list does not cover: add it (then it can be chosen for any network, here and in Settings)
   if (!RO) $("netTypeOpen").addEventListener("click", () => {

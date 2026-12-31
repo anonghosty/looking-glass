@@ -45,13 +45,16 @@ WEB = "a request's CGI variable from the web server (WSGI environ), never in .en
 BUILD = "the maintainer's build and publish tools (tools/), not shipped and of no use on an installation"
 INSTALLER = "set by the installer or the service unit for its own steps, never by an administrator in .env"
 ALLOWED = {
-    "USER": SYSTEM, "COLORTERM": SYSTEM, "INVOCATION_ID": SYSTEM,
+    "USER": SYSTEM, "COLORTERM": SYSTEM, "INVOCATION_ID": SYSTEM, "CREDENTIALS_DIRECTORY": SYSTEM, "RUNTIME_DIRECTORY": SYSTEM,
+    "SSH_ORIGINAL_COMMAND": "what the other end asked for, set by the SSH server (deploy/lg_keep.py)",
     "REMOTE_ADDR": WEB, "PATH_INFO": WEB, "REQUEST_METHOD": WEB, "HTTP_X_FORWARDED_FOR": WEB,
     "HTTP_IF_NONE_MATCH": WEB,      # the browser's If-None-Match (request.environ: response_compress.py, static_cache.py)
+    "HTTP_SEC_FETCH_SITE": WEB,     # which website started the request, as the browser says (abuse_gate.py)
     "HTTP_USER_AGENT": WEB,         # what a browser or program calls itself (tried_names.py)
     "IMAP_VERIFY_TLS": "a former setting of the pipeline, gone since 2026-12-22: system_alerts.py says so where it still stands",
     "LG_PRIVATE_TERMS": BUILD, "LG_PUBLISHED_REPO": BUILD, "LG_PIPELINE_DIR": BUILD, "LG_HELD_DIR": BUILD,
     "LG_RELEASE": INSTALLER, "LG_LIBRARIES_DIR": INSTALLER, "LG_LIBRARIES_URL": INSTALLER, "LG_PYPI_URL": INSTALLER,
+    "LG_BACKUP_PIPELINE": INSTALLER,      # the folder the daily backup's unit binds in (service_unit.py)
     "LG_SYSTEMD_DIR": INSTALLER, "LG_SYSTEMD_USER": INSTALLER, "LG_CA_COPY_DIR": INSTALLER, "LG_CA_BUNDLE": INSTALLER,
     "LG_SYSTEMD_VENDOR_DIRS": "the checks' stand-in folders for the system's own units; ignored as root (service_unit.AS_ROOT)",
     "LG_START_RECORD": INSTALLER, "LG_KEEP_STALE": INSTALLER, "LG_LTS_SAID": INSTALLER, "LG_NO_ANIMATION": INSTALLER, "LG_SERVICE": INSTALLER,
@@ -61,6 +64,7 @@ ALLOWED = {
     "LG_AUDIT_KEY_DIR": "the checks' throwaway place for the audit key (the service uses its default)",
     "LG_PERSON_CODE_DIR": "the checks' throwaway place for the people codes' key (the service uses data/)",
     "LG_DATA_DIR": "a command-line tool's --data folder for the checks (manage/slow_requests.py); the service uses data/",
+    "LG_REFRESH_BY": "who pressed the refresh button, from name_sources.py to the program it starts",
     "LG_OFFLINE_NAMES_DIR": "the checks' throwaway folder for the name sources (the service uses data/)",
     "THREATMAP_SCHEDULE": "the checks switch the background schedule off with it; the service always runs it",
 }

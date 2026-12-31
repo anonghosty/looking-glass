@@ -45,7 +45,7 @@ SECRETS = {"IMAP_PASSWORD": "made-up-mailbox-pass-1", "IMAP_USER": "reports@exam
            "MALPEDIA_TOKEN": "made-up-malpedia-token-8", "SOME_PRIVATE_KEY": "made-up-private-key-9"}
 PATTERN = re.compile(r"PASS|SECRET|KEY|TOKEN|MONGO_USER")
 PLAIN = {"DATA_DIR": "/srv/example-data", "MAIL_PROVIDER": "imap", "REPORT_SOURCE": "api", "MAIL_AUTH": "enforce",
-         "MAIL_AUTH_DOMAIN": "signer.example", "QUARANTINE_KEEP_DAYS": "12", "IMAP_FOLDER": "reports",
+         "MAIL_AUTH_DOMAIN": "signer.example", "QUARANTINE_KEEP_DAYS": "12", "QUARANTINE_RECORD_DAYS": "400", "IMAP_FOLDER": "reports",
          "IMAP_VERIFY_TLS": "true", "WORKERS": "3", "MONGO_BIND": "127.0.0.1", "REPORT_SUFFIX": "-example-geo"}
 
 tmp = Path(tempfile.mkdtemp(prefix="lg-web-settings-"))

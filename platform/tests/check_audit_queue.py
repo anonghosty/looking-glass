@@ -264,6 +264,31 @@ lines = [json.loads(x) for x in open(QP)] if os.path.exists(QP) else []
 ok("update_run.audit() queues (never the chain directly)", len(lines) == 1 and lines[0]["event"] == "update_done"
    and "lg-test-7" in lines[0]["detail"] and not any('"v2026.12.5"' in x for x in chain.lines()), lines)
 Q.drain(data, chain)
+back = os.path.join(tmp, "rolled-back")                  # a release without audit_queue.py: the chain's own files alone
+os.makedirs(os.path.join(back, "data"))
+for part in ("audit_chain", "audit_verifier", "backup_fresh", "filesig", "stored_text"):
+    shutil.copy(os.path.join(HERE, f"{part}.py"), back)
+words, real_run, real_queue = [], U.subprocess.run, sys.modules["audit_queue"]
+
+
+def seen_run(argv, **kw):
+    words.append(list(argv))
+    return real_run(argv, **kw)
+
+
+U.PROJECT, sys.modules["audit_queue"], U.subprocess.run = back, None, seen_run        # None: its import fails
+try:
+    U.audit("update_rolled_back", "Zoë Example", "v2026.12.5", 'put back: "health"\nsecond line', "fedcba9876543210")
+finally:
+    U.PROJECT, sys.modules["audit_queue"], U.subprocess.run = plat, real_queue, real_run
+    sys.path.remove(back)                                # audit() put it first: later imports come from this tree
+old_log = os.path.join(back, "data", "audit.log")
+rows = [json.loads(x) for x in open(old_log, encoding="utf-8")] if os.path.exists(old_log) else []
+ok("rolled back to a release without the queue: its chain gets the same entry, the text whole",
+   len(rows) == 1 and set(rows[0]) == {"t", "event", "user", "target", "detail", "prev"} and abs(rows[0]["t"] - time.time()) < 90
+   and (rows[0]["event"], rows[0]["user"], rows[0]["target"]) == ("update_rolled_back", "Settings → Update", "v2026.12.5")
+   and rows[0]["detail"] == 'put back: "health"\nsecond line (asked by Zoë Example) · request fedcba9876543210', rows)
+ok("…and who asked is not in the started program's words", len(words) == 1 and not any("Example" in w or "asked by" in w for w in words[0]), words)
 src = open(os.path.join(HERE, "deploy", "update_run.py"), encoding="utf-8").read()
 ok("set_aside_reference: a read-only data/ is said and the update goes on (EROFS, EACCES, EPERM)",
    "errno.EROFS" in src and "the update goes on" in src)

@@ -120,6 +120,7 @@ python3 deploy/verify_install.py --folder <platform folder> --part platform --qu
 
 It moves the entry to `backups/quarantine-<time>/`. Put back a file the release ships with
 `git checkout <tag> -- platform/<path>`. Then `sudo systemctl start looking-glass` and `deploy/service_unit.py health`.
+The sender to a second computer (`looking-glass-evidence`) also refuses code its account cannot read: `chmod o+r` it.
 All entries: `python3 deploy/verify_install.py --links-only`. A link inside a data folder is reported in the
 bell and the audit log; move it aside the same way if it is not yours.
 
@@ -242,6 +243,13 @@ damaged or belongs to another account. Looking Glass keeps the file as it is; no
 
 It works again at the next request; no restart is needed.
 
+"A damaged file was set aside" in the bell: the file is kept in `data/` with `.damaged` at its end, and a new one was
+started. Damaged again, the first copy stays and the two newest are `.damaged.2` and `.damaged.3`, never more. To put it
+back, stop the service, copy the file from the newest backup over the new one (what came since is then lost) and start the
+service. Then remove the copies: they hold what the file held (names, addresses), no keeping time applies to them, and the
+backup takes them along, except those of `tried_names.json`. Put neither `login_counters.json` nor `sessions.json` back: with the first some sign-in
+locks may be gone, after the second everyone signs in again.
+
 "The passkeys file cannot be read": the same two steps for `data/passkeys.json`. Until then no passkey is added, renamed or
 removed, and the file stays as it is.
 
@@ -278,9 +286,10 @@ a plan with it, then run the installer again.
 | Authenticator: "illegal character" | Type the key without spaces |
 | No QR code; the log says "…qrcode-generator-1.4.4.min.js is not the file it was pinned as (sha384)" | Put the release's file back in `static/js/vendor/` (Security → Code check names it), then `deploy/reload.sh`; never another copy |
 | The code is always "wrong" | Turn on automatic time on the phone |
-| "Too many failed attempts", "Sign-in is locked" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`; a whole address: 1 hour to 7 days), use a [browser your account knows](SECURITY.md#known-browsers), or an administrator lifts it on Admin → Locked sign-ins or, when none can sign in, with `manage/unlock_signin.py` ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
+| "Too many failed attempts", "Sign-in is locked" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`; a whole address: 1 hour to 7 days), use a [browser your account knows](SECURITY.md#known-browsers), or an administrator lifts it on LG Activity → Access locks or, when none can sign in, with `manage/unlock_signin.py` ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
 | Everyone in one office is locked out | An administrator lifts it (row above). Many people behind one address: raise `LOGIN_ADDRESS_FAILS`. Behind a reverse proxy: set `TRUST_PROXY=1`, so visitors are told apart |
-| Signed out unexpectedly | Idle or maximum time, a password change, or another address or browser |
+| "Too many requests from your network just now" | The page goes on by itself. Often, with many people behind one address: raise `ABUSE_BURST` and `ABUSE_PER_SECOND` in `.env`, then `deploy/reload.sh`. Behind a reverse proxy: `TRUST_PROXY=1` |
+| Signed out unexpectedly | Idle or maximum time (what counts as use: [`SESSION_IDLE_MINUTES`](CONFIGURATION.md#access-and-security)), a password change, or another address or browser |
 
 ### Everyone is asked for passkeys: "Passkeys need the site's host name, not an IP address"
 
@@ -508,6 +517,7 @@ A target whose checks fail, or that failed three runs in a row, is paused with t
 | the key was refused | issue a new key, then **New key** on the target |
 | more rights than Looking Glass needs | MISP: the custom role ([CONNECTORS.md](CONNECTORS.md#setting-up-misp)) |
 | the tlp taxonomy is not enabled | MISP: Event Actions → Taxonomies, enable tlp |
+| what was sent before cannot be read | `data/connectors_state.json` from a backup, or turn it on without: the last days are sent again |
 
 ### "This target has no usable key: enter it again"
 
@@ -539,7 +549,7 @@ A report over `QUARTERLY_PDF_MAX_PAGES` pages (600) is not made and says so.
 
 | What you see | Cause and fix |
 |---|---|
-| The map is blank | Check `MAPBOX_TOKEN` and the browser console; it needs WebGL 2 (browsers from about 2021) |
+| The map is blank | Check the Mapbox token (Settings → Keys) and the browser console; it needs WebGL 2 (browsers from about 2021) |
 | Something is blocked by the browser | `CSP_REPORT_ONLY=1`, restart, read the console, set it back to 0 |
 | A page is slow on a small server | [How much memory](INSTALLATION.md#how-much-memory); lower `MGMT_PAST_RECORDS` |
 | "decoding skipped (busy)" | The beacon decoder's budget (`BEACON_DECODE_REQUEST_BUDGET`, `BEACON_DECODE_INDEX_BUDGET`) was spent; the rest come later ([CONFIGURATION.md](CONFIGURATION.md#advanced)) |
@@ -598,13 +608,15 @@ failed item, and the journal `sandbox self-check:` ... `FAILED`: the unit file i
 
 ### The backup needs a look
 
-The bell says why. Run `manage/backup.sh --with-db` as the service's user; the exit code names the part:
+The bell says why. Run `manage/backup.sh --with-db --with-pipeline` as the service's user; the exit code names the part:
 - 2: refused: run as root, or `BACKUP_DIR` relative or refused ([Backups](OPERATIONS.md#backups));
   `deploy/service_unit.py check --all` then exits 7.
 - 3: no `backup_public_key`
   ([Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step)), or the archive or encryption failed.
 - 4: the dump failed (mongodump missing or refused); not set up (exit 0, the bell says so):
   `sudo deploy/backup_timer.sh db-account`.
+- 5: the pipeline's settings failed: the line "PIPELINE NOT BACKED UP" says why. "Not set up" in Task monitor: its files
+  belong to another account, or came after the unit (`deploy/service_unit.py install --all`).
 - "backup stopped: timeout": over 40 minutes, or stopped.
 
 "NOT signed": no signing key yet, or `openssh-client` missing; the archive is whole. No run at all:

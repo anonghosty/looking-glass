@@ -146,7 +146,8 @@ try:
     asked = [x for x in rows if rid in x["detail"]]
     ok("…so the list filtered by the id answers who asked and what was done",
        {x["event"] for x in asked} == {"update_requested", "update_started", "update_done"}, [x["event"] for x in asked])
-    q = c.get(f"/api/audit/events?tab=all&limit=1000&q={rid}&{P}", headers=H).json or {}
+    token = next(s["csrf"] for s in sessions.s.values() if s["user"] == AUD and s.get("csrf"))
+    q = c.post(f"/api/audit/events?tab=all&limit=1000&{P}", json={"q": rid}, headers=dict(H, **{"X-CSRF-Token": token})).json or {}
     ok("…the portal's search box finds all three by the id", len(q.get("rows") or []) == 3, len(q.get("rows") or []))
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "platform_update.py"), encoding="utf-8").read()
     ok("platform_update.py writes the id into the request and its update_requested entry",

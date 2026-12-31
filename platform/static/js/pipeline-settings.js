@@ -26,6 +26,7 @@
   const PANES = { workers: pane, quarterly: document.getElementById("tabQuarterly"),     // Quarterly: quarterly.js (r85)
     config: document.getElementById("tabConfig"), monitor: document.getElementById("tabMonitor"),
     connectors: document.getElementById("tabConnectors"),                                // Connectors: connectors-admin.js
+    keys: document.getElementById("tabKeys"),                                            // Keys: source-keys.js
     update: document.getElementById("tabUpdate") };                                      // Update: platform-update.js
   const panes = () => Object.values(PANES).filter(Boolean);
   const general = () => [...document.querySelectorAll("#stMain > .st-card, #stMain > .st-access")].filter((x) => !panes().some((p) => p === x || p.contains(x)));
@@ -239,22 +240,25 @@
 
   // ---------------- the password, to unlock
   function askPassword() {
-    const back = el("div", "st-modal-back"), m = el("section", "st-modal wk-modal");
-    m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true");
-    m.append(el("h2", null, "Your password"), el("p", "st-hint", "Enter the password you sign in with. The settings stay unlocked for 10 minutes, for this session only, and the unlock is written to the audit log."));
+    const back = el("div", "pop-back"), m = el("section", "pop pop-s pop-in wk-modal"), { head, x } = window.LGDialogs.head({ kind: "Pipeline settings", title: "Your password", id: "wkPwT", icon: "lock" });
+    m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); m.setAttribute("aria-labelledby", "wkPwT");
+    const parts = el("div", "pop-body"), field = el("div", "wk-ask");
+    parts.append(el("p", "st-hint", "Enter the password you sign in with. The settings stay unlocked for 10 minutes, for this session only, and the unlock is written to the audit log."));
     const f = el("form", "wk-pw"); const inp = el("input", "wk-in"); inp.type = "password"; inp.autocomplete = "current-password"; inp.required = true;
     const go = el("button", "lg-btn primary", "Unlock"); go.type = "submit";
     const no = el("button", "pill-btn", "Cancel"); no.type = "button";
     const out = el("p", "wk-err"); out.setAttribute("role", "alert");
-    f.append(inp, go, no); m.append(f, out);
-    const close = () => { back.remove(); m.remove(); };
-    no.addEventListener("click", close); back.addEventListener("click", close);
+    const foot = el("div", "pop-foot"); foot.append(no, go); field.append(inp, out); parts.append(field); f.append(parts, foot); m.append(head, f);
+    const close = () => { inp.value = ""; window.LGDialogs.leave(m, back); };
+    let busy = false;      // while its request runs the window stays, so that a refusal is read in it
+    const hold = (on) => { busy = on; no.disabled = on; x.disabled = on; }, shut = () => { if (!busy) close(); };
+    for (const b of [no, x]) b.addEventListener("click", shut); back.addEventListener("click", shut);
     f.addEventListener("submit", async (ev) => {
-      ev.preventDefault(); go.disabled = true; out.textContent = "";
+      ev.preventDefault(); go.disabled = true; hold(true); out.textContent = "";
       try { const d = await api("/api/pipeline/unlock", { password: inp.value }); inp.value = ""; close(); S._until = Date.now() / 1000 + d.unlocked_for; await load(true); say("Unlocked."); }
-      catch (e) { out.textContent = window.LGLoader.errorText(e, true); go.disabled = false; inp.select(); }
+      catch (e) { out.textContent = window.LGLoader.errorText(e, true); hold(false); go.disabled = false; inp.select(); }
     });
-    document.body.append(back, m); inp.focus();
+    window.LGDialogs.show(m, back); inp.focus();
   }
 
   // ---------------- the mail server's expired certificate, accepted for now: outside the lock, a fresh check instead
@@ -592,4 +596,6 @@
     if (card) setTimeout(() => card.scrollIntoView({ block: "start" }), 50);
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", first); else setTimeout(first, 0);
+  // a link on this page to one of its tabs (#keys), and Back. Only a tab: LGLoader.go() sets another place, then reloads
+  window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (Object.prototype.hasOwnProperty.call(PANES, h)) show(h); });
 })();

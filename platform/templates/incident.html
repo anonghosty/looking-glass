@@ -1,0 +1,89 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- Incident assessment (incident_page.py, incident.py): seven questions, each answered from this server's own records.
+    Administrators only, decided on the server. Every value is put in as text by incident.js. -#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="csrf-token" content="{{ lg_csrf }}">
+  <meta name="referrer" content="same-origin">
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
+  <title>Looking Glass · Incident assessment</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
+  <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/audit.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/motion.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/activity.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/activity-profile.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/incident.css') }}" rel="stylesheet">
+</head>
+<body class="settings-page admin-page audit-page lga-page">
+  <header class="hud">
+    <div class="hud-left">
+      <img class="brand-mark" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="32" height="32">
+      <div class="brand"><div class="brand-title">Looking Glass</div><div class="brand-sub"><span>Incident assessment · signed in as {{ lg_name }} ({{ lg_role_name }})</span></div></div>
+    </div>
+    <div class="hud-right">
+      {% set nav_here = "incident" %}{% set nav_go = false %}{% include "_page_nav.html" %}
+    </div>
+  </header>
+  <main class="st-main au-main">
+    <section class="lgx-head" aria-labelledby="incH1">
+      <div><span class="lga-eyebrow">Incident assessment</span><h1 id="incH1">What happened, and what was affected?</h1>
+        <p class="st-hint">Seven questions, answered from this server's own records. Nothing is locked, sent or changed.</p></div>
+      <div class="lga-acts" id="incFiles" hidden>
+        <button type="button" class="lg-btn" id="incPdf" data-k="pdf">PDF</button><button type="button" class="lg-btn" id="incCsv" data-k="csv">CSV</button>
+      </div>
+    </section>
+    <section class="inc-value" id="incValue" aria-label="Evidential value">
+      <span class="one-line">Data as of <b id="incAsof">…</b></span>
+      <span class="one-line">Second computer <span id="incCopy">…</span></span>
+      <p id="incSay" class="st-loading">Opening the records…</p>
+      <button type="button" class="pill-btn" id="incSayAll" data-k="evidential value" hidden>Evidential value</button>
+    </section>
+    <section class="lgx-panel" id="incStart" aria-label="Starting point">
+      <form id="incForm" class="inc-bar" novalidate>
+        <div class="seg inc-kinds" role="group" aria-label="Starting point">
+          <button type="button" data-kind="address" aria-pressed="true">Address</button><button type="button" data-kind="account" aria-pressed="false">Account</button><button type="button" data-kind="time" aria-pressed="false">Time</button><button type="button" data-kind="story" aria-pressed="false">Attack story</button>
+        </div>
+        <label class="lgx-tile" data-for="address"><small>Host</small><input type="text" id="incAddress" autocomplete="off" spellcheck="false" maxlength="45" placeholder="IPv4 or IPv6 address"></label>
+        <label class="lgx-tile" data-for="account" hidden><small>Account code</small><select id="incAccount" class="lg-enhance"></select></label>
+        <label class="lgx-tile inc-long" data-for="story" hidden><small>Attack story</small><select id="incStory" class="lg-enhance"></select></label>
+        <label class="lgx-tile" data-for="address account time"><small>From (UTC)</small><input type="datetime-local" id="incFrom"></label>
+        <label class="lgx-tile" data-for="address account time"><small>To (UTC)</small><input type="datetime-local" id="incTo"></label>
+        <button type="submit" class="lg-btn primary" id="incGo" data-k="assess">Assess</button>
+      </form>
+      <p class="inc-note" id="incNote"></p>
+    </section>
+    <div class="st-banner" id="banner" role="status" hidden></div>
+    <div class="au-ev-done" id="incDone" role="status" hidden></div>
+
+    <div class="lga-pane">
+    <section class="lgx-panel inc-seven inc-figs" id="incFigures" aria-label="Key figures" hidden></section>
+    <section class="inc-band" id="incAsked" aria-label="Was it you?" hidden>
+      <span class="vw-ic" aria-hidden="true"><svg class="vw-svg" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.01"/></svg></span>
+      <p><b>Was it you?</b> <span id="incAskedN"></span></p>
+      <button type="button" class="lg-btn" id="incAskedGo" data-k="was it you">Review</button>
+    </section>
+    <div class="inc-seven inc-tiles" id="incAnswers" role="group" aria-label="The seven questions"></div>
+    <section class="st-card" id="incPanel" role="tabpanel" hidden></section>
+    <section class="st-card" id="incTime" aria-label="Case timeline" hidden></section>
+    </div>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/motion.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/row-cards.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/activity-profile-kit.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/activity-base.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/lg-stepup.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/incident.js') }}"></script>
+</body>
+</html>

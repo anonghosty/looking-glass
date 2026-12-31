@@ -58,7 +58,7 @@ def svc_insight(_q, own):
                                                  "vendor": "Example Vendor Incorporated", "product": "ExampleServer", "last": f"{DAY}T21:02:03Z"} for i, ip in enumerate(HOSTS)]}
 
 
-TRIED = {"id": "t1", "ip": IPS[1], "first": AT, "last": AT, "names": ["admin", "root", "backup", "example-service-account-with-a-long-name", "test"], "more": 0, "hidden": 1, "tries": 26, "weak": 24}
+TRIED = {"id": "t1", "ip": IPS[1], "first": AT, "last": AT, "names": ["admin", "root", "backup", "example-service-account-with-a-long-name", "test"], "more": 0, "hidden": 1, "tries": 26, "weak": 24, "shapes": 3, "agents": 12}
 
 
 def events(q, own):
@@ -110,8 +110,15 @@ def visitors(_q, _own):
 def visitor_memory(_q, _own):
     row = {"key": IPS[0], "state": "good", "until": "", "why": ["offered only protocols that no browser uses any more (12)"], "spared": "", "last": f"{DAY} 14:55:09 UTC"}
     return {"rows": [row, {**row, "key": "2001:db8:1234:5678::/64", "state": "time", "until": f"{DAY} 23:55:09 UTC", "why": ["asked for files of other systems (1234)", "asked for pages that do not exist (56)"]},
-                     {**row, "key": IPS[1], "state": "watch", "spared": "a scanner of Shadowserver"}], "addresses": 3, "locked": 2, "full": 0,
+                     {**row, "key": IPS[1], "state": "watch", "spared": "a scanner of Shadowserver"}], "addresses": 3, "locked": 2, "full": 0, "early": None, "would": {"all": 0}, "new_kinds": [], "new_rest": 0, "door": {},
             "exceptions": [{"net": "2001:db8:1234:5678::/64", "note": "The yearly test of the example organisation's security partner", "at": f"{DAY} 09:14:00 UTC"}]}
+
+
+def visitor_locks(_q, _own):
+    row = {"key": IPS[0], "why": "Obsolete protocols only", "since": AT - 9e5, "until": 0, "last": AT}
+    return {"rows": [row, {**row, "key": "2001:db8:1234:5678::/64", "why": "Connection by IP address, not by name; Requests for resources not found", "since": 0, "until": AT + 9e5}, {**row, "key": IPS[1], "why": MARKUP}],
+            "locked": 20000, "found": 12345, "page": 1, "each": 50, "wrong": "", "full": 20000, "early": {"n": 12, "at": f"{DAY} 14:55:09 UTC"}, "door": {"out": 20000, "at": f"{DAY} 14:55:09 UTC"},
+            "reasons": [["dead", "Obsolete protocols only"], ["number", "Connection by IP address, not by name"]], "exceptions": visitor_memory(_q, _own)["exceptions"]}
 
 
 MARKUP = "/<img src=x onerror=document.title=1><b>made-up</b>"
@@ -338,23 +345,53 @@ BEACON = {"said": "Two beacons, decoded.", "selection": [{"label": "Family", "va
     {"host": ip, "port": 50443, "time": f"{DAY}T09:14:05", "report": REPORTS[1], "c2": "made-up.example.org", "beacons": [{"operator": "Example operator", "version": "4.2", "os": "Windows 10", "json": {"id": LONG_HASH[:32]}}]} for ip in (*IPS, HOSTS[2])]}
 
 
+def incident_case(_q=None, _o=None, confirmed=False):
+    """A stolen password, for the page Incident assessment: what opens it, and one case (incident.py's shape), both in one."""
+    who, end, taken = "p-0a0b0c0d0e0f", AT + 4500, "Downloads, copies and sendings"
+
+    def entry(t, what, n, **more):
+        return {"t": AT + t, "what": what, "who": who, "on": "", "ip": IPS[0], "entry": n, "source": "Audit log", "usual": False, "group": "", **more}
+    login, change = entry(0, "Signed in: from an address this account had not signed in from before", 4102), entry(3600, "Password reset", 4125, who="manage script", on=who, ip="")
+    data = [entry(300 + 95 * i, "Host list downloaded", 4110 + i, group=taken) for i in range(9)] + [entry(1500 + 20 * i, f"Host-level data viewed: page {i + 1}", 4119 + i, group="Looked at") for i in range(7)]
+    key = entry(4500, "Passkey added", 4131)
+    of = {"way_in": ("seen", [login, change]), "since": ("seen", [login, key]), "affected": ("seen", [change, entry(4200, "Connector target added", 4129), entry(4260, "Sign-up link made", 4130), entry(4400, "Settings changed", 4132), key]), "data": ("seen", data), "supplier": ("unknown", []),
+          "way_back": ("seen", [entry(0, "Signed in now", None, source="Sessions"), key]), "ransom": ("nothing", [])}
+    names = {"seen": "Yes, seen here", "nothing": "Nothing seen", "unknown": "Cannot be known from this server"}
+    asks = ["How did they get in?", "Since when, and for how long?", "What was affected?", "Was data taken?", "Was it a supplier's vulnerability?", "Is a way back in left?", "Is it ransomware?"]
+    answers = [{"key": k, "question": q, "state": state, "answer": names[state], "text": "A made-up answer of one sentence, as long as many of them are.", "evidence": lines, "more": 0, "read": {"entries": 1312, "from": 0, "to": end},
+                "missing": ["A made-up gap in the records."] if state == "unknown" else [], "settles": "The person whose account it is, asked by telephone.", "next": "Ask that person, and end their sessions."} for q, (k, (state, lines)) in zip(asks, of.items())]
+    return {"say": ["No second computer keeps a copy, so nothing outside this server can confirm these records.", "It knows accounts and addresses, not people."], "copy": "none", "asof": f"{DAY} 14:00:00 UTC", "stories_read": True,
+            "accounts": [{"ref": who, "role": "admin", "status": "active"}], "stories": [{"id": "0123456789ab-1", "title": "Password guessing, then a sign-in", "first": AT, "last": end}],
+            "answers": answers, "asked": [{**change, "confirmed": {"who": "p-1a1b1c1d1e1f", "t": end, "counts": True, "made": f"The confirming account was approved by p-2a2b2c2d2e2f on {DAY} 09:00:00 UTC."} if confirmed else None, "closed": None}], "alone": ""}
+
+
+def incident_answer(confirmed=False):
+    """What the press on Assess brings: the case without what opens the page (incident_page.py: GET has the one, POST the other)."""
+    return {k: v for k, v in incident_case(confirmed=confirmed).items() if k not in ("accounts", "stories", "stories_read")}
+
+
 MADE = {
+    "/api/incident": incident_case, "/api/incident/lines": lambda _q, _o: next(a for a in incident_case()["answers"] if a["key"] == "data"),
     "/api/insight": insight, "/api/insight/drill": lambda q, _o: drill(q), "/api/svc/insight": svc_insight, "/api/svc/drill": lambda q, _o: drill(q, True),
     "/api/intel/patterns/counts": lambda _q, _o: {"ready": True, "day": DAY, "analyst": True, "org_rows": 12, "shared": 28, "shared_names": 5, "cross": 45},
     "/api/intel": intel, "/api/kb/service": lambda _q, _o: SERVICE, "/api/kb/service/fields": lambda _q, _o: SERVICE,
     "/api/admin/code-check": code_check, "/api/pipeline/sender-week": sender_week, "/api/pipeline/held": held_back, "/api/intel/patterns": patterns, "/api/intel/patterns/asks": pattern_asks,
     f"/api/beacon/finding/{FINDING['id']}": lambda _q, _o: BEACON, "/api/kb/unresolved": names_seen, "/api/networks": networks, "/api/kb/services": services_kb, "/api/kb/severity-map": severity_map, "/api/settings/region-matches": region_matches, "/api/connectors": connectors, "/api/audit/connectors": sent_out,
+    "/api/audit/verify": lambda _q, o: {**o, "ok": False, "told": "NOT verified. 1 damaged line.", "damaged_lines": [{"entry": 4118, "sha256": LONG_HASH[:64].ljust(64, "0"), "found": f"{DAY} 03:12 UTC", "known": None}]},
     "/api/audit/visitors": visitors, "/api/audit/visitors/requests": visitor_requests, "/api/audit/visitors/memory": visitor_memory,
     "/api/audit/events": events, "/api/audit/overview": audit_overview, "/api/audit/access": access, "/api/audit/sender": sender, "/api/admin/sessions": sessions, "/api/admin/users": users, "/api/audit/signup-conflicts": conflicts, "/api/admin/signup-conflicts": conflicts,
     "/api/admin/invites": lambda _q, o: {**o, "open": [{"id": "i1", "role": "analyst", "email": "example.researcher.longname@example.org", "note": "for the new analyst", "by": PEOPLE[1], "made": AT, "created": AT, "expires": AT + 9e4, "at": AT}]},
     "/api/admin/tried-names": lambda _q, _o: {"lists": [{**TRIED, "ip": ip} for ip in IPS]},
     "/api/admin/decoys": lambda _q, _o: {"names": [{"name": "backup-operator-of-the-old-mail-server-1", "tries": 3, "last": AT, "account": False},
                                                    {"name": "example-account", "tries": 0, "last": 0, "account": True}], "most": 20, "damaged": False},
-    "/api/admin/lockouts": lambda _q, o: {**o, "locked": [{"kind": k, "ip": IPS[0], "range": "203.0.113.0/24", "name": "example-account", "failures": 21, "minutes_left": 42} for k in ("address", "account", "code-reset")]},
+    "/api/admin/lockouts": lambda _q, o: {**o, "locked": [{**lock, "failures": 21, "until": AT + 2520, "minutes_left": 42} for lock in (      # an IPv4 one has no range
+        {"kind": "address", "ip": IPS[0], "name": "", "key": ""}, {"kind": "account", "ip": "2001:db8:1234:5678::", "range": "2001:db8:1234:5678::/64", "name": "example-account", "key": "example-account"},
+        {"kind": "code-reset", "ip": "0.0.0.0", "range": "every address", "name": "example-account", "key": "example-account"})],
+                                           "limits": {"account_fails": 5, "account_minutes": 15, "address_fails": 20, "address_minutes": 15, "address_max_hours": 24, "code_fails": 10, "code_minutes": 60}},
     # one value of 200 characters without a space: the rows about long values in the leak trace and the slowest requests
     "/api/audit/trace": lambda _q, _o: {"matches": [{"t": AT, "who": PEOPLE[0], "kind": "download", "what": LONG_HASH, "page": "/combinations", "matched": 9, "given": 9, "of": 9, "exact": True, "id": "seal-1"}],
                                           "total": 1, "min_share": .5, "max_items": 5000},
-    "/api/admin/monitor": monitor,
+    "/api/admin/monitor": monitor, "/api/audit/visitors/locks": visitor_locks,
     "/api/passkeys": lambda _q, o: {**o, "passkeys": [{"id": str(i), "name": n, "created": AT, "last_used": AT} for i, n in enumerate(("The work computer in the office", "Telephone"))]},
     "/api/findings": findings, "/api/intel/acode/LG-A-0A0B0C0D": acode, "/api/review/1": review, "/api/advisory/dashboard": dashboard, "/api/unusual": unusual,
     "/api/unusual/u1/devices": lambda _q, _o: {"day": DAY, "total": 3, "devices": [{"ip": ip, "network": NETS[i], "records": 12} for i, ip in enumerate(IPS)]},

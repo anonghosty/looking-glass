@@ -20,7 +20,8 @@
   const WORD = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info", "": "Not rated" };
   const PILL = { critical: "bad", high: "warn", medium: "info", low: "", info: "", "": "warn" };
   const PAGE = 60;
-  let data = null, tab = "not_rated", shown = PAGE;
+  let data = null, tab = "not_rated", shown = PAGE, backTo = "";
+  window.LGBack?.keep("severity", () => tab, (v) => { if (window.LGBack.known("sev", v)) backTo = v; });
 
   async function load(first) {
     if (first && window.LGLoader?.wait && !load.waiting) {   // the page's logo stays until this card has its data
@@ -29,7 +30,7 @@
     try { data = await get("/api/kb/severity-map"); }
     catch (e) { if (first) { $("cardSev").hidden = true; return; } $("sevStatus").textContent = `Could not load: ${window.LGLoader.errorText(e)}`; return; }
     $("cardSev").hidden = false;
-    if (first) tab = data.counts.not_rated ? "not_rated" : "all";
+    if (first) tab = backTo || (data.counts.not_rated ? "not_rated" : "all");
     render();
   }
 

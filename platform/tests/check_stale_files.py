@@ -15,6 +15,7 @@ output names each file. The release builder's history (from the published reposi
 small made-up repository. Also: the updater and the release builder use it, and both check lists run this check.
 No database, no network. Run: .venv/bin/python tests/check_stale_files.py
 """
+import ast
 import glob
 import os
 import re
@@ -67,7 +68,8 @@ SHIPPED = ["app.py", "auth.py", "static/js/app.js", "static/css/app.css", "templ
            "tools/helper.py", "deploy/update_libraries.sh", "security_testing/security_retest.py", ".env.example",
            "data/issues.json", "requirements.lock"]
 STALE = ["old_module.py", "static/js/signin-look.js"]          # former Looking Glass files: on the history list
-HISTORY_ONLY = STALE + ["static/js/gone-long-ago.js", "tools/retired_tool.py"]   # shipped once; the last two not here
+HISTORY_ONLY = STALE + ["static/js/gone-long-ago.js", "tools/retired_tool.py",   # shipped once; these two not here
+                        "static/js/.env.old.js"]         # here, and kept: no .env.* is ever moved
 # on neither list: someone's own files, one in every platform code folder; never moved, always named
 UNKNOWN = ["my_top.py", "static/js/mine.js", "static/css/mine.css", "templates/mine.html", "tests/check_mine.py",
            "tools/mine.py", "deploy/mine.sh", "security_testing/mine.py", "manage/my_own.sh", "static/img/mine.svg"]
@@ -76,7 +78,8 @@ PROTECTED = ["data/users.json", "data/tls/key.pem", ".env", ".env.before-install
              ".venvs/venv-1/lib/mod.py", "logs/app.log", "backups/old/thing.py", "static/data/adm1/xx.json",
              "notes.txt", "deploy/looking-glass.service", "tools/discovery.json",
              "static/js/debug.log", "tools/.ruff_cache/cache.json",   # compiled Python: tests/check_compiled_python.py
-             "tests/data/sample.json", "deploy/server.pem", "templates/.env.local"]
+             "tests/data/sample.json", "deploy/server.pem", "templates/.env.local",
+             ".env.swp", ".env.local.swo", "deploy/.env.swp", "static/js/.env.swp", "static/js/.env.old.js"]
 
 W = tempfile.mkdtemp(prefix="lg-stale-check-")
 try:
@@ -152,6 +155,13 @@ try:
     ok("every listed file is untouched", all(open(os.path.join(pf, *s.split("/"))).read() == f"content of {s}\n" for s in SHIPPED))
     left = [p for p in PROTECTED if not exists(pf, p)]
     ok("data/, .env*, .venv, .venvs, logs, backups, non-code folders and this computer's files: untouched", not left, left)
+    envs = [p for p in PROTECTED if p.rsplit("/", 1)[-1].startswith(".env")]
+    ok("every .env.*, an editor's copy too: its content unchanged, and the update does not name it",
+       all(open(os.path.join(pf, *p.split("/"))).read() == f"content of {p}\n" for p in envs) and ".env." not in r.stdout, r.stdout)
+    ents = {e["rel"]: e["high"] for e in SF.unlisted_entries(pf, "platform", SHIPPED)}
+    ok("...while the code check lists the editor's copies, not HIGH, and no other .env.*",
+       {x: h for x, h in ents.items() if ".env" in x} == {".env.swp": False, ".env.local.swo": False, "static/js/.env.swp": False}
+       and {p for p in envs if not SF.not_checked(p)} == {".env.swp", ".env.local.swo", "deploy/.env.swp", "static/js/.env.swp"}, ents)
     ok("symbolic links: neither moved nor followed (their targets are untouched)",
        os.path.islink(os.path.join(pf, "static", "js", "link.js")) and os.path.islink(os.path.join(pf, "linked_top.py"))
        and os.path.islink(os.path.join(pf, "tools", "linked_dir"))
@@ -343,11 +353,71 @@ with tempfile.TemporaryDirectory(prefix="lg-stale-parts-") as t:
     open(os.path.join(pipe_, "shadowserver_pipeline.py"), "w").close()
     ok("the platform's folder is read under any name, the pipeline's also when it is called shadowserver",
        alone == [plat_] and part_folders(plat_) == [plat_, pipe_], (alone, part_folders(plat_)))
+# a program that runs on another computer, and the one folder it keeps its files in there
+ELSEWHERE = {"deploy/lg_keep.py": "/var/lib/lg-keep"}
+OWN_NAMES = set(_B[3:-1].split("|")) - {"base"}
+
+
+def _pairs(tree):
+    """Every (what is set, to what) of a program."""
+    for n in ast.walk(tree):
+        for t in n.targets if isinstance(n, ast.Assign) else ():
+            both = isinstance(t, ast.Tuple) and isinstance(n.value, ast.Tuple)
+            yield from zip(t.elts, n.value.elts) if both else [(t, n.value)]
+
+
+def _is_base(x):
+    return isinstance(x, ast.Name) and x.id in ("base", "HOME") or isinstance(x, ast.Attribute) and x.attr == "base"
+
+
+def _takers(tree):
+    """{function or class: (the place of its `base`, what it is when nothing is given)}."""
+    out = {}
+    named = [(f, f.name) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)]
+    named += [(f, c.name) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for f in c.body if getattr(f, "name", "") == "__init__"]
+    for f, name in named:
+        names = [a.arg for a in f.args.args if a.arg != "self"]
+        if "base" in names:
+            back = names.index("base") - len(names) + len(f.args.defaults)
+            out[name] = names.index("base"), f.args.defaults[back] if back >= 0 else None
+    return out
+
+
+def only_in(source, home):
+    """Whether `base` is that folder everywhere in a program: HOME is set once and to it, every call hands on `base` or HOME, and no
+    name for a folder of Looking Glass's own is in it."""
+    tree = ast.parse(source)
+    takes, pairs, walked = _takers(tree), list(_pairs(tree)), list(ast.walk(tree))
+    homes = [v for t, v in pairs if getattr(t, "id", "") == "HOME"]
+    given = [v for t, v in pairs if _is_base(t) and getattr(t, "id", "") != "HOME"]
+    stored = sum(_is_base(n) and isinstance(n.ctx, ast.Store) for n in walked)
+    plain = stored == len(given) + len(homes)                    # none set by a loop, a "with" or in another way
+    given += [d for _i, d in takes.values() if d is not None]
+    for n in walked:
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") in takes:
+            i, default = takes[n.func.id]
+            given += [k.value for k in n.keywords if k.arg == "base"] or n.args[i:i + 1] or [default]
+            plain = plain and not any(isinstance(a, ast.Starred) for a in n.args) and all(k.arg for k in n.keywords)
+    return (plain and len(homes) == 1 and getattr(homes[0], "value", "") == home and bool(given) and all(map(_is_base, given))
+            and not OWN_NAMES & {getattr(n, "id", "") for n in walked})
+
+
+FAR = "HOME = '/var/lib/x'\ndef take(asked, base=HOME):\n    return os.path.join(base, 'made.json')\ntake(1)\n"
+NEAR = ("take(1, os.getcwd())", "take(1, base=os.path.dirname(__file__))", "take(*asked)", "take(1, **asked)", "HOME = '.'", "base = '.'", "HERE = '.'",
+        "for base in asked: take(1, base)", "def again(base='.'): return take(1, base)")
+taken = [x for x in NEAR if only_in(f"{FAR}{x}\n", "/var/lib/x")]
+ok("a program of another computer is told by its one folder; with one call, name or value that could be a folder of Looking Glass it is none",
+   only_in(FAR, "/var/lib/x") and not only_in(FAR, "/opt/x") and not taken, taken)
+for rel, home in ELSEWHERE.items():
+    with open(os.path.join(HERE, rel), encoding="utf-8") as fh:
+        ok(f"{rel}: its files lie in {home} of the other computer, never in a folder of Looking Glass", only_in(fh.read(), home))
 PARTS = part_folders(HERE, os.environ.get("LG_DB_DIR", ""))
 made, unnamed = [], []
 for pdir in PARTS:
     for sub in ("", "deploy", "manage", "tools", "security_testing", "bin"):
         for f in sorted(glob.glob(os.path.join(pdir, sub, "*.py"))):
+            if pdir == HERE and os.path.relpath(f, pdir) in ELSEWHERE:
+                continue
             for i, ln in enumerate(open(f, encoding="utf-8", errors="replace"), 1):
                 for name in TOPRX.findall(ln):
                     if name == "..":

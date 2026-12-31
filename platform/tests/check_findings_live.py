@@ -117,6 +117,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
     # the Findings page: busy while its request runs, cleared on an error; it watches, and waits while someone types
     fjs = r"""
 let W = null, ready = 0, gate = null, mode = "ok";
+globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 window.LGFindingsLive = { watch(o) { W = o; }, mine() {} };
 window.LGLoader.ready = () => { ready++; };
 N.prototype.contains = function (x) { while (x) { if (x === this) return true; x = x.parent; } return false; };
@@ -164,6 +165,10 @@ const tick = () => new Promise((r) => globalThis.REAL(r, 5));
   const ta = IDS.fdList.querySelector("textarea"); ta.value = "half a reply"; for (const f of IDS.fdList.on.input || []) f({ target: ta });
   LATER.shift()(); await tick(); await answer(); R.typing = { asks, later: LATER.length }; ta.value = "";
   D.looking = false; LATER.shift()(); await tick(); await answer(); R.done = { asks, later: LATER.length };
+  const box = () => IDS.fdList.querySelector("textarea"), begun = box();      // a reply begun while the list is on its way
+  W.refresh(); await tick(); begun.value = "half a reply"; for (const f of IDS.fdList.on.input || []) f({ target: begun });
+  await answer(); R.begun = { same: box() === begun, later: LATER.length };
+  W.refresh(); await tick(); await answer(); R.asked = box() !== begun;
   console.log(JSON.stringify(R));
 })().catch((e) => console.log(JSON.stringify({ fatal: String(e && e.stack) })));
 """
@@ -172,6 +177,11 @@ const tick = () => new Promise((r) => globalThis.REAL(r, 5));
     ok("a code's meaning still being worked out: the page asks again a little later", RL.get("first") == {"asks": 1, "later": 1}, str(RL) if RL else rawl[-300:])
     ok("...not over a reply being typed, only later again", RL.get("typing") == {"asks": 1, "later": 1}, str(RL.get("typing")))
     ok("...and no more once it is in", RL.get("done") == {"asks": 2, "later": 0}, str(RL.get("done")))
+    ok("a reply begun while the list is on its way: the page stands still and reads again later", RL.get("begun") == {"same": True, "later": 1}, str(RL))
+    ok("...but \"Show the changes\", pressed while writing, shows them", RL.get("asked") is True, str(RL))
+    asks_once = " || (!atWork && busy())"
+    RB, rawb = H.run("globalThis.REAL = setTimeout;\n" + ljs.replace(asks_once, ""))
+    ok("planted: a page that looks only before it asks for the list is found", ljs.count(asks_once) == 1 and (RB or {}).get("begun", {}).get("same") is False, str(RB) if RB else rawb[-300:])
     # the list drawn anew (that reread, someone else's change): what the person opened or closed stays so
     ojs = fjs.split("const tick = ")[0] + r"""
 const tick = () => new Promise((r) => setTimeout(r, 5));

@@ -21,6 +21,7 @@ import re
 import threading
 import time
 
+import auth
 import ip_find
 import reqjson
 import switches
@@ -217,7 +218,7 @@ class DataAccessLog:
         if event != "data_exported" and not enabled():
             return False
         user = self.user_of() or ""
-        if not user or user.startswith("lg-selftest"):
+        if not user or user.startswith(auth.TEST_PREFIX):
             return False
         sel = self.selection(args)
         if lookup:

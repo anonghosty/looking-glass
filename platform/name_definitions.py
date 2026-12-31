@@ -134,7 +134,7 @@ def api_kb_malpedia_search():
     if not _A._kb_allowed():
         return _A.jsonify(error="Definitions are for researchers and admins."), 403
     if not _A.malpedia.enabled:
-        return _A.jsonify(error="Malpedia lookups are not set up (MALPEDIA_TOKEN in .env)."), 503
+        return _A.jsonify(error="Malpedia lookups are not set up: an administrator adds the token in Settings, Keys."), 503
     q = (_A.request.args.get("q") or "").strip()
     if not 3 <= len(q) <= 60:
         return _A.jsonify(error="Type 3 to 60 characters."), 400
@@ -156,7 +156,7 @@ def api_kb_check():
     if not _A._kb_change_allowed():
         return _A.jsonify(error="Only researchers and admins can start this."), 403
     if not _A.malpedia.enabled:
-        return _A.jsonify(error="Malpedia lookups are not set up (MALPEDIA_TOKEN in .env)."), 503
+        return _A.jsonify(error="Malpedia lookups are not set up: an administrator adds the token in Settings, Keys."), 503
     started = _A._autocheck()
     return _A.jsonify(started=started, check=_A._AUTOCHECK,
                    note="" if started else "A check is already running (perhaps in another worker); refresh in a minute.")

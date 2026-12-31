@@ -200,21 +200,21 @@
 
   function askToSwitch(d, turnOn, opener, say) {
     const p = d.purge, pv = p.preview || {};
-    const back = el("div", "st-modal-back"), m = el("section", "st-modal q-modal");
+    const back = el("div", "pop-back"), m = el("section", "pop pop-m pop-in q-modal");
     m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); m.setAttribute("aria-labelledby", "qPurgeTitle");
-    const h = el("h2", null, turnOn ? "Turn on the quarterly purge" : "Turn off the quarterly purge"); h.id = "qPurgeTitle";
-    m.append(h);
+    const { head, x } = window.LGDialogs.head({ kind: "Quarterly report", title: turnOn ? "Turn on the quarterly purge" : "Turn off the quarterly purge", id: "qPurgeTitle", icon: "lock" });
+    const parts = el("div", "pop-body"), field = el("div", "wk-ask");
     if (turnOn) {
-      m.append(el("p", "q-hint", "Read what it deletes, and when:"));
+      parts.append(el("p", "q-hint", "Read what it deletes, and when:"));
       const ul = el("ul", "q-list-plain");
       ul.append(el("li", null, whatItDeletes(pv, false)),
         el("li", null, `Only from the report collections: the rows of the Shadowserver reports the database pipeline loads. The last ${pv.keep_days || 31} days are always kept.`),
         el("li", null, "Never deleted: findings, cases, advisories and the quarterly reports."),
         el("li", null, `After that, once every quarter: ${d.rules.working_days} working days (Monday to Friday) after the quarter ends, on the next working day, when that quarter's report is VALID. The timing cannot be changed.`),
         el("li", null, "Deleted rows cannot be brought back. You can turn the purge off here at any time before a purge day."));
-      m.append(ul);
+      parts.append(ul);
     } else {
-      m.append(el("p", "q-hint", "Nothing is deleted while it is off. A waiting purge permit is removed, so a purge that has not run yet does not run"
+      parts.append(el("p", "q-hint", "Nothing is deleted while it is off. A waiting purge permit is removed, so a purge that has not run yet does not run"
         + `${pv.permit ? ` (the one on ${day(pv.purge_day)})` : ""}. Turning it on again later needs your password again.`));
     }
     const f = el("form", "wk-pw");
@@ -224,13 +224,16 @@
     const go = el("button", "lg-btn primary", turnOn ? "Turn on the quarterly purge" : "Turn off the quarterly purge"); go.type = "submit";
     const no = el("button", "pill-btn", "Cancel"); no.type = "button";
     const msg = el("p", "q-msg"); msg.setAttribute("role", "status");
-    f.append(lab, inp, go, no); m.append(f, msg);
-    const close = () => { back.remove(); m.remove(); opener?.focus(); };
-    no.addEventListener("click", close); back.addEventListener("click", close);
-    m.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } });
+    const foot = el("div", "pop-foot"); foot.append(no, go); field.append(lab, inp, msg); parts.append(field); f.append(parts, foot); m.append(head, f);
+    const close = () => { inp.value = ""; window.LGDialogs.leave(m, back); opener?.focus(); };
+    // while its request runs it stays, so that a refusal is read where it was asked
+    let busy = false;
+    const hold = (on) => { busy = on; no.disabled = on; x.disabled = on; }, shut = () => { if (!busy) close(); };
+    for (const b of [no, x]) b.addEventListener("click", shut); back.addEventListener("click", shut);
+    m.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); shut(); } });
     f.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      go.disabled = true; no.disabled = true; msg.className = "q-msg lg-loading";
+      go.disabled = true; hold(true); msg.className = "q-msg lg-loading";
       msg.textContent = turnOn ? "Turning the quarterly purge on" : "Turning the quarterly purge off";
       try {
         const payload = { enabled: turnOn, password: inp.value };
@@ -240,16 +243,16 @@
         (text) => { msg.textContent = text; });
         if (!r.ok) {
           msg.className = "q-msg bad"; msg.textContent = j.error || `Looking Glass answered ${r.status}.`;
-          go.disabled = false; no.disabled = false; inp.value = ""; inp.focus();
+          go.disabled = false; hold(false); inp.value = ""; inp.focus();
           if (r.status === 409 && j.purge) { close(); await load().catch(() => {}); say(j.error, true); }
           return;
         }
         close();
         await load().catch(() => {});
         say(turnOn ? "The quarterly purge is on. It is in the audit log." : "The quarterly purge is off: nothing is deleted. It is in the audit log.");
-      } catch (e) { msg.className = "q-msg bad"; msg.textContent = plain(e); go.disabled = false; no.disabled = false; }
+      } catch (e) { msg.className = "q-msg bad"; msg.textContent = plain(e); go.disabled = false; hold(false); }
     });
-    document.body.append(back, m); inp.focus();
+    window.LGDialogs.show(m, back); inp.focus();
   }
 
   function purgeCard(d) {

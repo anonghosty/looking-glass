@@ -28,19 +28,18 @@
   let win = null;
   function build() {
     if (win) return win;
-    const back = el("div", "lk-back"); back.hidden = true;
-    const box = el("section", "lk-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true");
-    const head = el("div", "lk-head"), title = el("h2", null, "Looking up…"), close = el("button", "icon-btn");
-    close.type = "button"; close.append(window.LGLoader.closeIcon()); close.setAttribute("aria-label", "Close (a look-up still running stops)");
+    const back = el("div", "pop-back lk-back"); back.hidden = true;
+    const box = el("section", "pop pop-m pop-in lk-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true");
+    const { head, name: title, x: close } = window.LGDialogs.head({ kind: "Look-up", title: "Looking up…", id: "lkTitle", icon: "search", close: "Close (a look-up still running stops)" });
+    box.setAttribute("aria-labelledby", "lkTitle");
     close.title = "Close: a look-up still running stops (the user, 2026-11-19)";
-    head.append(title, close);
     const intro = el("p", "lk-intro");
     const bar = el("div", "lk-bar"), fill = el("i"); bar.append(fill); bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
     const stats = el("div", "lk-stats");
     const mk = (lbl) => { const d = el("div"), b = el("b", null, "0"); d.append(b, el("span", null, lbl)); stats.append(d); return b; };
     const sDone = mk("done"), sTotal = mk("to look up"), sFail = mk("not checked"), sTime = mk("seconds");
     const now = el("div", "lk-now mono"), log = el("ol", "lk-log mono"), msg = el("p", "lk-msg");
-    box.append(head, intro, bar, stats, now, log, msg);
+    const parts = el("div", "pop-body"); parts.append(intro, bar, stats, now, log, msg); box.append(head, parts);
     document.body.append(back, box);
     // closing the window while a look-up runs STOPS it (the list being gathered, and the server's job): the user,
     // 2026-11-19: "I should be able to close it even when it's loading so it stops searching"

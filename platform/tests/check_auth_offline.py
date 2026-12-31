@@ -103,7 +103,7 @@ def password_step(name, pw=PW):
 
 
 def mfa(c, value):
-    return c.post("/login", data={"step": "mfa", "code": value, "next": "/"}, headers=UA)
+    return c.post("/login", data={"step": "mfa", "code": value}, headers=UA)
 
 
 def notice_then_continue(c, r):
@@ -284,7 +284,7 @@ try:
     tok = sessions.create(ADMIN, "127.0.0.1", UA["User-Agent"])
     cl = A.app.test_client(); cl.set_cookie("lg_session", tok)
     csrf = sessions.s[auth._h(tok)]["csrf"]
-    r = cl.post("/api/admin/users/chk-external", json={"action": "delete"}, headers=dict(UA, **{"X-CSRF-Token": csrf}))
+    r = cl.post("/api/admin/users/change", json={"name": "chk-external", "action": "delete"}, headers=dict(UA, **{"X-CSRF-Token": csrf}))
     ok("an administrator deletes chk-external", r.status_code == 200 and not users.get("chk-external"), f"{r.status_code} {r.get_data(as_text=True)[:120]}")
     ok("…its name is kept as reserved", "chk-external" in (json.load(open(users.path)).get("deleted_names") or []))
     sessions.end(token=tok)

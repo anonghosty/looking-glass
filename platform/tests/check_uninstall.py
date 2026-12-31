@@ -86,7 +86,8 @@ def setup(tmp, cmd_owner="self", mongo_conf=None):
                LG_UNINSTALL_BIN=str(tmp / "sys/bin/shadowserver"), LG_UNINSTALL_MAN=str(tmp / "sys/man/shadowserver.1"),
                LG_UNINSTALL_COMPLETION=str(tmp / "sys/compl/shadowserver"), LG_UNINSTALL_MONGOD_CONF=str(conf),
                LG_AUDIT_KEY_DIR=str(tmp / "sys/etc-audit"), LG_UNINSTALL_CADDYFILE=str(tmp / "sys/Caddyfile"),
-               LG_UNINSTALL_CA_COPY_DIR=str(tmp / "sys/etc-ca"), TMPDIR=str(tmp))
+               LG_UNINSTALL_CA_COPY_DIR=str(tmp / "sys/etc-ca"),
+               LG_UNINSTALL_DOOR=str(tmp / "sys/lg-door"), LG_UNINSTALL_EVIDENCE_DIR=str(tmp / "sys/etc-evidence"), TMPDIR=str(tmp))
     return root, env, cron, log
 
 
@@ -320,6 +321,90 @@ def caddy_cases():
                 check("…the command to run is that tool's, also pasted from a folder with a space",
                       shlex.split(told) == ["sudo", str(tool), "remove"], told)
                 check("…and the folder with that tool stays", tool.exists() and ("NOT deleted" in r.stdout) == files, detail)
+
+
+def door_cases():
+    """The door: said to be removed only when its own command did it; when it stopped, visitors may still be shut out. In a
+    folder with a space, with a stand-in for that command."""
+    for rc, args, whose in ((0, ["--yes", "--remove-files"], "self"), (1, ["--yes"], "self"), (1, ["--yes", "--remove-files"], "self"),
+                            (1, ["--dry-run"], "self"), (1, ["--yes"], "another")):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t) / "my lg"
+            tmp.mkdir()
+            root, env, _, log = setup(tmp)
+            tool, files, what = tmp / "sys/lg-door", "--remove-files" in args, " ".join(args)
+            stub(tmp / "sys", "lg-door", f'echo "lg-door $*" >> "{log}"\nexit {rc}')
+            of = os.path.realpath(root / "platform") if whose == "self" else "/srv/elsewhere/platform"
+            (tmp / "sys/systemd/lg-door.service").write_text(f"# Looking Glass: {of}\n[Unit]\n")
+            r = run(root, env, *args, "--i-understand-data-loss")
+            calls, detail = log.read_text() if log.exists() else "", (r.returncode, (r.stdout + r.stderr)[-700:])
+            if "--dry-run" in args or whose == "another":
+                check(f"{what}, {whose}'s door: its command is not run", r.returncode == 0 and "lg-door remove" not in calls and "NOT removed" not in r.stdout, detail)
+            elif rc == 0:
+                check(f"{what}, the door went: said so", r.returncode == 0 and "\nlg-door remove\n" in calls and "the door removed" in r.stdout
+                      and "Looking Glass is uninstalled." in r.stdout and root.exists() != files, detail)
+            else:
+                check(f"{what}, the door's command stopped: said to be NOT removed and what that means, exit 1, never 'uninstalled' alone",
+                      r.returncode == 1 and "\nlg-door remove\n" in calls and "the door: NOT removed" in r.stdout and "may still be shut out" in r.stdout
+                      and "Looking Glass is uninstalled." not in r.stdout and "except the door" in r.stdout, detail)
+                told = next((ln.partition(", run: ")[2] for ln in r.stdout.splitlines() if "the door: NOT" in ln), "")
+                check("…with the command, also pasted from a folder with a space, and the folder stays", shlex.split(told) == ["sudo", str(tool), "remove"]
+                      and root.exists() and ("NOT deleted" in r.stdout) == files, told)
+
+
+def evidence_cases():
+    """The copy to a second computer (deploy/evidence_feed.sh): its key, salt and account. A removal that stopped is said and tried
+    again at the next run, when the unit is gone already; a key without a unit is found; another installation's is never touched."""
+    def place(t, whose, unit, rc):
+        tmp = Path(t) / "my lg"
+        tmp.mkdir()
+        root, env, _, log = setup(tmp)
+        keys, tool = tmp / "sys/etc-evidence", root / "platform/deploy/evidence_feed.sh"
+        keys.mkdir()
+        (keys / "key").write_text("made up\n")
+        of = {"self": os.path.realpath(root / "platform"), "another": "/srv/elsewhere/platform"}.get(whose)
+        if of:
+            (keys / "folder").write_text(of + "\n")
+        if unit:
+            (tmp / "sys/systemd/looking-glass-evidence.service").write_text(f"[Service]\nWorkingDirectory={root / 'platform'}\n")
+        stand_in(tool, log, keys, rc)
+        return tmp, root, env, log, keys, tool
+
+    def stand_in(tool, log, keys, rc):
+        stub(tool.parent, tool.name, f'echo "evidence_feed $*" >> "{log}"\n[ {rc} = 0 ] || exit {rc}\nrm -f "{keys}/key" "{keys}/folder"; rmdir "{keys}"')
+
+    def outcome_of(root, env, log, *args):
+        r = run(root, env, *args, "--i-understand-data-loss")
+        return r, (log.read_text() if log.exists() else "").count("\nevidence_feed remove\n"), (r.returncode, (r.stdout + r.stderr)[-900:])
+    for args in (["--yes"], ["--yes", "--remove-files"]):
+        with tempfile.TemporaryDirectory() as t:
+            tmp, root, env, log, keys, tool = place(t, "self", True, 1)
+            r, ran, detail = outcome_of(root, env, log, *args)
+            what, files = " ".join(args), "--remove-files" in args
+            check(f"{what}, the second computer's removal stopped: said to be NOT removed, with the key and the account, exit 1",
+                  r.returncode == 1 and ran == 1 and "the copy to the second computer: NOT removed" in r.stdout and str(keys) in r.stdout
+                  and "lg-evidence" in r.stdout and "Looking Glass is uninstalled." not in r.stdout, detail)
+            told = next((ln.partition(", run: ")[2] for ln in r.stdout.splitlines() if "second computer: NOT" in ln), "")
+            check("…with the command, also pasted from a folder with a space, and the folder with that tool stays",
+                  shlex.split(told) == ["sudo", str(tool), "remove"] and tool.exists() and ("NOT deleted" in r.stdout) == files, told)
+            stand_in(tool, log, keys, 0)
+            gone = not (tmp / "sys/systemd/looking-glass-evidence.service").exists()
+            r, ran, detail = outcome_of(root, env, log, *args)
+            check("…the next run, its unit gone already, tries again: key and folder gone, uninstalled", gone and r.returncode == 0 and ran == 2
+                  and not keys.exists() and "Looking Glass is uninstalled." in r.stdout and root.exists() != files, detail)
+    for whose, args, runs, says in (("self", ["--yes"], 1, "its key and account removed"), ("self", ["--dry-run"], 0, "would look whose"),
+                                    ("another", ["--yes", "--remove-files"], 0, "belongs to the installation in /srv/elsewhere/platform"),
+                                    ("nobody", ["--yes"], 0, "cannot tell whose it is")):
+        with tempfile.TemporaryDirectory() as t:
+            tmp, root, env, log, keys, tool = place(t, whose, False, 0)
+            r, ran, detail = outcome_of(root, env, log, *args)
+            check(f"{' '.join(args)}, a key without a unit, {whose}'s: " + ("removed" if runs else "not touched") + ", said so, the plan names it",
+                  r.returncode == 0 and ran == runs and keys.exists() != bool(runs) and says in r.stdout and "only if they are this folder's" in r.stdout, detail)
+    with tempfile.TemporaryDirectory() as t:
+        tmp, root, env, log, keys, tool = place(t, "another", True, 0)
+        r, ran, detail = outcome_of(root, env, log, "--yes")
+        check("a unit of this folder, the key another installation's: the unit goes, the key stays", r.returncode == 0 and ran == 0 and (keys / "key").exists()
+              and not (tmp / "sys/systemd/looking-glass-evidence.service").exists(), detail)
 
 
 def dialog_stub(tmp, answers):
@@ -577,6 +662,8 @@ def main():
     audit_key_cases()
     tls_cases()
     caddy_cases()
+    door_cases()
+    evidence_cases()
     real_database_case()
 
     with tempfile.TemporaryDirectory() as t:   # an odd database name is refused before anything happens

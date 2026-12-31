@@ -22,9 +22,17 @@ import threading
 import time
 from datetime import date, timedelta
 import filesig  # noqa: E402
+import kept_aside
 
 KEEP_DAYS = 30
 BACKFILL_DAYS = 14
+
+
+def _whole(d):
+    """What _save() writes: {"names": {name: {report: date}}, "days": [date]}."""
+    texts = [d["days"], *d["names"].values()]
+    return all(isinstance(x, str) for part in texts for x in part) and all(
+        isinstance(day, str) for reps in d["names"].values() for day in reps.values())
 
 
 class SeenIndex:
@@ -45,7 +53,9 @@ class SeenIndex:
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
-        except (OSError, ValueError):
+            if not _whole(d):
+                return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return
         with self.lock:
             for n, reps in (d.get("names") or {}).items():
@@ -91,7 +101,9 @@ class SeenIndex:
     def _save(self):
         tmp = f"{self.path}.{os.getpid()}.tmp"
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            kept_aside.before_write(self.path, _whole)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, indent=1, sort_keys=True)
             os.replace(tmp, self.path)
             self.mtime = filesig.sig(self.path)

@@ -31,6 +31,7 @@ from flask import g, jsonify
 
 import findings as _findings     # what viewers who do not see hosts get of a finding (mask_text, served_comment)
 import reqjson
+import visitor_reports as _reports     # the pages of an activity report, by who holds it
 
 MAX_ITEMS = 40
 # n18 (the user, 2026-12-08: "its back now thats a bug"): a bell whose system read failed never says "up to date".
@@ -151,6 +152,9 @@ def install(app, ctx):
         """Where to act on it: the advisory for its advisor, the review for the manager deciding it, else the finding."""
         fid = x["id"]
         holds = x.get("assignee") == user and x["status"] not in ("closed", "advisory")
+        if x.get("activity"):                    # an activity report has a page of its own for each step (visitor_reports.py)
+            page = _reports.PAGES.get(x["status"]) if holds else None
+            return page.replace("<code>", x["activity"]) if page else f"/findings#f{fid}"
         if holds and x["status"] == "advisor" and x.get("kind") != "case" and hp("advisory"):
             return f"/advisory/{fid}"
         if holds and x.get("review") and not x["review"].get("decision") and hp("management"):
@@ -192,7 +196,7 @@ def install(app, ctx):
         # waiting first, newest first across both kinds, before the cut: a finding waiting for them is never cut off
         # below older system alerts (review 2026-11-29)
         sys_items, ok = system_for(user)
-        items = sorted(sys_items + items_for(user), key=lambda n: (not n["waiting"], -n["at"]))
+        items = sorted(sys_items + items_for(user), key=lambda n: (not n.get("stays"), not n["waiting"], -n["at"]))
         return jsonify(count=len(items), waiting=sum(1 for n in items if n["waiting"]), items=items[:MAX_ITEMS],
                        **system_state(ok))
 
@@ -209,7 +213,7 @@ def install(app, ctx):
         if not ok:                       # A4: a failed read clears nothing (not even the findings' part) and says so
             return jsonify(ok=False, cleared=0, error=CLEAR_FAIL_WORDS, **system_state(ok)), 503
         current = {n["id"]: n["at"] for n in items_for(user)}
-        sys_now = [n["id"] for n in sys_list]
+        sys_now = [n["id"] for n in sys_list if not n.get("stays")]      # one that stays, nobody clears (LG Activity alerts are off)
         if b.get("all"):
             ids = list(current) + sys_now
         else:

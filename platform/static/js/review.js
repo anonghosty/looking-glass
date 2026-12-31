@@ -130,7 +130,8 @@
     said.append(rs, as);
     main.append(said);
     // the views: the Executive portal itself, filtered to each
-    let tab = rv.drill_code ? "d" : "r";                 // the view that is open
+    let tab = rv.drill_code ? "d" : "r", kept = "";      // the view that is open; the one it was left on (page-back.js)
+    window.LGBack?.keep("view", () => tab, (v) => { kept = v; });
     const viewsOf = (d) => {
       const vs = el("section", "rv-card rv-views");
       vs.append(el("h2", null, "The views, as the Executive portal shows them"));
@@ -193,7 +194,10 @@
         pats.append(p);
       }
       vs.append(pats, pane);
-      show(views.some((v) => v[0] === tab) ? tab : views[0][0]);
+      const has = (k) => views.some((v) => v[0] === k);
+      if (has(kept)) tab = kept;
+      kept = "";
+      show(has(tab) ? tab : views[0][0]);
       return vs;
     };
     let vs = viewsOf(d);

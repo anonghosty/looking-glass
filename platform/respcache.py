@@ -12,10 +12,10 @@ When several requests for the same key come in at once, one computes and the oth
 repeating the work. Values are treated as read-only by the callers (they copy before adding per-request fields).
 """
 import functools
-import logging
-import os
 import threading
 from collections import OrderedDict
+
+from backup_fresh import env_number
 
 
 class ResultCache:
@@ -67,13 +67,7 @@ def settle_max_seconds():
     imports this module before it loads .env, so a value read at import missed .env whenever the app was started
     without gunicorn.conf.py (tracking row 20). A value that is not a whole number is logged as an error and the
     default is used."""
-    raw = os.environ.get("SETTLE_MAX_SECONDS", "120")
-    try:
-        return int(raw)
-    except ValueError:
-        logging.getLogger("looking-glass").error(
-            "SETTLE_MAX_SECONDS=%r is not a whole number: 120 is used instead (docs/CONFIGURATION.md)", raw)
-        return 120
+    return env_number("SETTLE_MAX_SECONDS", 120)
 
 
 def settled(day, sig, now):

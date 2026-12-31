@@ -67,7 +67,7 @@ FEATURES = {
         "docs": [("docs/ROLES.md", "Abused or Compromised"), ("docs/TECHNICAL_REFERENCE.md", "external_access.py")],
     },
     "decoy_names": {
-        "tour": [("/admin", "#decoys")],
+        "tour": [("/activity", "#decoys")],
         "glossary": ["decoy_name"],
         "docs": [("docs/SECURITY.md", "### Decoy names"), ("docs/USER_GUIDE.md", "SECURITY.md#decoy-names"),
                  ("docs/TECHNICAL_REFERENCE.md", "decoy_names.py")],
@@ -95,6 +95,45 @@ FEATURES = {
         "docs": [("docs/CONNECTORS.md", "## Setting up OpenCTI"), ("docs/CONNECTORS.md", "## Setting up MISP"),
                  ("docs/CONNECTORS.md", "## How the data stays up to date"),
                  ("docs/CONFIGURATION.md", "## Connectors (OpenCTI and MISP)")],
+    },
+    # 2026-12-29: LG Activity, what external sources know of a visitor, the reports to other teams; Settings -> Location data
+    "activity": {
+        "tour": [("/activity", "#pNumbers")],
+        "glossary": ["lg_activity"],
+        "docs": [("docs/USER_GUIDE.md", "## LG Activity"), ("docs/TECHNICAL_REFERENCE.md", "activity.py")],
+    },
+    "outside_sources": {
+        "tour": [("/activity", "#pSources")],
+        "glossary": ["external_sources"],
+        "docs": [("docs/USER_GUIDE.md", "**External sources.**"), ("docs/TECHNICAL_REFERENCE.md", "outside_sources.py")],
+    },
+    "visitor_reports": {
+        "tour": [("/activity", "#pHosts")],
+        "glossary": ["activity_report"],
+        "docs": [("docs/USER_GUIDE.md", "**Activity reports.**"), ("docs/TECHNICAL_REFERENCE.md", "visitor_reports.py")],
+    },
+    "location_data": {
+        "tour": [("/settings", "#cardLocation")],
+        "glossary": ["location_data"],
+        "docs": [("docs/CONFIGURATION.md", "`REGION_FILE`"), ("docs/TECHNICAL_REFERENCE.md", "location_data.py")],
+    },
+    # 2026-12-29: the incident assessment: seven questions after a break-in
+    "incident_page": {
+        "tour": [("/incident", "#incValue"), ("/incident", "#incStart")],
+        "glossary": ["incident_assessment"],
+        "docs": [("docs/USER_GUIDE.md", "### Incident assessment (administrators)"), ("docs/TECHNICAL_REFERENCE.md", "incident_page.py")],
+    },
+    # 2026-12-29: the copy to a second computer; set up on the server, its state stands on the incident assessment
+    "evidence_send": {
+        "tour": [("/incident", "#incValue")],
+        "glossary": ["second_computer"],
+        "docs": [("docs/OPERATIONS.md", "## A second computer"), ("docs/AFTER_A_BREAK_IN.md", "## What is sent"), ("docs/TECHNICAL_REFERENCE.md", "evidence_send.py")],
+    },
+    # 2026-12-29: the keys of the outside sources (Settings -> Keys), source_keys.py and key_box.py
+    "key_box": {
+        "tour": [("/settings", '[data-st-tab=\\"keys\\"]')],
+        "glossary": ["source_key"],
+        "docs": [("docs/USER_GUIDE.md", "### Keys"), ("docs/SECURITY.md", "### Keys of outside sources (Settings → Keys)"), ("docs/TECHNICAL_REFERENCE.md", "source_keys.py")],
     },
     # 2026-11-24: passkeys (required on public installations) and the fresh check before high-value actions
     "stepup": {
@@ -221,15 +260,15 @@ FEATURES = {
                  ("docs/TECHNICAL_REFERENCE.md", "signup_conflicts_audit.py")],
     },
     "visitors": {
-        "tour": [("/audit", "#pane-visitors")],
+        "tour": [("/activity", "#visTable")],
         "glossary": ["visitors"],
         "docs": [("docs/USER_GUIDE.md", "- **Visitors:**"), ("docs/TECHNICAL_REFERENCE.md", "visitors.py")],
     },
     # 2026-12-28: what is remembered about visitors, the list of locks, Unlock and exceptions
     "visitor_memory": {
-        "tour": [("/audit", "#pane-visitors")],
+        "tour": [("/activity", "#visLocks")],
         "glossary": ["visitors"],
-        "docs": [("docs/USER_GUIDE.md", "Admin → Locked sign-ins. The list alone blocks nobody."), ("docs/TECHNICAL_REFERENCE.md", "visitor_memory.py")],
+        "docs": [("docs/USER_GUIDE.md", "The list alone blocks nobody."), ("docs/CONFIGURATION.md", "### The door"), ("docs/TECHNICAL_REFERENCE.md", "visitor_memory.py")],
     },
     # 2026-12-21: Audit portal -> Authentication -> Suspicious (read by audit_portal.py; not a module features.py installs)
     "signin_watch": {

@@ -95,8 +95,17 @@ BLACK = ("html.lg-fadein body::before { content: \"\"; position: fixed; inset: 0
          "opacity: 1; transition: opacity .7s ease; animation: lgFadeinSafety .7s ease 6s forwards; }",
          "html.lg-fadein.lg-fadein-go body::before { opacity: 0; }", "@keyframes lgFadeinSafety { to { opacity: 0; } }")
 ok("…its black is in app.css (the page policy refuses a <style> made by a script)", all(x in css for x in BLACK) and "createElement(\"style\")" not in fade)
-late = [n for n, t in pages.items() if not 0 <= t.find("css/app.css") < t.find("</head>")]
+
+
+def head(t):
+    """The page's <head>, a list of style sheets ({% for name in ("app", …) %}: activity_report.html) written out."""
+    return re.sub(r"\{% for name in \(([^)\n]*)\) %\}\n(.*?)\{% endfor %\}", lambda m: "".join(m[2].replace("' ~ name ~ '", n) for n in re.findall(r'"([\w-]+)"', m[1])), t.split("</head>")[0], flags=re.S)
+
+
+late = [n for n, t in pages.items() if "css/app.css" not in head(t)]
 ok("…and every one of these pages has app.css in its <head>: black before the first paint", not late, late)
+listed = pages.get("activity_report.html", "")
+ok("…a page that lists its style sheets is read through its list: without app.css there it is found", "css/app.css" in head(listed) and "css/app.css" not in head(listed.replace('("app", ', "(")))
 
 print("3. loader.js (it only fades out)")
 ok("one logo: loader.js draws no SVG of its own, it takes LGLogo's", "<svg" not in ljs and "window.LGLogo.svg(" in ljs
@@ -112,7 +121,7 @@ ok("…the arrival's logo stays still (show(text, \"still\") changes no class); 
 go_ = ljs.split("    go(url, label) {", 1)[1].split("\n    },", 1)[0] if "    go(url, label) {" in ljs else ""
 aft = ljs.split("  function afterDrawing(o, then) {", 1)[1].split("\n  }\n", 1)[0] if "  function afterDrawing(o, then) {" in ljs else ""
 ok("go(): the page being left plays the drawing to its end (the arc's animation finished), then moves on",
-   "afterDrawing(show(text), () => { location.href = url; })" in go_ and "setTimeout(() => { location.href" not in go_
+   "afterDrawing(show(text), () => { said(); location.href = url; })" in go_ and "setTimeout(() => { location.href" not in go_
    and "a.finished.then(go, go)" in aft and ".lgl-arc" in aft and 'a.playState === "finished"' in aft)
 ok("arrive(): no mark is an arrival too (no early return), its words kept",
    "if (!text) return;" not in arr and 'show(text || document.querySelector("#lgTransition .lg-transition-label")' in arr)
@@ -157,7 +166,12 @@ ok("…the hold is declared in the page's markup and read in arrive(), before an
    'declared = !calm() && !!document.body?.hasAttribute("data-lg-hold-arrival")' in arr
    and arr.index("data-lg-hold-arrival") < arr.index("calm() ? 0 : 150"))
 hold_pages = sorted(n for n, t in pages.items() if "data-lg-hold-arrival" in t)
-ok("…only the map (index.html, in map mode) and the Executive (management.html) declare it", hold_pages == ["index.html", "management.html"]
+# a page that declares it and never hands anything over keeps its cover the full ARRIVE_MAX: so each is named here, with the script that does.
+# LG Activity (g2 r5, 2026-12-29): the user's rule that the loading screen stays until the first content is in; its Access locks wait for the locks alone (p8w4)
+HOLDS = {"activity.html": "activity-shell.js", "index.html": "app.js", "management.html": "management.js"}
+idle = [n for n, s in HOLDS.items() if not re.search(r"LGLoader(\?\.|\.)holdArrival(\?\.)?\(", src(s, os.path.join(HERE, "static", "js", s)))]
+ok("…each page that declares it hands its first content over", not idle, idle)
+ok("…only the map (index.html, in map mode), the Executive (management.html) and LG Activity (activity.html) declare it", hold_pages == sorted(HOLDS)
    and "{% if (page_mode or 'map') == 'map' %} data-lg-hold-arrival{% endif %}" in pages.get("index.html", ""), hold_pages)
 ps_ = ljs.split('window.addEventListener("pageshow", (e) => {', 1)[1].split("\n  });", 1)[0] if 'window.addEventListener("pageshow", (e) => {' in ljs else ""
 ok("…Back to a kept page lets go of what is held (pageshow, persisted)", "held.clear()" in ps_ and "clearTimeout(arriveMax)" in ps_)

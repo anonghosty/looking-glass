@@ -12,9 +12,9 @@ skip_count(day, stamp, now) -> True when the check may skip counting (same marks
 counted(day, stamp, now)     remember what was seen at the last count
 """
 import functools
-import logging
-import os
 import time
+
+from backup_fresh import env_number
 
 COLLECTION = "lg_load_stamps"
 EXISTS_EVERY = 600
@@ -26,13 +26,7 @@ def count_every():
     services.py imports this module before app.py loads .env, so a value read at import missed .env whenever the app
     was started without gunicorn.conf.py (tracking row 20). A value that is not a whole number is logged as an error
     and the default is used."""
-    raw = os.environ.get("COUNT_EVERY_SECONDS", "600")
-    try:
-        return int(raw)
-    except ValueError:
-        logging.getLogger("looking-glass").error(
-            "COUNT_EVERY_SECONDS=%r is not a whole number: 600 is used instead (docs/CONFIGURATION.md)", raw)
-        return 600
+    return env_number("COUNT_EVERY_SECONDS", 600)
 
 
 class Stamps:

@@ -88,5 +88,5 @@ def bell(kept, now):
                         "title": "Too many failed sign-ins: " + (f"{locks:,} locks of addresses" if locks > 1 else "an address was locked"),
                         "text": f"On {day} (UTC). " + (f"While locked, at least {refused:,} more tries came from there. " if refused else "")
                                 + "Many tries are a machine's; a few can be a person who forgot their password. Suspicious on the Audit portal says what was tried.",
-                        "at": min(last, now), "link": "/admin#locks"})
+                        "at": min(last, now), "link": "/activity#locked"})
     return out

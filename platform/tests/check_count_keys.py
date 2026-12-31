@@ -16,6 +16,8 @@ of the installation touched:
    outside the days it can be shown on, and a row without a time, are counted and stated.
 5. Totals beside the short lists of the services regions map and the combination report's regions.
 6. The quarterly report's own query: a row in two files of one day counts once (throwaway database, else skipped).
+7. A region the map names after two units ("Pest with Budapest", the shipped map of Hungary): records of both are one region,
+   a device in both counts once, in the lists, the maps, the PDF, the CSV files and with a match saved in Settings.
 Run: .venv/bin/python tests/check_count_keys.py"""
 import collections
 import copy
@@ -43,6 +45,7 @@ os.environ["SLOW_REQUEST_S"] = "600"
 import app as A  # noqa: E402
 import combos as C  # noqa: E402
 import counting_keys as CK  # noqa: E402
+import executive_pdf as EXP  # noqa: E402
 import management as MG  # noqa: E402
 import netypes  # noqa: E402
 import quarterly as QY  # noqa: E402
@@ -248,11 +251,15 @@ try:
        {CK.SECTOR_LABEL, CK.INDUSTRY_LABEL} <= secs and "Sectors" not in secs, sorted(secs))
 
     # the services page
-    sday = SV.Day(START, sev_)
-    sday.per_source, sday.arrived, sday.sig = {"scan_http": len(sev_)}, {}, None
-    sday.by_src = {"scan_http": {"raw": len(sev_), "asn": {}, "region": {}, "blocks": {}, "rows": sev_, "last": None}}
-    sday.gen, sday.settings_version, sday.raw_total = getattr(A.svc["store"], "gen", 0), A.settings.version, len(sev_)
-    sday.asn_raw, sday.region_raw = {}, {}
+    def services_day(evs):
+        day = SV.Day(START, evs)
+        day.per_source, day.arrived, day.sig = {"scan_http": len(evs)}, {}, None
+        day.by_src = {"scan_http": {"raw": len(evs), "asn": {}, "region": {}, "blocks": {}, "rows": evs, "last": None}}
+        day.gen, day.settings_version, day.raw_total = getattr(A.svc["store"], "gen", 0), A.settings.version, len(evs)
+        day.asn_raw, day.region_raw = {}, {}
+        day.load_notes = {"dups": 0, "outside": 0, "undated": 0}
+        return day
+    sday = services_day(sev_)
     sday.load_notes = {"dups": 2, "outside": 1, "undated": 0}
     keep = (A.svc["store"].get, A.svc["store"].days)
     A.svc["store"].get = lambda dt=None: sday
@@ -489,6 +496,115 @@ else:
            (XQ["duplicates"], XQ["event_span"]))
     finally:
         client.drop_database(DBN)
+
+# ---------------------------------------------------------------------- 7. a region named after two units
+print("7. Two units, one region of the map: Pest with Budapest (the shipped map of Hungary)")
+BOTH, HB = "Pest with Budapest", "192.0.2.80"           # H is seen under both names, HB under the city's only
+SHIPPED = os.path.join(PLATFORM, "static", "data", "adm1")
+one = lambda rows, *names: [[r.get(n) for n in ("label", *names)] for r in rows]       # noqa: E731
+
+
+def settings_say(choices, iso2="HU", country="Hungary"):
+    """The country's shipped map, with these matches saved in Settings."""
+    folder = tempfile.mkdtemp(dir=TMP)
+    with open(os.path.join(folder, "region_matches.json"), "w", encoding="utf-8") as fh:
+        json.dump({iso2: choices}, fh)
+    CK.configure(country=lambda: iso2, adm1_dir=SHIPPED, data_dir=folder, country_names=lambda cc: [country],
+                 registry=A.asn_registry, type_labels=lambda: netypes.labels(DATA))
+
+
+try:
+    with open(os.path.join(SHIPPED, "HU.json"), encoding="utf-8") as fh:
+        hungary = json.load(fh)
+    for said, choices in (("no match saved", {}), ("an old match, Budapest on Pest", {"BUDAPEST": "PEST"}), ("a match of another spelling", {"BUDAPEST FOVAROS": "PEST"})):
+        settings_say(choices)
+        got = {CK.region_key(n) for n in ("PEST", "Budapest", "BUDAPEST", "Pest County", BOTH, *choices)}
+        ok(f"{said}: every spelling is the one region", got == {BOTH}, got)
+    for iso2, country, names, want in (("UZ", "Uzbekistan", ("Tashkent", "Tashkent City", "Toshkent", "TASHKENT REGION"), "Tashkent Region with the city of Tashkent"),
+                                       ("TW", "Taiwan", ("Hsinchu", "Hsinchu City", "HSINCHU COUNTY"), "Hsinchu County with the city of Hsinchu"),
+                                       ("KZ", "Kazakhstan", ("Almaty", "Almaty City", "Almaty oblysy", "Jetisu"), "Almaty Region with the city of Almaty"),
+                                       ("HR", "Croatia", ("Zagreb", "City of Zagreb", "Grad Zagreb", "ZAGREB COUNTY"), "Zagreb County with the city of Zagreb"),
+                                       ("PE", "Peru", ("Lima", "LIMA PROVINCE", "Municipalidad Metropolitana de Lima"), "Lima Region with the city of Lima"),
+                                       ("UA", "Ukraine", ("Kyiv", "Kyiv City", "Kyiv Oblast"), "Kyiv Oblast with the city of Kyiv"),
+                                       ("LA", "Laos", ("Vientiane", "Vientiane Capital", "VIENTIANE PROVINCE"), "Vientiane Province with the city of Vientiane"),
+                                       ("AR", "Argentina", ("Buenos Aires", "Ciudad Autónoma de Buenos Aires"), "Buenos Aires Province with the city of Buenos Aires"),
+                                       ("TW", "Taiwan", ("Taipei", "New Taipei", "TAIPEI CITY"), "New Taipei with the city of Taipei")):
+        settings_say({}, iso2, country)
+        got = {CK.region_key(n) for n in (*names, want)}
+        ok(f"{country}: a city and the region around it of one name are one region", got == {want}, got)
+    for iso2, country, names in (("IT", "Italy", {"Lombardy": "Nord-Ovest", "Emilia-Romagna": "Nord-Est", "Lazio": "Centro", "Apulia": "Sud", "Sicily": "Isole"}),
+                                 ("SE", "Sweden", {"Stockholm": "Stockholms län", "Västra Götaland": "Västra Götalands län", "Skåne": "Skåne län"}),
+                                 ("BE", "Belgium", {"Flanders": "Vlaams Gewest", "Wallonia": "Wallonne Gewest", "Brussels Capital": "Brussels Hoofdstedelijk"}),
+                                 ("DK", "Denmark", {"Central Jutland": "Midtjylland", "Sjaelland": "Sjælland", "Capital Region of Denmark": "Hovedstaden"}),
+                                 ("AT", "Austria", {"Vienna": "Wien", "Wien": "Wien", "State of Salzburg": "Salzburg"}),
+                                 ("DE", "Germany", {"Hesse": "Hessen", "Hessen": "Hessen", "Bavaria": "Bayern"}),
+                                 ("RU", "Russia", {"Tula": "Tula Oblast", "Moscow": "Moscow", "Moscow Oblast": "Moscow Oblast"}),
+                                 ("CL", "Chile", {"Valparaiso": "Región de Valparaíso", "Araucania": "Región de La Araucanía"})):
+        settings_say({}, iso2, country)
+        got = {name: CK.region_key(name) for name in names}
+        ok(f"{country}: a name the map writes otherwise, or a part of what it draws, counts there", got == names, got)
+    for iso2, country, names in (("PL", "Poland", {"Greater Poland": "Greater Poland Voivodeship", "LOWER SILESIA": "Lower Silesian Voivodeship", "Świętokrzyskie": "Świętokrzyskie Voivodeship", "Silesia": "Silesia"}),
+                                 ("RO", "Romania", {"Bucharest": "BUCURESTI", "București": "BUCURESTI"}), ("SY", "Syria", {"Dimashq": "Damascus"}),
+                                 ("CZ", "Czechia", {"Greater Poland": "Greater Poland", "Bucharest": "Bucharest"})):
+        settings_say({}, iso2, country)
+        got = {name: CK.region_key(name) for name in names}
+        ok(f"{country}: a name of the list of pairs counts for its region, in its own country alone", got == names, got)
+    settings_say({"BUCHAREST": "CLUJ"}, "RO", "Romania")
+    ok("...the administrator's own choice comes before it", CK.region_key("Bucharest") == CK.region_key("Cluj") != CK.region_key("București"), CK.region_key("Bucharest"))
+    settings_say({}, "YE", "Yemen")
+    ok("Yemen: Sanaa City and the governorate are two", CK.region_key("Amanat Al Asimah") == "Sanaa City" != CK.region_key("Sanaa"), (CK.region_key("Amanat Al Asimah"), CK.region_key("Sanaa")))
+    settings_say({"BUDAPEST": "__country__"})
+    ok("the administrator's own choice stays: Budapest as the country itself is Unknown region, Pest is not",
+       (CK.region_key("Budapest"), CK.region_key("Pest")) == (CK.UNKNOWN_REGION, BOTH), CK.region_key("Budapest"))
+    settings_say({"BUDAPEST": "PEST"})
+    day = A.Day(START, [ev(H, "64500", "Pest", src_geo="HU"), ev(H, "64500", "BUDAPEST", src_geo="HU"), ev(HB, "64500", "Budapest", src_geo="HU")])
+    d = internals["comms"]({}, False, day=day)
+    ok("Executive portal, communications: 1 region, 2 devices, 3 events", one(d["regions"], "hosts", "count") == [[BOTH, 2, 3]] and d["kpis"]["regions"] == 1, d["regions"])
+    ok("...its filter finds the records of both", internals["comms"]({"region": BOTH}, False, day=day)["kpis"]["events"] == 3)
+    ok("...as a past day of the 7-day baseline, too", internals["comms"]({}, False, day=internals["compact"]("comms", day))["kpis"]["regions"] == 1)
+    sev7 = [sv(H, "64500", "Pest"), sv(H, "64500", "BUDAPEST"), sv(HB, "64500", "Budapest")]
+    s = internals["services"]({}, False, day=SV.Day(START, sev7))
+    ok("...services: 1 region, 2 hosts, 3 records", one(s["regions"], "hosts", "count") == [[BOTH, 2, 3]] and s["kpis"]["regions"] == 1, s["regions"])
+    drawn, real_text = [], EXP.Doc.text
+    EXP.Doc.text = lambda self, x, y, t, *a, **k: (drawn.append(str(t)), real_text(self, x, y, t, *a, **k))[1]
+    try:
+        pdf = EXP.build(s, {}, {"platform_label": "Services", "scope": "Hungary", "selection": "Whole country", "generated_by": "Grace Mensah",
+                                "shapes": hungary, "nomap": False, "stats": {}, "demo": False})
+    finally:
+        EXP.Doc.text = real_text
+    after = [drawn[i + 1] for i, t in enumerate(drawn[:-1]) if t == BOTH]
+    ok("Executive PDF: the map writes the region's name once with 2 hosts, and no region is called Pest or Budapest alone",
+       pdf[:4] == b"%PDF" and after.count("2") >= 1 and not {"Pest", "Budapest"} & set(drawn), (after, [t for t in drawn if "est" in t][:12]))
+    R7 = copy.deepcopy(R_EMPTY)
+    for host, name in ((H, "Pest"), (H, "BUDAPEST"), (HB, "Budapest")):
+        QY._add(R7, "scan_http", e_, {"m": "2026-07", "a": "64500", "h": host}, 1, "2026-07-05", name, "Communications", mi, {}, False, False)
+    X7 = QY.figures(R7, None, TMP, date(2026, 10, 5))
+    ok("quarterly report: 1 region, 2 devices, 3 records", one(X7["regions"], "unique", "records") == [[BOTH, 2, 3]], X7["regions"])
+    rows_ = QY.csv_rows(dict(R7, purge=QY.purge_dates(2026, 3), purge_all={}, constituency=QY.constituency(None)), X7,
+                        *QY.workflow(TMP, 2026, 3, R7["last_seen"]), None)
+    said = [r for r in rows_["management"] if any(str(c) in (BOTH, "Pest", "Budapest", "BUDAPEST") for c in r)]
+    ok("...its management CSV has one row for it, with 2 devices and 3 records", len(said) == 1 and said[0][:2] == ["Regions", BOTH] and said[0][-3:] == ["unique addresses", 2, "3 records"], said)
+    sday = services_day(sev7)
+    keep = (A.svc["store"].get, A.svc["store"].days)
+    A.svc["store"].get, A.svc["store"].days = (lambda dt=None: sday), {START: sday}
+    try:
+        B = view("svc_stats", n="50")["breakdowns"]["region"]
+        ok("services page, list: 1 region, 2 hosts, 3 records", one(B, "hosts", "count") == [[BOTH, 2, 3]], B)
+        ok("...its filter finds the records of both", view("svc_stats", region=BOTH)["total"] == 3)
+        rg = view("svc_regions")["regions"]
+        ok("services page, map: 1 region, 2 hosts, 3 records", {k: (v["hosts"], v["events"]) for k, v in rg.items()} == {BOTH: (2, 3)}, rg)
+    finally:
+        A.svc["store"].get, A.svc["store"].days = keep
+    cev7 = [dict(cev2[0], src_ip=host, src_region=name, src_city="", src_geo="HU") for host, name in ((H, "Pest"), (H, "BUDAPEST"), (HB, "Budapest"))]
+    job = {"id": "review7", "user": ANALYST, "log": []}
+    package(job, entry, cev7, [("2026-11-19", len(cev7))], [T0], cev7, None)
+    sm = job.get("summary") or {}
+    ok("combination report: 1 region, 2 devices, in the list and in the map's details",
+       one(sm.get("regions") or [], "devices") == [[BOTH, 2]] and {k: v["devices"] for k, v in (sm.get("region_details") or {}).items()} == {BOTH: 2}, sm.get("regions"))
+except Exception as exc:                                   # noqa: BLE001
+    import traceback
+    traceback.print_exc()
+    ok("section 7 ran", False, f"{type(exc).__name__}: {exc}")
 
 CK._CFG.update(REAL["cfg"])
 A.asn_registry.path, A.asn_registry.mtime = REAL["path"], None

@@ -30,7 +30,7 @@ import re
 import subprocess
 import sys
 
-from sees_letters import LETTERS, letters
+from sees_letters import LETTERS, answered, letters
 
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVE = len(sys.argv) > 1 and sys.argv[1] == "--serve"
@@ -52,6 +52,7 @@ def serve():
     sys.path.insert(0, PLAT)
     from flask import Flask, abort, g, jsonify, make_response, render_template_string, request
     from werkzeug.serving import make_server
+    import template_names
     import hostpat
     import hostpat_detect as hp
 
@@ -368,12 +369,7 @@ def serve():
         unusual.install(app, {"base_dir": tmp, "has_perm": lambda p: p in g.user["perms"], "csrf_ok": lambda: True, "audit": Audit(),
                               "db": None, "settings": None, "network": lambda a: f"Net {a}", "svc_label": lambda n: n})
 
-        @app.context_processor
-        def _lg():
-            return {"lg_perms": g.user["perms"] if getattr(g, "user", None) else set(), "lg_csrf": "check", "lg_name": "Check person",
-                    "lg_peace": False, "lg_findings_team": lambda perms: "unmasked" in perms or "definitions" in perms,
-                    "lg_role": g.user.get("role", "") if getattr(g, "user", None) else "",
-                    "lg_role_name": g.user.get("role", "") if getattr(g, "user", None) else ""}
+        template_names.give(app, lambda: {**g.user, "name": "Check person", "csrf": "check"})
 
         @app.route("/w/<role>")
         def page_window(role):
@@ -544,7 +540,7 @@ def open_role(b, origin, role, page="p", hash_=""):
     pg.on("request", lambda r: asked.append(r.url[len(origin):].split("?")[0]))
     pg.full_urls = []
     pg.on("request", lambda r: pg.full_urls.append(r.url[len(origin):]))
-    pg.goto(f"{origin}/{page}/{role}{hash_}", wait_until="load")
+    answered(pg.goto(f"{origin}/{page}/{role}{hash_}", wait_until="load"))
     pg.wait_for_timeout(300)
     return ctx, pg, errs, asked
 
@@ -922,7 +918,7 @@ def role_page(b, origin, role, path):
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.full_urls = []
     pg.on("request", lambda r: pg.full_urls.append(r.url[len(origin):]))
-    pg.goto(f"{origin}{path}", wait_until="load")
+    answered(pg.goto(f"{origin}{path}", wait_until="load"))
     pg.wait_for_timeout(800)
     return ctx, pg, errs
 
@@ -1239,6 +1235,8 @@ def issues_kev(b, origin):
         ok(f"{role}: mirai's CVE marked KEV, red, on the first row", kev.count() >= 1
            and "bad" in (kev.first.get_attribute("class") or "")
            and "CVE-2023-1389 · KEV" in pg.locator("#patTable tbody tr").first.text_content())
+        ok(f"{role}: the space between the CVE and KEV is drawn, not only in the text", kev.count() >= 1 and kev.first.inner_text() == "CVE-2023-1389 · KEV",
+           kev.first.inner_text() if kev.count() else "")
         maybe = pg.locator("#patTable tbody tr", has_text="Possible CVE-2026-73570")
         mtext = maybe.first.text_content() if maybe.count() else ""
         ok(f"{role}: a possible-cve row: the CVE under CVEs tagged \"possible\" (not KEV) and \"Possible CVE-…\" under Issues",

@@ -181,7 +181,7 @@ const SEV_ORDER = ["critical", "high", "medium", "low", "info"], ACCENT = "#5b8d
 const sevColor = () => "#f00", famColor = () => "#0f0", flagImg = () => el("img", "flag"), defOf = () => null;
 const attachTip = (node, fn) => { node._tip = fn; }, showTip = () => {}, hideTip = () => {}, keyable = () => {};
 const tipText = (node) => (node._tip ? node._tip().map((x) => x.textContent).join(" | ") : "");
-const openInsight = () => {}, narrow = (p) => p, filterPairs = () => [], quarterHours = () => {}, stackedHours = () => {};
+const openInsight = () => {}, narrow = (p) => p, filterPairs = () => PAIRS, quarterHours = () => {}, stackedHours = () => {};
 const state = { dayStart: null, svcFamily: new Map(), glossary: null }; const replayNow = () => Date.now();
 const COUNTRY = { code: "GH" }; const kindLabel = () => "Selection", selTitle = () => "All", renderParts = () => {}, defBox = () => {};
 const toggleDrill = () => {}, explainAll = () => {}, refLabels = new Map();
@@ -189,7 +189,7 @@ for (const id of ["topIssue", "topService", "topNet", "topRegion", "topCity", "t
   const box = el("section"); box.append($(id)); }
 const legendOf = (ol) => ol.children.map((li) => ({ text: li.textContent, name: (li.querySelector("span:not(.swatch)") || {}).textContent }));
 const centreOf = (svg) => svg.children.filter((c) => c.tag === "text").map((c) => c.textContent);
-let file = null; const nameOf = (k) => k;
+let file = null; const nameOf = (k) => k; const PAIRS = [];
 """
 b = {"issue": rows(10, 900, 30, "iss"), "service": rows(10, 9000, 300, "svc"), "network": rows(80, 2000, 20, "N"), "region": rows(5, 9000, 1000, "R"),
      "city": rows(12, 3000, 100, "c"), "vendor": rows(3, 100, 10, "v"), "product": rows(3, 100, 10, "p"), "port": rows(7, 900, 10, "p"),
@@ -208,6 +208,7 @@ out.fam = legendOf($("topFamily")); out.fam_centre = centreOf($("donut"));
 const r1 = { events: 10, hosts: 4, vulnerable_hosts: 1, critical: 0, raw: "A", services: [["svc A", 5], ["svc B", 3], ["svc C", 1], ["svc D", 1]],
   issues: [], cities: [["Accra", 6], ["Tema", 2], ["Ho", 1], ["Keta", 1]], networks: [], totals: { services: 9, cities: 4 } };
 out.tip = tipFor("A", r1).map((x) => x.textContent);
+PAIRS.push(["service", "svc A"]); out.tip_part = tipFor("A", r1).map((x) => x.textContent);
 console.log(JSON.stringify(out));
 """
 o3, raw = H.run(JS3, sv)
@@ -221,6 +222,8 @@ if o3:
     ok("Issues: 'Top 6 of 10 issues.'", o3["iss_more"].startswith("Top 6 of 10 issues."), o3["iss_more"])
     ok("report-family ring: centred on all 43,281 records, 'Other' for the 281 the rows leave out",
        o3["fam_centre"][:1] == ["43,281"] and o3["fam"][-1]["name"] == "Other" and o3["fam"][-1]["text"].endswith("0.6%"), (o3["fam_centre"], o3["fam"]))
+    ok("map hover: '1 with issues in these records' with a filter, '1 with issues' without", any("1 with issues in these records · " in t for t in o3["tip_part"])
+       and any("1 with issues · " in t for t in o3["tip"]), (o3["tip"], o3["tip_part"]))
     rep = next((t for t in o3["tip"] if t.startswith("Reports:")), "")
     cit = next((t for t in o3["tip"] if t.startswith("Cities:")), "")
     ok("map hover: 'Reports: ... and 5 more' when the region has 9 reports and 4 are listed", rep.endswith("svc D 1 and 5 more"), rep)

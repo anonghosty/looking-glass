@@ -510,10 +510,13 @@ BOUNDS = {
                                "ranges): a new table version or file replaces it (_put); cleared when a table is taken",
     "audit_portal.py::LABEL": "filled once at import, from fixed lists",
     "audit_portal.py::TAB_OF": "filled once at import, from fixed lists",
+    "backup_gpg.py::TYPED": "one passphrase at most: added only while the list is empty, then replaced (open_copy); a program of its own for one backup, never in the service",
     "code_integrity.py::_SF": "one per platform folder (deploy/stale_files.py read once)",
     "comment_strip.py::_CACHE": "one per served JavaScript or CSS file while unchanged; at most CACHE_MAX_FILES files "
                                 "and CACHE_MAX_BYTES bytes, the least recently used let go first (n10p)",
     "combo_pdf.py::_WATERMARKS": "cleared before each new picture: one entry",
+    "offline_regions.py::_MAPS": "one per country map file (about 250 at most; an address's country, or one of _countries(), names it), "
+                                 "replaced when the file changes",
     "loader_gate.py::_FAILED": "the days tried within the last hour (UNTRIED_S, swept at each failure), per store: the replay day, "
                                "the days beside it and the one to come (app.schedule_loop), 12 entries at most; no request can add "
                                "another day (app.parse_iso keeps it to the replay day and the day before)",

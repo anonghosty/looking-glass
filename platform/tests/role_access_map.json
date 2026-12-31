@@ -43,6 +43,14 @@
    "researcher"
   ]
  },
+ "GET /activity": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
  "GET /admin": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -95,6 +103,26 @@
    "advisor"
   ]
  },
+ "GET /advisory/activity/<code>": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
+ "GET /advisory/activity/<code>/preview/<ident>": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
  "GET /api/account/browsers": {
   "open_to_any_signed_in": true,
   "opened_by": [
@@ -118,6 +146,15 @@
    "external",
    "management",
    "researcher"
+  ]
+ },
+ "GET /api/admin/activity/place": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
   ]
  },
  "GET /api/admin/audit": {
@@ -159,6 +196,24 @@
   "open_to_any_signed_in": false,
   "opened_by": [
    "users"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "GET /api/admin/keys": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "GET /api/admin/location-data": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
   ],
   "roles": [
    "admin"
@@ -546,14 +601,6 @@
    "auditor"
   ]
  },
- "GET /api/audit/visitors/requests": {
-  "open_to_any_signed_in": false,
-  "opened_by": [],
-  "roles": [
-   "admin",
-   "auditor"
-  ]
- },
  "GET /api/beacon/code": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -809,6 +856,13 @@
    "admin",
    "analyst",
    "external"
+  ]
+ },
+ "GET /api/incident": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
   ]
  },
  "GET /api/infections": {
@@ -1825,6 +1879,14 @@
    "analyst"
   ]
  },
+ "GET /combinations/activity/<code>": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
  "GET /definitions": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -1855,6 +1917,13 @@
    "auditor",
    "management",
    "researcher"
+  ]
+ },
+ "GET /incident": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
   ]
  },
  "GET /intel/<code>": {
@@ -1981,6 +2050,16 @@
    "advisor"
   ]
  },
+ "GET /review/activity/<code>": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "management"
+  ]
+ },
  "GET /security": {
   "open_to_any_signed_in": false,
   "opened_by": [],
@@ -2097,6 +2176,292 @@
    "researcher"
   ]
  },
+ "POST /api/activity": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/activity/export.csv": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/activity/live": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/activity/outside": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/activity/patterns.csv": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/activity/payload": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/activity/profile": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/activity/report": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "management"
+  ]
+ },
+ "POST /api/activity/report/apart": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "management"
+  ]
+ },
+ "POST /api/activity/report/charts": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "management"
+  ]
+ },
+ "POST /api/activity/report/confirm": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "POST /api/activity/report/copy": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
+ "POST /api/activity/report/decide": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "management"
+  ]
+ },
+ "POST /api/activity/report/drafted": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
+ "POST /api/activity/report/file": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
+ "POST /api/activity/report/held": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "management"
+  ]
+ },
+ "POST /api/activity/report/look": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "management"
+  ]
+ },
+ "POST /api/activity/report/make": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
+ "POST /api/activity/report/release": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "management"
+  ]
+ },
+ "POST /api/activity/report/save": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
+ "POST /api/activity/report/sent": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory"
+  ],
+  "roles": [
+   "admin",
+   "advisor"
+  ]
+ },
+ "POST /api/activity/report/summary": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "management"
+  ]
+ },
+ "POST /api/activity/reported": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/admin/activity/case": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/activity/outside/ask": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/activity/outside/switch": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/activity/place": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/activity/protection": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/activity/report": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/audit": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "audit"
+  ],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/admin/audit/known": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
  "POST /api/admin/code-check/approve": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -2210,6 +2575,33 @@
    "admin"
   ]
  },
+ "POST /api/admin/keys/remove": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/keys/save": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/location-data": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
  "POST /api/admin/lockouts/confirm/code": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -2316,7 +2708,7 @@
    "admin"
   ]
  },
- "POST /api/admin/users/<name>": {
+ "POST /api/admin/users/change": {
   "open_to_any_signed_in": false,
   "opened_by": [
    "users"
@@ -2325,7 +2717,7 @@
    "admin"
   ]
  },
- "POST /api/admin/users/<name>/passkeys/reset": {
+ "POST /api/admin/users/passkeys/reset": {
   "open_to_any_signed_in": false,
   "opened_by": [
    "users"
@@ -2444,7 +2836,39 @@
    "researcher"
   ]
  },
+ "POST /api/audit/events": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/audit/export.csv": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
  "POST /api/audit/trace": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/audit/visitors/locks": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
+ "POST /api/audit/visitors/requests": {
   "open_to_any_signed_in": false,
   "opened_by": [],
   "roles": [
@@ -2678,6 +3102,48 @@
    "analyst",
    "management",
    "researcher"
+  ]
+ },
+ "POST /api/incident": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/incident/close": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/incident/confirm": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/incident/export.csv": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/incident/lines": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/incident/report.pdf": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
   ]
  },
  "POST /api/intel/acode/<code>/issue": {
@@ -3195,6 +3661,25 @@
    "analyst"
   ]
  },
+ "POST /welcome": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "definitions",
+   "management",
+   "networks",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "auditor",
+   "external",
+   "management",
+   "researcher"
+  ]
+ },
  "__fingerprint__": {
   "covers": [
    "auth.ADVISORY_PATHS",
@@ -3232,6 +3717,6 @@
    "external_access.PAGES",
    "external_access.SERVICES_API"
   ],
-  "sha256": "f3aba52f5a674f2d9cd7e6e91c07fc1bf1b043a2746af1edb083793c2fa8b035"
+  "sha256": "869be644ded03d3138d6eadf91a0f9c76ae809cdebf428fc24bd0ef2539963fb"
  }
 }

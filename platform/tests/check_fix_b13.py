@@ -99,7 +99,7 @@ try:
         open(os.path.join(tmp, n), "w", encoding="utf-8").write(page(n))
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(tmp), autoescape=True)
     html = env.get_template("login.html").render(
-        view="passkey", tls=True, no_admin=False, registration=False, next="/", username="", error=None, notice=None,
+        view="passkey", tls=True, no_admin=False, registration=False, username="", error=None, notice=None,
         invite=None, form={}, countries=[], default_country="", signin_name="Example CSIRT",
         url_for=lambda ep, filename="": f"/static/{filename}",
         signin_css=lambda: "", signin_js=lambda *n: "", signin_land=lambda: "", sn=lambda n: n)   # signin_assets.py: the page's own style and scripts

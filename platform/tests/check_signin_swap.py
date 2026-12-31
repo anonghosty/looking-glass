@@ -247,7 +247,7 @@ def snap():
 print("1. a passkey account, the password step in place")
 c = A.app.test_client()
 n_sess, n_pend = len(sessions.s), len(PENDING)
-r = c.post("/login", data={"username": PK, "password": PW, "next": "/"}, headers=SWAP)
+r = c.post("/login", data={"username": PK, "password": PW}, headers=SWAP)
 j = r.get_json(silent=True) or {}
 step = next((h for h in cookies(r) if h.startswith("lg_step=")), "")
 ok("1 200 JSON, the passkey card", r.status_code == 200 and r.is_json and j.get("view") == "passkey"
@@ -272,7 +272,7 @@ JSON_PK = j.get("card") or ""
 print("8. the passkey step after it")
 o = c.post("/login/passkey-options", headers=FORM).get_json() or {}
 ok("8 the step's challenge (only now, after the click)", bool(o.get("challenge")), o)
-r8 = c.post("/login", data={"step": "passkey", "next": "/", "credential": json.dumps(KEYS[0].get(o) if o.get("rpId") else {})},
+r8 = c.post("/login", data={"step": "passkey", "credential": json.dumps(KEYS[0].get(o) if o.get("rpId") else {})},
             headers=FORM)
 ok("8 the passkey opens the session: 302 /welcome with the session cookie",
    r8.status_code in (302, 303) and "/welcome" in r8.headers.get("Location", "") and has_cookie(r8, "lg_session"),
@@ -286,10 +286,10 @@ ok("8 the entries: the step the server opened, one flow id on the start and the 
 ok("8 ... the flow id is in no answer and no cookie", not any(FLOW in t for t in [*BODIES, r8.get_data(as_text=True), *cookies(r8), step,
                                                                                    json.dumps(o)]))
 n_ok = [e for e, _ in AUDIT].count("password_ok")
-r9 = c.post("/login", data={"step": "passkey", "next": "/", "credential": "{}"}, headers=FORM)
+r9 = c.post("/login", data={"step": "passkey", "credential": "{}"}, headers=FORM)
 o9 = A.app.test_client().post("/login/passkey-options", headers=FORM)
-ok("8 the finished step used again, and the options without a step: 401, no new password_ok", r9.status_code == 401
-   and o9.status_code == 401 and [e for e, _ in AUDIT].count("password_ok") == n_ok, (r9.status_code, o9.status_code))
+ok("8 the finished step used again, and the options without a step: 401 and to the sign-in, no new password_ok", r9.status_code == 401
+   and (o9.status_code, o9.headers.get("Location")) == (302, "/login") and [e for e, _ in AUDIT].count("password_ok") == n_ok, (r9.status_code, o9.status_code))
 AUDIT.clear()
 cf = A.app.test_client()
 cf.set_cookie("flow", "forgedforgedforg")
@@ -308,7 +308,7 @@ print("2. an account with an authenticator code")
 AUDIT.clear()
 n_sess = len(sessions.s)
 c2 = A.app.test_client()
-r = c2.post("/login", data={"username": MF, "password": PW, "next": "/"}, headers=SWAP)
+r = c2.post("/login", data={"username": MF, "password": PW}, headers=SWAP)
 j = r.get_json(silent=True) or {}
 ok("2 200 JSON, the code card, the step cookie", r.status_code == 200 and j.get("view") == "mfa"
    and 'data-v="mfa"' in (j.get("card") or "") and has_cookie(r, "lg_step"), (r.status_code, j.get("view")))
@@ -325,7 +325,7 @@ for who, mfa, label in ((EN, True, "the set-up account"), (NF, False, "no second
     AUDIT.clear()
     fail0, pend0, sess0 = copy.deepcopy(throttle.fail), len(PENDING), len(sessions.s)
     c3 = A.app.test_client()
-    r = c3.post("/login", data={"username": who, "password": PW, "next": "/"}, headers=SWAP)
+    r = c3.post("/login", data={"username": who, "password": PW}, headers=SWAP)
     j = r.get_json(silent=True) or {}
     ok(f"3 {label}: 200 {{full: true}}", r.status_code == 200 and j == {"full": True}, (r.status_code, j))
     ok(f"3 {label}: no step cookie, no pending step, no session, no throttle change",
@@ -333,7 +333,7 @@ for who, mfa, label in ((EN, True, "the set-up account"), (NF, False, "no second
        and len(sessions.s) == sess0 and throttle.fail == fail0, (cookies(r)[:2], len(PENDING) - pend0, len(sessions.s) - sess0))
     ok(f"3 {label}: audit (R1) exactly one line, password_ok", [e for e, _ in AUDIT] == ["password_ok"], [e for e, _ in AUDIT])
     BODIES.append(r.get_data(as_text=True))
-    r = c3.post("/login", data={"username": who, "password": PW, "next": "/"}, headers=FORM)
+    r = c3.post("/login", data={"username": who, "password": PW}, headers=FORM)
     ok(f"3 {label}: the entries say the form comes again, then what opened", [k.get("step") for e, k in AUDIT if e == "password_ok"]
        == ["again", "setup" if mfa else "none"], AUDIT)
     if mfa:
@@ -401,10 +401,10 @@ ok("4 no step token, challenge, authenticator secret or password hash in any ans
 # ---------------- 9. R3 and R4
 print("9. one card markup (R3); the same scripts on every sign-in page (R4)")
 cp = A.app.test_client()
-pg = cp.post("/login", data={"username": PK, "password": PW, "next": "/"}, headers=FORM).get_data(as_text=True)
+pg = cp.post("/login", data={"username": PK, "password": PW}, headers=FORM).get_data(as_text=True)
 ok("9 R3 passkey: the JSON's card is the page's card, byte for byte", bool(JSON_PK) and card_of(pg) == JSON_PK,
    (len(JSON_PK), len(card_of(pg) or "")))
-pm = A.app.test_client().post("/login", data={"username": MF, "password": PW, "next": "/"}, headers=FORM).get_data(as_text=True)
+pm = A.app.test_client().post("/login", data={"username": MF, "password": PW}, headers=FORM).get_data(as_text=True)
 ok("9 R3 code: the JSON's card is the page's card, byte for byte", bool(JSON_MF) and card_of(pm) == JSON_MF,
    (len(JSON_MF), len(card_of(pm) or "")))
 ps = A.app.test_client().post("/login", data={"username": WP + "x", "password": "wrong"}, headers=FORM).get_data(as_text=True)
@@ -534,9 +534,9 @@ ok("12 sign-up Continue (the usual way): the set-up page, its policy naming no o
    and "qrcode" not in lg_csp and "cdnjs" not in lg_csp, lg_csp[:120])
 sec = (re.search(r"<code>([A-Z2-7]+)</code>", en) or [None, ""])[1]
 # authenticator Confirm: a wrong code (the set-up card again), then the recovery codes
-in_place("authenticator Confirm, a wrong code", cr.post("/register", data={"step": "enrol", "code": "000000", "next": "/"},
+in_place("authenticator Confirm, a wrong code", cr.post("/register", data={"step": "enrol", "code": "000000"},
                                                         headers=FORM, follow_redirects=True), 401)
-r = cr.post("/register", data={"step": "enrol", "code": TOTP(sec), "next": "/"}, headers=FORM, follow_redirects=True)
+r = cr.post("/register", data={"step": "enrol", "code": TOTP(sec)}, headers=FORM, follow_redirects=True)
 done, done_page = in_place("authenticator Confirm", r, 200), r.get_data(as_text=True)
 ok("12 authenticator Confirm: the recovery codes card, kept by no cache (no-store), no session opened",
    'class="auth-codes"' in done and "no-store" in r.headers.get("Cache-Control", "") and not has_cookie(r, "lg_session"))
@@ -696,7 +696,7 @@ ok("13 E1 every card put in place passes one hook that draws a set-up card's QR 
    and 'addEventListener("load", () => draw());' in en_js)
 c401 = A.app.test_client()
 c401.post("/register", data=dict(REG, username=NEW + "e", email="swape@walk.test"), headers=FORM)
-w = c401.post("/register", data={"step": "enrol", "code": "000000", "next": "/"}, headers=FORM)
+w = c401.post("/register", data={"step": "enrol", "code": "000000"}, headers=FORM)
 ok("13 E1 a wrong Confirm code answers with the set-up card again (401, its QR image to draw, the library on that page)",
    w.status_code == 401 and 'id="qr"' in w.get_data(as_text=True) and "data-uri=" in w.get_data(as_text=True)
    and "var qrcode=function(){" in w.get_data(as_text=True))

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Decoy names: sign-in names that belong to nobody. A try at one is a sign of an attack by itself, as no person types it.
 
-* An administrator keeps the list (Admin, Locked sign-ins): at most MOST names, none to begin with, in data/decoy_names.json
+* An administrator keeps the list (LG Activity, Access locks): at most MOST names, none to begin with, in data/decoy_names.json
   (owner only; it is in the backup, as the accounts are).
 * auth.py asks holds() of every try alike, before anything is known of the name. The answer to a decoy is the one an unknown
   name gets, and it counts towards the locks as one. The audit entry says decoy: true, never which name: only the

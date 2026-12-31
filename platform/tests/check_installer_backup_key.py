@@ -23,6 +23,7 @@ import lg_guides  # noqa: E402
 checks, fails = 0, []
 GOOD = "age1" + "qpzry9x8gf2tvdw0s3jn54khce6mua7l" + "qpzry9x8gf2tvdw0s3jn54khce"   # made up: 58 bech32 characters
 assert len(GOOD) == 62
+PQ = "age1pq1" + "qpzry9x8gf2tvdw0s3jn54khce6mua7l" * 61                 # made up: the long kind
 
 
 def ok(label, cond, info=""):
@@ -64,11 +65,14 @@ print("2. v_agekey, run")
 for val, want, label in [
         ("", 0, "empty (add it later)"), (GOOD, 0, "an age public line"),
         ("AGE-SECRET-KEY-1" + "Q" * 58, 1, "a private key"), (GOOD + "\n" + GOOD, 1, "two lines"),
+        (PQ, 1, "a post-quantum public key"), ("AGE-SECRET-KEY-PQ-1" + "Q" * 58, 1, "a private post-quantum key"),
         (GOOD[:-1], 1, "one character short"), (GOOD + "q", 1, "one character long"),
         (GOOD[:10] + "b" + GOOD[11:], 1, "a letter age never uses (b)"), ("/srv/x/backup_public_key", 1, "a path"),
         ("age1" + GOOD[4:].upper(), 1, "capitals"), (GOOD + "; rm -rf ~", 1, "a line with more after it")]:
     r = subprocess.run(["bash", "-c", vfn + '\nv_agekey "$1"', "x", val], capture_output=True, text=True, timeout=30)
     ok(f"{label}: {'taken' if want == 0 else 'refused'}", r.returncode == want, (r.returncode, r.stdout))
+    ok("…nothing of it is repeated", val == "" or val[:24] not in r.stdout + r.stderr, r.stdout)
+    ok("…said to be a post-quantum key only when it is one", ("does not support these yet" in r.stdout) == (val == PQ), r.stdout)
 
 print("3. the backup step, run")
 b = re.search(r"(?ms)^    if \[\[ ! -s \"\$PF_DIR/backup_public_key\" \]\].*?\n    fi\n", inst)
@@ -151,6 +155,11 @@ r = run_q({"BACKUP_AGE_KEY": "AGE-SECRET-KEY-1" + "Q" * 58})
 ok("an invalid line in the answers file: the install stops with the reason",
    r.returncode == 1 and "Answer for BACKUP_AGE_KEY is not valid" in r.stderr and "KEY=" not in r.stdout,
    (r.returncode, r.stdout, r.stderr))
+r = run_q({"BACKUP_AGE_KEY": PQ})
+ok("a post-quantum key in the answers file: the install stops, says that it is not supported, and repeats nothing of it",
+   r.returncode == 1 and "does not support these yet" in r.stderr and "KEY=" not in r.stdout and PQ[:24] not in r.stdout + r.stderr, (r.returncode, r.stdout, r.stderr))
+r, body, mode, _ = run_step(PQ)
+ok("...and at the backup step: nothing written, the warning stays", body is None and "refuses until you add a key" in r.stdout, (body, r.stdout))
 r, body, mode, _ = run_step("")
 ok("no line: nothing written, the warning stays", body is None and "refuses until you add a key" in r.stdout, (body, r.stdout))
 r, body, mode, _ = run_step("AGE-SECRET-KEY-1" + "Q" * 58)

@@ -25,33 +25,35 @@
   // redraws the card (it carries the list), or null when cancelled.
   function askPassword(title, text, listText, run) {
     return new Promise((resolve) => {
-      const back = el("div", "st-modal-back"), m = el("section", "st-modal wk-modal");
+      const back = el("div", "pop-back"), m = el("section", "pop pop-s pop-in wk-modal"), { head, x } = window.LGDialogs.head({ kind: "Code check", title, icon: "lock" });
       m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); m.setAttribute("aria-label", title);
-      m.append(el("h2", null, title), el("p", "st-hint", text));
+      const parts = el("div", "pop-body"), field = el("div", "wk-ask"); parts.append(el("p", "st-hint", text));
       if (listText) {                                // every file it applies to, scrollable (keep all, 2026-12-02)
-        const pre = el("pre", "st-env mono", listText); pre.style.maxHeight = "40vh"; pre.style.overflow = "auto"; m.append(pre);
+        const pre = el("pre", "st-env mono", listText); pre.style.maxHeight = "40vh"; pre.style.overflow = "auto"; parts.append(pre);
       }
       const f = el("form", "wk-pw"); const inp = el("input", "wk-in"); inp.type = "password"; inp.autocomplete = "current-password"; inp.required = true;
       inp.placeholder = "Your password"; inp.setAttribute("aria-label", "Your password");
       const go = el("button", "lg-btn primary", "Confirm"); go.type = "submit";
       const no = el("button", "pill-btn", "Cancel"); no.type = "button";
       const err = el("p", "wk-msg bad ci-pw-err"); err.setAttribute("role", "alert"); err.hidden = true;
-      f.append(inp, go, no); m.append(f, err);
-      const close = (v) => { back.remove(); m.remove(); document.removeEventListener("keydown", esc); resolve(v); };
-      const esc = (ev) => { if (ev.key === "Escape" && !ev.defaultPrevented) { ev.preventDefault(); close(null); } };
-      no.addEventListener("click", () => close(null)); back.addEventListener("click", () => close(null));
+      const foot = el("div", "pop-foot"); foot.append(no, go); field.append(inp, err); parts.append(field); f.append(parts, foot); m.append(head, f);
+      const close = (v) => { inp.value = ""; window.LGDialogs.leave(m, back); document.removeEventListener("keydown", esc); resolve(v); };
+      let busy = false;      // while its request runs the window stays, so that a refusal is read in it
+      const hold = (on) => { busy = on; no.disabled = on; x.disabled = on; }, shut = () => { if (!busy) close(null); };
+      const esc = (ev) => { if (ev.key === "Escape" && !ev.defaultPrevented) { ev.preventDefault(); shut(); } };
+      for (const b of [no, x]) b.addEventListener("click", shut); back.addEventListener("click", shut);
       document.addEventListener("keydown", esc);
       f.addEventListener("submit", async (ev) => {
         ev.preventDefault();
-        go.disabled = true; err.hidden = true;
+        go.disabled = true; hold(true); err.hidden = true;
         try { close({ d: await run(inp.value) }); }
         catch (e) {
           if (e.view) { close({ e }); return; }      // the card redraws with the answer's list
           err.textContent = window.LGLoader.errorText(e, true); err.hidden = false;
-          inp.value = ""; go.disabled = false; inp.focus();
+          hold(false); inp.value = ""; go.disabled = false; inp.focus();
         }
       });
-      document.body.append(back, m); inp.focus();
+      window.LGDialogs.show(m, back); inp.focus();
     });
   }
 
@@ -170,7 +172,7 @@
     // HIGH but not compiled Python (Python imports it or the web server serves it: one by one, with its own warning) and
     // never one listed in live_edits/ADDED; the dialog lists every file (the architect, B, 2026-12-08; the server's
     // batch_movable picks the same files)
-    const added = (V.findings || []).filter((f) => f.kind !== "changed" && !f.decided && !(f.high && !f.compiled) && !f.listed);
+    const added = (V.findings || []).filter((f) => f.kind !== "changed" && !f.decided && !(f.high && !f.compiled) && !f.listed && !f.todo);
     const bulk = el("div", "st-row");      // the buttons for many files at once, in one row
     if (added.length > 1) {
       const all = el("button", "lg-btn", `Not ours: move all ${added.length} added files to quarantine`); all.type = "button";
@@ -267,6 +269,11 @@
           tr.append(cell); tb.append(tr);
           continue;
         }
+        if (f.todo && !f.decided) {                  // an editor's temporary copy of .env: neither kept nor moved
+          acts.append(el("p", "ci-nokeep", f.todo));
+          tr.append(cell); tb.append(tr);
+          continue;
+        }
         // a HIGH file or a link cannot be kept (the server refuses it): a plain line in place of the button, so pressing
         // it never looks like it did nothing (the maintainer, 2026-12-08). Compiled Python has its own words (the
         // architect, D, 2026-12-08): nobody lists it in live_edits/ADDED and no release ships it
@@ -302,7 +309,7 @@
         }
         tr.append(cell); tb.append(tr);
       }
-      t.append(tb); wrap.append(t); body.append(wrap);
+      t.append(tb); wrap.append(t); body.append(wrap); window.LGRowCards?.(t);
     }
     // files landed on this server for the next release, exactly as landed (listed in live_edits/ADDED with the SHA-256
     // they were landed with): their own section, closed by default, out of the main table (the user, 2026-12-08: "it
@@ -338,7 +345,7 @@
           tr.append(what, el("td", "mono ci-sha", a.sha256), by, window.lgWhole(el("td", null, a.at)));
           tb.append(tr);
         }
-        t.append(tb); wrap.append(t); body.append(wrap);
+        t.append(tb); wrap.append(t); body.append(wrap); window.LGRowCards?.(t);
       }
     }
     // the pipeline's files that look like they hold a secret (pipeline_secrets.py): the bell's alert links here

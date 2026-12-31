@@ -113,6 +113,12 @@
     }
     box.append(qbar, el("small", "muted", `${window.LGShare.count(d.quarantined, "quarantined e-mail")} in the period, with each attachment's SHA-256 and a weak algorithm where it applies.`), qmsg);
 
+    // quarantined e-mail whose record the pipeline removed: the counts are all that is left of it, so every month is shown
+    const gone = d.records_removed || [];
+    if (gone.length) box.append(el("h3", "au-sub-h", "Quarantined e-mail whose record was removed"),
+      el("p", "st-hint", "The pipeline removes these records after the days set in Settings → Workers (Days the quarantine keeps records) and keeps only their number, by the month of the check. Every month is listed, whatever the period; the figures above do not include them."),
+      table(["Month", "E-mails"], gone.map((x) => [x.month, fmt(x.count)])));
+
     box.append(el("h3", "au-sub-h", "Results per day"), chart(d.per_day));
     // reports from Shadowserver that another domain signed again, last 7 days (the bell says the same; text only)
     if (d.resigned && d.resigned.count && d.resigned.text) box.append(el("p", "st-hint", `In the last 7 days, ${d.resigned.text}.`));

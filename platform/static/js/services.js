@@ -96,7 +96,7 @@
     exposures: ["Records yesterday", "Every record of every publicly accessible / vulnerable services report for the replayed day (yesterday). One record = one host and service seen by Shadowserver's scans or feeds. The figure is the whole day; it does not change while the replay runs."],
     replayed: ["Replayed so far", "Records whose time (extracted_date) is at or before the replay position, counted exactly by the server."],
     exposed_host: ["Exposed host", "A distinct IP address in your constituency with at least one internet-reachable service or finding in the reports."],
-    vulnerable_host: ["Hosts with issues", "Hosts with a concrete problem: a CVE, POODLE or FREAK, an expired certificate, an exposed admin panel, an implant or a compromise. Follow these up first."],
+    vulnerable_host: ["Hosts with issues", "Hosts with a concrete problem: a CVE, POODLE or FREAK, an expired certificate, an exposed admin panel, an implant or a compromise. Follow these up first. With filters or in a selection only its records count: a host can have more in the day's other records."],
     issue: ["Issue", "A concrete problem found on a host: a known vulnerability (CVE), weak encryption (POODLE, FREAK), an expired certificate, an exposed admin panel, a device implant or a compromise."],
     severity: ["Severity", "Shadowserver's rating of each record: critical, high, medium, low or info. Each report also has an overall rating on Shadowserver's site."],
     service: ["Service report", "What was found reachable, named after the Shadowserver report: for example HTTP, SSL/TLS, SSH, RDP or MikroTik service (IPv6 reports are marked)."],
@@ -412,11 +412,11 @@
   })();
   document.addEventListener("keydown", (e) => {
     // Escape works while typing (e.g. the glossary search); only the letter shortcut skips fields (review 2026-11-13).
-    // One Escape closes one layer, the top-most: the Glossary, then the insight, the details, the drawer; an Escape a
-    // drop-down already used (defaultPrevented) closes nothing more (as app.js, Ponytail review 2026-11-28)
+    // One Escape closes one layer, the top-most: the insight, the details, the drawer; an Escape a drop-down or
+    // the glossary (glossary-window.js) already used (defaultPrevented) closes nothing more (as app.js, Ponytail review 2026-11-28)
     if (e.key === "Escape") {
       if (e.defaultPrevented) return;
-      if (!$("glossary").hidden) closeGlossary(); else if (!$("insight").hidden) closeInsight();
+      if (!$("insight").hidden) closeInsight();
       else if (!$("modal").hidden) closeModal(); else { setDrawer(false); return; }
       e.preventDefault();
     }
@@ -517,6 +517,7 @@
           : r.hosts === 1 ? " Its host (IP address) is already in the charts and statistics: click them to analyse it."
             : ` Their ${window.LGShare.count(r.hosts, "host")} (IP addresses) are already in the charts and statistics: click them to analyse them.`);
     }
+    if (r.total === 0) msg = window.LGLoader.none(r.awaited, msg);
     $("streamEmpty").textContent = msg;
   }
   // Hide whole figures, least important first, until the rest fit the top bar (never cut one off), as on the map.
@@ -924,7 +925,7 @@
         }
         shapes = f ? Object.fromEntries(Object.entries(f.regions).map(([k, v]) => [k, v.polys])) : {}; bbox = f ? f.bbox : null; file = f;
         if (fresh) { Z = { k: 1, tx: 0, ty: 0 }; frameMode = "auto"; }   // another country: framed on its records again
-        if (f && window.LGRegions) { resolve = window.LGRegions.index(f, COUNTRY.matches); COUNTRY.regionNames = window.LGRegions.regionNames(f); }
+        if (f && window.LGRegions) { resolve = window.LGRegions.index(f, COUNTRY.matches, COUNTRY.same); COUNTRY.regionNames = window.LGRegions.regionNames(f); }
         lostMap = "";
       } catch (e) {
         if (!latest()) return;
@@ -1062,8 +1063,8 @@
       const iso = (file && file.regions[name] && file.regions[name].iso) || [];
       const lines = [tipLine(nameOf(name), iso.length ? ` · ${iso.join(", ")}` : "")];
       if (r && r.raws && r.raws.length > 1) lines.push(tipLine("In the reports as: ", r.raws.map(titleCase).join(", ")));
-      if (!r) return [...lines, tipLine(null, "No records with the active filters.")];
-      lines.push(tipLine(null, `${window.LGShare.count(r.events, "record")} · ${window.LGShare.count(r.hosts, "host")} · ${fmt(r.vulnerable_hosts)} with issues · ${fmt(r.critical)} critical`));
+      if (!r) return [...lines, tipLine(null, window.LGLoader.none(data?.awaited, "No records with the active filters."))];
+      lines.push(tipLine(null, `${window.LGShare.count(r.events, "record")} · ${window.LGShare.count(r.hosts, "host")} · ${fmt(r.vulnerable_hosts)} with issues${filterPairs().length ? " in these records" : ""} · ${fmt(r.critical)} critical`));
       if (r.services?.length) lines.push(tipLine("Reports: ", tipList(r, "services")));
       if (r.issues?.length) lines.push(tipLine("Issues: ", tipList(r, "issues")));
       if (r.cities?.length) lines.push(tipLine("Cities: ", tipList(r, "cities")));
@@ -1473,9 +1474,9 @@
     $("modal").hidden = false; $("modalScrim").hidden = false; $("btnModalClose").focus();
   }
   openModal.seq = 0; openModal.loading = null;
-  function closeModal() { openModal.seq++; openModal.loading = null; $("modal").hidden = true; if ($("insight").hidden && $("glossary").hidden) $("modalScrim").hidden = true; state.modalEv = null; }
+  function closeModal() { openModal.seq++; openModal.loading = null; $("modal").hidden = true; if ($("insight").hidden) $("modalScrim").hidden = true; state.modalEv = null; }
   $("btnModalClose").addEventListener("click", closeModal);
-  $("modalScrim").addEventListener("click", () => { if (!$("glossary").hidden) closeGlossary(); else if (!$("insight").hidden) closeInsight(); else closeModal(); });
+  $("modalScrim").addEventListener("click", () => { if (!$("insight").hidden) closeInsight(); else closeModal(); });
   $("mHost").addEventListener("click", () => { const e = state.modalEv; if (e) openInsight([["ip", e.ip_ref]]); });
   $("mService").addEventListener("click", () => { const e = state.modalEv; if (e) openInsight([["service", e.service]]); });
   $("mShow").addEventListener("click", () => { const e = state.modalEv; if (!e) return; closeModal(); applyPairs([["service", e.service]]); });
@@ -1581,7 +1582,7 @@
     if (svcPair) { const sw = el("span", "swatch"); sw.style.background = famColor(state.svcFamily.get(svcPair)); title.append(sw); }
     if (pairs.length === 1 && pairs[0][0] === "family") { const sw = el("span", "swatch"); sw.style.background = famColor(pairs[0][1]); title.append(sw); }
     title.append(document.createTextNode(selTitle(pairs)));
-    $("iRange").textContent = d.total ? `Records reported by Shadowserver as of ${d.day}` : `No records reported by Shadowserver for ${d.day}`;
+    $("iRange").textContent = d.total ? `Records reported by Shadowserver as of ${d.day}` : window.LGLoader.none(d.awaited, `No records reported by Shadowserver for ${d.day}`);
     renderParts(pairs);
     if (svcPair) defBox($("iKb"), svcPair); else $("iKb").replaceChildren();
     $("iFilter").hidden = !pairs.length;
@@ -1590,7 +1591,7 @@
     const kpis = el("div", "i-kpis"), drill = el("section", "m-sec i-drill"); drill.hidden = true;
     const isHost = pairs.some(([k]) => k === "ip");
     const kpi = (v, k, metric, term) => {
-      const b = el("div", "i-kpi"); const kk = el("div", "k", k); if (term) kk.dataset.term = term; b.append(el("div", "v", v), kk); kpis.append(b);
+      const b = el("div", "i-kpi"); const kk = el("div", "k", k); if (term) kk.dataset.term = term; b.append(el("div", "v", d.awaited && !d.total ? "–" : v), kk); kpis.append(b);
       if (!metric || !d.total) return;
       b.classList.add("click"); b.tabIndex = 0; b.setAttribute("role", "button"); b.dataset.metric = metric; b.append(el("div", "go", "Details ›"));
       const open = () => window.LGLoader.later(toggleDrill(pairs, d, metric, b, drill, kpis), (words) => {
@@ -1601,8 +1602,9 @@
     kpi(fmt(d.total), "Records", "events", "exposures");
     kpi(pct(d.total, d.day_total), "Share of all records", "share", "share");
     if (!isHost) kpi(fmt(d.hosts), "Exposed hosts", "hosts", "exposed_host");
-    kpi(fmt(d.vulnerable_hosts), "Hosts with issues", "vulnerable", "vulnerable_host");
-    kpi(fmt(d.issues), "Issues", "issues", "issue");
+    const here = d.total < d.day_total ? " in these records" : "";      // a selection: not all the issues of its hosts
+    kpi(fmt(d.vulnerable_hosts), `Hosts with issues${here}`, "vulnerable", "vulnerable_host");
+    kpi(fmt(d.issues), `Issues${here}`, "issues", "issue");
     if (!isHost) kpi(fmt(d.multi_issue_hosts), "Hosts with multiple issues", "multi", "multi");
     kpi(fmt(d.services), "Reports", "services", "service");
     if (!isHost) kpi(fmt(d.cross_report_hosts), "Hosts in several reports", "cross", "cross");
@@ -1617,7 +1619,7 @@
 
     const grid = el("div", "i-grid");
     const f = el("section", "m-sec"); f.append(el("h3", null, "Key findings"));
-    const ul = el("ul", "i-findings"); for (const s of d.findings.length ? d.findings : ["No records have been reported for this selection."]) ul.append(el("li", null, s)); f.append(ul);
+    const ul = el("ul", "i-findings"); for (const s of d.findings.length ? d.findings : [window.LGLoader.none(d.awaited, "No records have been reported for this selection.")]) ul.append(el("li", null, s)); f.append(ul);
     const B = d.breakdowns;
     const mix = B.family.length > 1 ? { title: "Share by report family", rows: B.family, color: famColor, key: "family" }
       : { title: "Share by service report", rows: B.service, color: (v) => PAL[Math.max(0, B.service.findIndex((r) => r.value === v)) % PAL.length], key: "service" };
@@ -1769,7 +1771,7 @@
       for (const [n, x] of Object.entries(r.iss).sort((a, b) => Number(!!b[1].exploited) - Number(!!a[1].exploited) || ((b[1].cvss || {}).score || 0) - ((a[1].cvss || {}).score || 0))) list.append(issueCard(x, n));
       det.append(list); box.append(det);
     }
-    if (!r.rows.length) { box.append(el("p", "drill-empty", r.empty)); return; }
+    if (!r.rows.length) { box.append(el("p", "drill-empty", window.LGLoader.none(r.awaited, r.empty))); return; }
     const wrap = el("div", "table-wrap drill-wrap"); const tbl = el("table", "hosts drill-table");
     const cols = r.iss ? [...r.columns, ["_issues", "What the issues are"]] : r.columns;
     const thead = el("thead"); const hr = el("tr"); for (const [, label] of cols) hr.append(el("th", null, label)); thead.append(hr); tbl.append(thead);
@@ -1838,6 +1840,7 @@
       if (st) cells.push(...st.cells.map(q));
       lines.push(cells.join(","));
     }
+    if (r.awaited) lines.push(q(window.LGLoader.none(r.awaited, "", r.rows.length ? "some" : "")));      // the file says that it is not the whole day
     const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const name = selTitle(pairs).replace(/[^\w.-]+/g, "-").slice(0, 40);
     window.LGLoader.saveBlob(blob, `looking-glass-services_${d.day}_${name}_${r.metric}.csv`);
@@ -1956,7 +1959,7 @@
     }
     return card;
   }
-  function closeInsight() { $("insight").hidden = true; stack.length = 0; if ($("modal").hidden && $("glossary").hidden) $("modalScrim").hidden = true; }
+  function closeInsight() { $("insight").hidden = true; stack.length = 0; if ($("modal").hidden) $("modalScrim").hidden = true; }
   $("btnInsightClose").addEventListener("click", closeInsight);
   $("iBack").addEventListener("click", () => { stack.pop(); const p = stack[stack.length - 1]; if (p) openInsight(p, { push: false }); });
   // "Filter the view" applies the selection AND the card (figure) that is open: with "Hosts in several reports" open
@@ -1977,38 +1980,27 @@
   new MutationObserver(updateFilterButton).observe($("iBody"), { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "data-metric"] });
 
   // ------------------------------------------------------------------ glossary
-  // why the reports' terms are not in the glossary
-  let reportsLost = "";
+  // why the reports' terms could not be read
+  let glossaryLost = null;
   async function loadGlossary() {
     try {
       const g = await getJSON("/api/svc/glossary");
-      state.glossary = g; reportsLost = "";
+      state.glossary = g; glossaryLost = null;
       state.defs = new Map(g.reports.map((r) => [r.label, { title: r.title, rating: r.rating, def: r.def, why: r.why, url: r.url }]));
-    } catch (err) { if (!state.glossary) reportsLost = ` · could not load the reports' terms: ${window.LGLoader.errorText(err)}`; }      // said in the glossary; those read before stay
+    } catch (err) { glossaryLost = err; }      // said in the glossary; those read before stay
   }
-  function renderGlossary() {
-    const q = $("gSearch").value.trim().toLowerCase(), box = $("gBody"); box.replaceChildren();
-    const g = state.glossary || { reports: [], families: [] };
-    const groups = [
-      { group: "Figures and terms", items: Object.values(TERMS).map(([t, d]) => ({ term: t, def: d })) },
-      { group: "Report families", items: g.families.map((f) => ({ term: f.name, def: f.def[0].toUpperCase() + f.def.slice(1) + "." })) },
-      { group: `Reports (${g.reports.length}), defined from Shadowserver's report pages`, items: g.reports.slice().sort((a, b) => b.rows - a.rows || a.label.localeCompare(b.label))
-        .map((r) => ({ term: `${r.label}${r.title ? ` · ${r.title}` : ""}`, def: `${r.def || "No definition yet."}${r.why ? ` Why it matters: ${r.why}` : ""}${r.rating ? ` Shadowserver rating: ${r.rating}.` : ""} ${r.rows ? `${window.LGShare.count(r.rows, "record")} on the replayed day.` : "No records on the replayed day."}`, url: r.url })) },
-    ];
-    let n = 0;
-    for (const gr of groups) {
-      const items = gr.items.filter((it) => !q || it.term.toLowerCase().includes(q) || it.def.toLowerCase().includes(q)); if (!items.length) continue;
-      const sec = el("section", "gl-group"); sec.append(el("h3", null, gr.group)); const dl = el("dl");
-      for (const it of items) { const dd = el("dd", null, it.def + " "); if (httpUrl(it.url)) { const a = el("a", null, "Report page ↗"); a.href = it.url; a.target = "_blank"; a.rel = "noopener"; dd.append(a); } dl.append(el("dt", null, it.term), dd); n++; }
-      sec.append(dl); box.append(sec);
-    }
-    if (!n) box.append(el("p", "muted", "No matching terms."));
-    $("gCount").textContent = `${window.LGShare.count(n, "entry", "entries")}${reportsLost}`;
+  async function reportTerms() {
+    if (!state.glossary) await loadGlossary();
+    if (!state.glossary) throw glossaryLost;
+    const { families, reports, awaited } = state.glossary, { about, families: familyTerms } = window.LGGlossary;
+    return [{ group: "Report families", items: familyTerms(families) },
+      { group: `Reports (${reports.length}), defined from Shadowserver's report pages`, items: reports.slice().sort((a, b) => b.rows - a.rows || a.label.localeCompare(b.label))
+        .map((r) => ({ term: `${r.label}${r.title ? ` · ${r.title}` : ""}`, def: about(r, awaited), url: r.url })) }];
   }
-  function closeGlossary() { $("glossary").hidden = true; if ($("modal").hidden && $("insight").hidden) $("modalScrim").hidden = true; }
-  $("btnGlossary").addEventListener("click", () => { renderGlossary(); $("glossary").hidden = false; $("modalScrim").hidden = false; $("gSearch").focus(); });
-  $("btnGlossaryClose").addEventListener("click", closeGlossary);
-  $("gSearch").addEventListener("input", renderGlossary);
+  // the header's Glossary on this platform (glossary-window.js)
+  window.LG_GLOSSARY_PAGE = { title: "Publicly accessible / vulnerable services", find: "Search, for example MikroTik", link: "Report page ↗",
+    hint: "Terms and reports of this platform. The overview's Glossary covers both platforms.",
+    terms: () => [{ group: "Figures and terms", items: Object.values(TERMS).map(([term, def]) => ({ term, def })) }], reports: reportTerms };
 
   // ------------------------------------------------------------------ demo mode
   function setDemo(on) {
@@ -2029,7 +2021,7 @@
     scopeVersion = st.version;
     const countryChanged = COUNTRY.code !== st.country;
     Object.assign(COUNTRY, { code: st.country, name: st.country_name, hasRegions: st.has_regions || st.map_kind === "whole",
-      mapKind: st.map_kind || (st.has_regions ? "regions" : null), names: st.country_names || [], matches: st.region_matches || {},
+      mapKind: st.map_kind || (st.has_regions ? "regions" : null), names: st.country_names || [], matches: st.region_matches || {}, same: st.region_same || {},
       restricted: st.restricted, networks: st.networks, cidrs: st.cidrs });
     document.querySelector('[data-view="ghana"]').textContent = `${st.country_name} ${COUNTRY.mapKind === "whole" ? "map" : "regions"}`;
     $("ghana").setAttribute("aria-label", `${st.country_name} ${COUNTRY.mapKind === "whole" ? "map (the whole country as one area)" : "regions heatmap"}`);

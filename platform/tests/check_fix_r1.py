@@ -554,6 +554,9 @@ class Col:
             out.append(dict(d))
         return out
 
+    def find_one(self, q, fields=None):
+        return next(iter(self.find(q)), None)
+
     def count_documents(self, q):
         Col.counted.append(q.get("filename", {}).get("$regex", ""))
         return len(self.find(q))
@@ -602,7 +605,10 @@ def s_connectors():
                                           "scope": {"networks": {"64514": "whole"}}, "turned_on": time.time() - 60 * 86400}}}, f)
         with open(os.path.join(data, "connectors_state.json"), "w", encoding="utf-8") as f:
             json.dump({"t1": state}, f)
-        DBS[base] = DB({"scan_http": Col(docs)})
+        os.makedirs(os.path.join(data, "quarterly", "2026Q3"))      # the purge's record: what the database no longer has went in it
+        with open(os.path.join(data, "quarterly", "2026Q3", "purge_result.json"), "w", encoding="utf-8") as f:
+            json.dump({"outcome": "done", "cutoff": today.date().isoformat()}, f)
+        DBS[base] = DB({"scan_http": Col([*docs, {"filename": f"{today.date()}-scan_http.csv"}])})
         return base
     STATUS, CALLS, CUR = [200], [], [None]
 

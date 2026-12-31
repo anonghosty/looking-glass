@@ -11,6 +11,7 @@ route and /api/notifications answers with made-up items, held until the test let
 - a new id is highlighted once; the same answer again rebuilds nothing and restarts nothing;
 - rapid open / close / refresh and Escape: hidden, no motion class, no height, not inert;
 - closing: closed in meaning at once (aria-expanded, inert, no pointer events), then hidden;
+- a message that stays (LG Activity alerts are off): Clear all leaves it, and with it alone there is no Clear all;
 - opening moves nothing else on the page; no script error.
 Needs Playwright with Chromium: without it in .venv the file runs itself again with the test tools' Python
 (~/lg-shots/venv), as tests/browser_checks.py does; without either it is skipped (exit 77), which a release run
@@ -19,7 +20,7 @@ import json
 import os
 import sys
 
-from sees_letters import LETTERS, letters
+from sees_letters import LETTERS, NOT_LOOSE, Kept, Loose, letters
 
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -63,12 +64,14 @@ def item(i):
 LONG = {**item(9), "id": "many-hosts:1", "number": "System", "title": "Lg-test-ann of a made-up unit was shown unusually many hosts", "by": "Looking Glass", "link": "/audit#data",
         "text": "More than 33,000 different hosts within the hour before 25 December 12:00 UTC. Ask them what it was for. If it was not them, end their "
                 "sessions on the Admin page (Kick) and have the password changed."}
-STATE = {"n": 3, "calls": 0, "hold": True, "long": False}
-HELD = []
+STAYS = {**item(8), "id": "sys:activity-alerts-off:1", "number": "System", "title": "LG Activity alerts are off since 2026-12-29 10:00 UTC, switched off by Lg-test-ann", "waiting": True, "stays": True,
+         "by": "Looking Glass", "link": "/activity#abuse"}
+STATE = {"n": 3, "calls": 0, "hold": True, "long": False, "stays": False}
+HELD = Kept()
 
 
 def answer(r):
-    items = [LONG] if STATE["long"] else [item(i) for i in range(STATE["n"])]
+    items = [LONG] if STATE["long"] else [STAYS] * STATE["stays"] + [item(i) for i in range(STATE["n"])]
     r.fulfill(status=200, content_type="application/json",
               body=json.dumps({"count": len(items), "waiting": 0, "items": items, "system_ok": True}))
 
@@ -85,17 +88,17 @@ def run(p, reduced):
     blind = letters(b.new_page())
     ok(LETTERS, not blind, blind)
     ctx = b.new_context(reduced_motion="reduce" if reduced else "no-preference", viewport={"width": 1280, "height": 800})
-    STATE.update(n=3, calls=0, hold=True, long=False)
+    STATE.update(n=3, calls=0, hold=True, long=False, stays=False)
     HELD.clear()
 
     def route(r):
         u = r.request.url[len(ORIGIN):]
         if u.startswith("/api/notifications/clear"):
-            return r.fulfill(status=200, content_type="application/json", body=json.dumps({"count": 0, "waiting": 0}))
+            return r.fulfill(status=200, content_type="application/json", body=json.dumps({"count": int(STATE["stays"]), "waiting": int(STATE["stays"])}))
         if u.startswith("/api/notifications"):
             STATE["calls"] += 1
             if STATE["hold"]:
-                HELD.append(r)                    # answered later by release(), so the panel shows "Checking…"
+                HELD.hold(r)                      # answered later by release(), so the panel shows "Checking…"
                 return
             return answer(r)
         if u.startswith("/static/"):
@@ -187,6 +190,23 @@ def run(p, reduced):
     pg.click(".lg-bell"); pg.wait_for_timeout(50)
     y2 = pg.evaluate("() => document.getElementById('far').getBoundingClientRect().top")
     ok("opening the panel moves nothing else on the page (M1)", y == y2, (y, y2))
+    # one that nobody can clear
+    pg.keyboard.press("Escape")
+    STATE["stays"] = True
+    pg.reload()
+    pg.click(".lg-bell")
+    pg.wait_for_selector(".lg-notif")
+    before = pg.locator(".lg-notif").count()
+    STATE["n"] = 0
+    pg.click(".lg-notif-clear")
+    try:
+        pg.wait_for_function("() => document.querySelectorAll('.lg-notif').length <= 1", timeout=8000)
+    except Exception:  # noqa: BLE001 - what is still there is said in the row
+        pass
+    left = pg.locator(".lg-notif").all_inner_texts()
+    ok("Clear all: of five messages only 'LG Activity alerts are off' stays, no other, and then there is nothing to clear", before == 5 and len(left) == 1 and STAYS["title"] in left[0]
+       and pg.locator(".lg-notif-clear").count() == 0 and pg.inner_text(".lg-bell-n") == "1", (before, left))
+    STATE["stays"] = False
     # a message of several lines: read whole on a phone too, and a press leads to the place it names
     pg.keyboard.press("Escape")
     STATE["long"] = True
@@ -205,11 +225,15 @@ def run(p, reduced):
     pg.wait_for_url("**/audit#data")
     ok("a press on it opens the page and the tab it names", pg.url == ORIGIN + "/audit#data", pg.url)
     ok("no script error", not errs, errs)
+    HELD.close(ctx)
+    HELD.over = False
     b.close()
 
 
+loose = Loose()
 with sync_playwright() as p:
     run(p, reduced=False)
     run(p, reduced=True)
+ok(NOT_LOOSE, not loose.all(), loose.said)
 print(f"\n{checks - len(fails)}/{checks} bell motion browser checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

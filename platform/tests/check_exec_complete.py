@@ -20,10 +20,12 @@ ZIP (management.py's /api/mgmt/report on a throwaway Flask app with stand-in sto
   8. the page's answer: each region's lists carry their full counts (cities_total, city_devices_total, ...), and
      totals.networks does not count "Unknown network";
   9. the References of the services PDF: every report known by name with its page, none said to have none; one that has
-     none is named as people read it, not by its key.
+     none is named as people read it, not by its key;
+  10. figures of a selection say so: the answer, the Executive PDF and the plain report PDF, on both platforms.
 Run: PYTHONPATH=$(ls -d .venv/lib/python3*/site-packages) ~/lg-shots/venv/bin/python tests/check_exec_complete.py
 (or .venv/bin/python: the pypdfium2 checks are then skipped, the rest runs)."""
 import csv
+import html
 import io
 import logging
 import os
@@ -329,6 +331,33 @@ try:
     ok("the PDF is made in the dashboard's design, with its References", r.status_code == 200 and "The sources behind" in flat, r.status_code)
     ok("none of them is said to have no page", "No page is known for" not in flat, flat[max(0, flat.find("No page is known for")):][:300])
     tight = "".join("".join(DRAWN).split())
+
+    print("10. The figures of a selection say so")
+    import reports_pdf as RP  # noqa: E402
+    said = "These figures count the records selected here. The same {} can have more in the day's other records."
+    picks = {"services": ("hosts", {"service": services.service_of(known[0])}), "comms": ("devices", {"infection": INF[0]})}
+    exec_build, plain_p, plain = EXP.build, RP.P, []
+
+    def no_design(*_a, **_k):
+        raise RuntimeError("made up: the plain layout is used")
+
+    for plat_, (unit_, pick) in picks.items():
+        line = said.format(unit_)
+        got = [c.get(f"/api/mgmt/{plat_}", query_string=q).get_json().get("selection_note") for q in (pick, {})]
+        ok(f"{plat_}: the answer has the line for a selection, none for the whole day", got == [line, ""], got)
+        for q, there in ((pick, True), ({}, False)):
+            what = "a selection: the line" if there else "the whole day: no line"
+            DRAWN.clear()
+            c.get("/api/mgmt/report", query_string={"platform": plat_, **q})
+            ok(f"{plat_}, Executive PDF, {what}", DRAWN and (line in " ".join(DRAWN)) is there, len(DRAWN))
+            plain.clear()
+            EXP.build, ctx["build_pdf"] = no_design, RP.build
+            RP.P = lambda text, *a, **k: (plain.append(str(text)), plain_p(text, *a, **k))[1]
+            try:
+                c.get("/api/mgmt/report", query_string={"platform": plat_, **q})
+            finally:
+                EXP.build, RP.P = exec_build, plain_p
+            ok(f"{plat_}, report PDF, {what}", plain and any(line in html.unescape(x) for x in plain) is there, len(plain))
     gone = [k for k in known if (pages_of.get(k) or {}).get("url") and pages_of[k]["url"] not in tight]
     ok("the page of each is in the References", not gone, f"{len(gone)} missing: {gone[:5]}")
     odd = base(False)                                    # beside its own report, which has a page: without any source no References page is made
@@ -339,5 +368,10 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+import analytics_api  # noqa: E402
+import management  # noqa: E402
+got = getattr(management, "repeat_behaviour", lambda _s: {})([[0, 600, 1200], [0, 1220, 2440], [0, 10], [50, 50, 50]])
+ok("the typical repeat interval is the analysis report's: the same median, the same words (point 34)", got == {"repeating": 2, "regular": 2,
+   "typical": analytics_api._fmt_dur(analytics_api._median([600, 1220])), "share": 1.0} and got["typical"] == "15.2 min", got)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

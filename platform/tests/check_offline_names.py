@@ -267,7 +267,7 @@ try:
         import name_sources as _ns
         started, audits = [], []
         real_popen, real_gap, aud = _ns.subprocess.Popen, _ns.MANUAL_GAP, A.AUTH["audit"]
-        _ns.subprocess.Popen = lambda *a, **k: started.append(a[0]) or type("P", (), {"poll": lambda self: None})()
+        _ns.subprocess.Popen = lambda *a, **k: started.append((a[0], k)) or type("P", (), {"poll": lambda self: None})()
         _ns.MANUAL_GAP = 0                          # the hourly limit is not what this checks
         aud.add = lambda *a, **k: audits.append((a, k))   # the real audit log is left alone
         view = A.app.view_functions["api_name_sources_refresh"]
@@ -280,7 +280,9 @@ try:
             ok("a researcher cannot refresh (403)", call({"definitions"}, "good") == 403 and not started)
             ok("an admin without the security token cannot (403)", call({"settings"}, "forged") == 403 and not started)
             ok("an admin with the token starts it, in the background", call({"settings"}, "good") == 200 and len(started) == 1
-               and "--force" in started[0] and "--by" in started[0] and "lg-t-adm" in started[0], started)
+               and "--force" in started[0][0], [a[0] for a in started])
+            ok("...who asked is not in the program's words, which every local account can read, but in its environment",
+               not any("lg-t-adm" in str(x) for x in started[0][0]) and "--by" not in started[0][0] and started[0][1]["env"].get("LG_REFRESH_BY") == "lg-t-adm", started[0][0])
             ok("a second click while it runs is refused (409)", call({"settings"}, "good") == 409 and len(started) == 1)
             ok("the start is in the audit log", [a[0][0] for a in audits] == ["name_sources_refresh_started"], audits)
         finally:
@@ -347,7 +349,8 @@ try:
             doc["values"] = []                                # MISP suddenly has almost nothing
         return doc
     FN.download, FN.MIN_ENTRIES, FN.MIN_KEV = fake_dl, 1, 1
-    rc = FN.main(["--force", "--by", "lg-test-admin"])
+    os.environ["LG_REFRESH_BY"] = "lg-test-admin"         # as the page's button starts it
+    rc = FN.main(["--force"])
     alog = os.path.join(tmp, "audit.log")
     lines = open(alog, encoding="utf-8").read().splitlines() if os.path.exists(alog) else []
     last = json.loads(lines[-1]) if lines else {}
@@ -357,6 +360,10 @@ try:
     stj = json.load(open(os.path.join(tmp, "names_refresh.json"), encoding="utf-8"))
     ok("the last refresh is recorded for the Definitions page", stj.get("ok") is True and stj.get("by") == "lg-test-admin"
        and stj.get("attack_version") == "99.1", stj)
+    import name_sources
+    import people
+    shown = name_sources._last_shown(stj)
+    ok("...and the page still shows who refreshed", bool(shown.get("by")) and shown["by"] == people.signed_by("lg-test-admin"), shown)
     shrink["on"] = True
     rc = FN.main(["--force", "--only", "misp", "--by", "schedule"])
     last = json.loads(open(alog, encoding="utf-8").read().splitlines()[-1])
@@ -388,7 +395,7 @@ try:
     import subprocess
     sch = os.path.join(tmp, "my lg")
     os.makedirs(os.path.join(sch, "manage")); os.makedirs(os.path.join(sch, "bin"))
-    for f in ("offline_names.py", "attack_map.py", "filesig.py", "reqjson.py", "stored_text.py"):   # what attack_map imports
+    for f in (x for x in os.listdir(ROOT) if x.endswith(".py")):      # every module: a list of what the script imports was soon short of one
         shutil.copy(os.path.join(ROOT, f), os.path.join(sch, f))
     shutil.copy(os.path.join(ROOT, "manage", "fetch_offline_names.py"), os.path.join(sch, "manage", "fetch_offline_names.py"))
     crontxt = os.path.join(tmp, "cron.txt")
@@ -400,8 +407,8 @@ try:
     env = dict(os.environ, PATH=os.path.join(sch, "bin") + os.pathsep + os.environ.get("PATH", ""), LG_OFFLINE_NAMES_DIR=os.path.join(tmp, "schdata"))
     os.makedirs(env["LG_OFFLINE_NAMES_DIR"])
     script = os.path.join(sch, "manage", "fetch_offline_names.py")
-    for _ in range(2):
-        subprocess.run([sys.executable, script, "--schedule"], env=env, capture_output=True, text=True, timeout=60)
+    runs = [subprocess.run([sys.executable, script, "--schedule"], env=env, capture_output=True, text=True, timeout=60) for _ in range(2)]
+    ok("the script runs from a copy of the platform's modules", [r.returncode for r in runs] == [0, 0], [r.stderr[-300:] for r in runs])
     cron_now = open(crontxt).read()
     mine = [ln for ln in cron_now.splitlines() if script in ln]
     ok("--schedule writes one line for this folder, the path quoted (a space in it)", len(mine) == 1 and f"'{script}'" in mine[0]

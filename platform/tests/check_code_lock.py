@@ -339,7 +339,6 @@ ok("an earlier step that never succeeded, from the same address: still reported 
 ok("…and the lock's count keeps both", safely(lambda: throttle.code_count(U7)) == 2, safely(lambda: throttle.code_count(U7)))
 print("== the notice page: its Continue link cannot be set by the caller; the session is the full one")
 import html as _html  # noqa: E402
-from urllib.parse import unquote as _unq  # noqa: E402
 
 
 def notice_with_next(name, nxt, ip_wrong, ip_right):
@@ -355,10 +354,8 @@ def notice_with_next(name, nxt, ip_wrong, ip_right):
 import re  # noqa: E402
 for who, nxt, ips in ((U8, "//evil.example.org/x", (ADDR[4], ADDR[5])), (U9, "javascript:alert(1)", (ADDR[6], ADDR[7]))):
     c, r, link = notice_with_next(who, nxt, *ips)
-    target = _unq(link.split("next=", 1)[1]) if "next=" in link else ""
-    ok(f"next={nxt!r}: the notice's Continue goes to /welcome with a page of this site only",
-       r.status_code == 200 and link.startswith("/welcome?next=/") and not target.startswith("//")
-       and "javascript:" not in link.lower() and "evil.example.org" not in link, (r.status_code, link))
+    ok(f"next={nxt!r}: the notice's Continue goes to /welcome, whatever the form said",
+       r.status_code == 200 and link == "/welcome", (r.status_code, link))
     tok = next((x.split("=", 1)[1].split(";")[0] for x in r.headers.getlist("Set-Cookie") if x.startswith("lg_session=")), "")
     s = sessions.s.get(auth._h(tok)) if tok else None
     ok("…the session it opens is the ordinary one (same fields as a sign-in without wrong codes; no half-open state)",

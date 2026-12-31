@@ -99,7 +99,7 @@ BASE = "https://localhost"
 
 
 def act(c, csrf, name, body):
-    return c.post(f"/api/admin/users/{name}", json=body, headers=dict(HD, **{"X-CSRF-Token": csrf}))
+    return c.post("/api/admin/users/change", json={"name": name, **body}, headers=dict(HD, **{"X-CSRF-Token": csrf}))
 
 
 def fresh_code(secret):

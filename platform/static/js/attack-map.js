@@ -22,7 +22,8 @@
   const STATUS = { check: ["Please check", "warn"], suggested: ["Suggested", "info"], none: ["Not mapped yet", ""], reviewed: ["Reviewed", "ok"] };
   const CERT = { observed: ["Observed", "the report saw it"], possible: ["Possible", "an exposure an attacker could use"], known: ["Known for this malware", "MITRE's links"] };
   const PAGE = 40;
-  let data = null, tab = "suggested", shown = PAGE, onlyNotice = false;
+  let data = null, tab = "suggested", shown = PAGE, onlyNotice = false, backTo = "";
+  window.LGBack?.keep("attack", () => tab, (v) => { if (window.LGBack.known("am", v)) backTo = v; });
 
   // a technique as a chip: ID (MITRE's page, new tab) + name + tactic badge
   function chip(t, opts = {}) {
@@ -52,7 +53,7 @@
     $("cardAttack").hidden = false;
     if (first) {                                     // open on the tab that needs work first
       const c = data.summary.counts || {};
-      tab = c.check ? "check" : c.suggested ? "suggested" : c.none ? "none" : "reviewed";
+      tab = backTo || (c.check ? "check" : c.suggested ? "suggested" : c.none ? "none" : "reviewed");
     }
     render();
   }

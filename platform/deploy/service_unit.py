@@ -214,6 +214,66 @@ def _pipeline_lines(project, pdir):
     return pdir, pipeline_folder_lines(pdir, bool(pdir and pipeline_place(project)[0]))
 
 
+ENV_MAX = 1024 * 1024
+FILE_KEYS = ("GMAIL_SERVICE_ACCOUNT_FILE", "IMAP_TLS_CA_FILE", "MONGO_TLS_CA_FILE", "MONGO_TLS_CERT_KEY_FILE")   # of the pipeline's .env
+
+
+def pipeline_backup_files(pdir, home):
+    """What the pipeline's own archive holds (backup_pipeline.py): ([(name in it, full path)], [each setting whose file is
+    outside secrets/ and so is not in it]). .env, secrets/mail_certificate.json, the files a setting names in secrets/, and
+    the mail record in DATA_DIR. The first line of a key counts, as the pipeline reads it. OSError: .env cannot be read."""
+    fd = os.open(os.path.join(pdir, ".env"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as f:
+        text = f.read(ENV_MAX).decode("utf-8", "replace")
+    env = {}
+    for line in text.split("\n"):
+        k, _, v = line.partition("=")
+        env.setdefault(k.strip(), v.strip().strip("'\""))
+
+    def full(value):
+        return os.path.normpath(os.path.join(pdir, home + value[1:] if value == "~" or value.startswith("~/") else value))
+    secrets, elsewhere = {"mail_certificate.json"}, []
+    for k in FILE_KEYS:
+        if env.get(k):
+            folder, name = os.path.split(full(env[k]))
+            if folder == os.path.join(pdir, "secrets"):
+                secrets.add(name)
+            else:
+                elsewhere.append(k)
+    return ([(".env", os.path.join(pdir, ".env")), *((f"secrets/{n}", os.path.join(pdir, "secrets", n)) for n in sorted(secrets)),
+             (".mail_state.sqlite", os.path.join(full(env.get("DATA_DIR") or pdir), ".mail_state.sqlite"))], elsewhere)
+
+
+def _pipeline_backup_lines(pdir, user, shared, installed=""):
+    """The daily backup's lines for the pipeline's folder: as every unit's, but the files of its own archive are bound in, each by
+    its name and read-only (LG_BACKUP_PIPELINE names the folder to manage/backup.sh). Not when they belong to another account
+    than the unit's or the folder's place is not sure: the run then says "not set up". installed: the unit there is; its lines
+    stay where .env is hidden from this process too (an update from Settings compares the units inside its own sandbox)."""
+    import pwd
+    lines = pipeline_folder_lines(pdir, shared)
+    not_shown = f"{lines}\nEnvironment=LG_BACKUP_PIPELINE=not-shown"
+    try:
+        st = os.lstat(os.path.join(pdir, ".env"))
+        if not st.st_mode & 0o777:
+            at = installed.find(f"TemporaryFileSystem={pdir}:ro\n")
+            return installed[at:].strip() if at >= 0 and "LG_BACKUP_PIPELINE=" in installed[at:] else not_shown
+        if not shared or st.st_uid != pwd.getpwnam(user).pw_uid:
+            return not_shown
+        files = pipeline_backup_files(pdir, home_of(user))[0]
+    except (OSError, KeyError):
+        return not_shown
+    binds = []
+    for name, path in files:
+        # the record's journal too: SQLite must see that a writer stopped half-way
+        for p in (path, path + "-journal") if name == ".mail_state.sqlite" else (path,):
+            try:
+                binds.append(f"BindReadOnlyPaths=-{_unit_path(p, name)}")
+            except ValueError:
+                continue                             # a path no unit can carry: the run names the file as left out
+    hidden = next(ln for ln in lines.splitlines() if ln.startswith("InaccessiblePaths="))
+    return "\n".join((lines.replace(hidden, f"InaccessiblePaths=-{pdir}/env_backups"), *binds, f"Environment=LG_BACKUP_PIPELINE={pdir}"))
+
+
 def pipeline_hidden_line(pdir):
     """The update helper's line for the database pipeline's folder: .env, env_backups/ and secrets/ hidden (the helper
     installs code in the Looking Glass folder and reads none of them), or a comment when there is no pipeline here."""
@@ -622,7 +682,7 @@ def render(template_text, user, project, bind, pdir=None):
 
 
 HELPER_TEMPLATES = {"connectors": "looking-glass-connectors", "unusual": "looking-glass-unusual", "hostpat": "looking-glass-hostpat",
-                    "update": "looking-glass-update", "backup": "looking-glass-backup"}
+                    "update": "looking-glass-update", "backup": "looking-glass-backup", "evidence": "looking-glass-evidence"}
 
 
 def backup_dir_refusal(path, project, home):
@@ -660,11 +720,11 @@ def backup_dir(project, user):
     return v
 
 
-def render_unit(template_text, kind, user, project, root=None, name=None, pdir=None):
+def render_unit(template_text, kind, user, project, root=None, name=None, pdir=None, installed=""):
     """The connectors', unusual-activity or update helper's unit file (deploy/connectors_timer.sh, unusual_timer.sh and
     update_helper.sh write them with this): @USER@, @PROJECT@, @HOME@, @ROOT@ (the Looking Glass folder: platform/
     and database/), @NAME@ (the unit's name), @PIPELINE_SECRETS@ and @HOME_NEEDS@ filled in as for the web service.
-    The licence lines of the template are left out."""
+    The licence lines of the template are left out. installed: the text of the unit there is (_pipeline_backup_lines)."""
     for what, value in (("user", user), ("project", project), ("root", root or project), ("name", name or "x")):
         if not value or "\n" in value or "|" in value:
             raise ValueError(f"{what} is empty or holds a character a service file cannot carry: {value!r}")
@@ -673,6 +733,8 @@ def render_unit(template_text, kind, user, project, root=None, name=None, pdir=N
     project = _unit_path(project, "the platform's folder")
     template_text = re.sub(r"(?m)^# SPDX-[A-Za-z]+(?:-[A-Za-z]+)*:.*\n", "", template_text)
     the_pdir, folder_lines = _pipeline_lines(project, pdir)
+    if kind == "backup" and the_pdir:
+        folder_lines = _pipeline_backup_lines(the_pdir, user, f"BindReadOnlyPaths=-{the_pdir}/shared" in folder_lines, installed)
     template_text = template_text.replace("@PIPELINE_SECRETS_HIDDEN@", pipeline_hidden_line(the_pdir))
     if "@BACKUP_DIR@" in template_text:
         template_text = template_text.replace("@BACKUP_DIR@", backup_dir(project, user))
@@ -1113,9 +1175,9 @@ STATE_FILE = os.path.join(PROJECT, "data", "units_state.json")       # check --a
 # (kind, suffix of the unit's name, the unit files of that kind); "web" is the service of render() above
 UNIT_KINDS = (("web", "", ("service",)), ("unusual", "-unusual", ("service", "timer")), ("hostpat", "-hostpat", ("service", "timer")),
               ("connectors", "-connectors", ("service", "timer")), ("update", "-update", ("service", "path")),
-              ("backup", "-backup", ("service", "timer")))
-# the kinds install --all adds when they are missing (connectors and backup stay opt-in: deploy/connectors_timer.sh
-# install, deploy/backup_timer.sh install)
+              ("backup", "-backup", ("service", "timer")), ("evidence", "-evidence", ("service",)))
+# the kinds install --all adds when they are missing (connectors, backup and evidence stay opt-in: deploy/connectors_timer.sh
+# install, deploy/backup_timer.sh install, deploy/evidence_feed.sh install)
 ADD_KINDS = ("web", "unusual", "hostpat", "update")
 SKIP_FLAGS = {"--skip-web": "web", "--skip-unusual": "unusual", "--skip-hostpat": "hostpat", "--skip-update-helper": "update"}
 
@@ -1238,6 +1300,8 @@ def compare_all(name, add_missing=False, skip=()):
             svc_text = ""
         d = directives(svc_text)
         unit_user = (d.get("User") or [""])[-1]
+        if kind == "evidence" and unit_user:              # an account of its own; the backup folder is the installation's user's
+            unit_user = _this_user()
         wd = (d.get("WorkingDirectory") or [""])[-1].rstrip("/")
         for part in parts:
             path = os.path.join(SYSTEMD_DIR, f"{unit_name}.{part}")
@@ -1269,7 +1333,7 @@ def compare_all(name, add_missing=False, skip=()):
             try:
                 with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
                     new = render_unit(f.read(), kind, unit_user, PROJECT,
-                                      _helper_root(PROJECT) if kind == "update" else None, unit_name)
+                                      _helper_root(PROJECT) if kind == "update" else None, unit_name, installed=cur)
             except ValueError as e:
                 # a setting the unit cannot carry (a relative BACKUP_DIR): this unit refused, the others go on
                 row.update(state="none", refused=True, msg=_refusal(path, e))
@@ -1385,7 +1449,8 @@ def unit_health(unit):
                                + ["-u", unit, "-n", "50", "--no-pager", "-o", "cat"], capture_output=True, text=True,
                                timeout=30, check=False)
             hits = [ln for ln in j.stdout.splitlines() if ln.startswith("Looking Glass not started")]
-            line = hits[-1] if hits else ""
+            # not of the sender to the second computer: its account is another one, and what that writes to the journal is not repeated here
+            line = hits[-1] if hits and not unit.endswith("-evidence.service") else ""
         except (OSError, subprocess.SubprocessError):
             pass
         if not line and not _ever_tried(v):        # never ran: no start check ran, so nothing was refused
@@ -1722,13 +1787,13 @@ def main(argv):
             sys.stdout.write(text)
         return 0
     if argv[0] == "render-unit":
-        # render-unit --kind connectors|unusual|hostpat|update|backup --part service|timer|path --user U --project DIR
+        # render-unit --kind connectors|unusual|hostpat|update|backup|evidence --part service|timer|path --user U --project DIR
         #             [--name NAME] --out FILE: a helper's unit file (the .timer and .path files have no placeholder
         #             but @USER@, @PROJECT@ and @NAME@)
         kind, part = opt("--kind"), opt("--part") or "service"
         user, project, out = opt("--user"), opt("--project"), opt("--out")
         if kind not in HELPER_TEMPLATES or part not in ("service", "timer", "path") or not (user and project and out):
-            print("render-unit needs --kind connectors|unusual|hostpat|update|backup, --user, --project and --out (--part service|timer|path)")
+            print("render-unit needs --kind connectors|unusual|hostpat|update|backup|evidence, --user, --project and --out (--part service|timer|path)")
             return 2
         with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
             project = project.rstrip("/")

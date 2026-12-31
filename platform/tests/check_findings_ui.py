@@ -81,6 +81,9 @@ want = "2 other sub-findings of this case are not in your channel, so they are n
 ok("hidden sub-findings are explained as other channels", want in res["text"], str([t for t in res["text"] if "sub-finding" in t]))
 ok("...never as 'opened again'", not any("opened again" in t for t in res["text"]))
 
+css = open(os.path.join(H.PF, "static", "css", "findings.css"), encoding="utf-8").read()
+ok("the open reply box keeps a distance between its fields and 'Send the reply', where the browser puts them in a box of their own",
+   ".fd-replybox[open]::details-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }" in css)
 pdf = open(os.path.join(H.PF, "advisory_pdf.py"), encoding="utf-8").read()
 front = pdf[pdf.index("def front("):pdf.index("def front(") + 1200]
 ok("the advisory report shows no workflow status (no 'Draft')", '("Status"' not in front and "status_label" not in front)

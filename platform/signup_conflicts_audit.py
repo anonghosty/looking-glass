@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import g, jsonify
 
+import auth
 import signup_conflicts
 
 DAYS = 90
@@ -204,7 +205,7 @@ def install(app, ctx):
         # (the user, 2026-12-09, answer 1; that switch is data_access.py's, for host-level data). Self-test accounts are
         # not logged (data_access.py's rule; answer 3).
         who = (getattr(g, "user", None) or {}).get("user", "")
-        if who and not who.startswith("lg-selftest"):
+        if who and not who.startswith(auth.TEST_PREFIX):
             audit.add(VIEW_EVENT, user=who, target="Audit portal, Sign-up conflicts",
                       detail=f"{shown} row{'s' if shown != 1 else ''} with what was typed shown "
                              f"({out['total']} audit entries in the last {days} days)")

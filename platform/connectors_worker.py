@@ -11,7 +11,8 @@ Each run, for every target that is on (connectors.py):
    its reports have arrived; a day whose reports or Looking Glass's knowledge changed is worked out again;
 3. per day, the devices in what the target receives (its ticked networks, address blocks and ranges), their analysis
    (connector_payload.py), and only the objects that are new or changed since the last send (a content hash per object);
-4. a day the quarterly purge removed: its objects revoked (OpenCTI) or its event deleted (MISP); a day sent again
+4. a day the quarterly purge removed, by the purge's own record (purged_before): its objects revoked (OpenCTI) or its
+   event deleted (MISP). A day that is only missing in the database is left as it is and said once; a day sent again
    without some of its earlier objects: those revoked (OpenCTI; MISP's event is replaced whole);
 4b. OpenCTI imports after accepting a send: VERIFY_AFTER later, the sender asks which of Looking Glass's objects it
    holds and sends the missing ones again, RETRIES times, then logs and audits them as refused;
@@ -29,12 +30,17 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-DAYS = max(1, min(90, int(os.environ.get("CONNECTOR_BACKFILL_DAYS", "30") or 30)))   # the back-fill (the user: 30 days)
+from backup_fresh import env_number  # noqa: E402
 BATCH_OBJECTS = 400            # OpenCTI: objects per TAXII envelope
 VERIFY_AFTER = 600             # OpenCTI: seconds after a send before asking which objects it took (it imports later)
 RETRIES = 3                    # OpenCTI: sends again of objects it did not take, before reporting them as refused
 IDS_PER_QUERY = 100
 TAXII = "application/taxii+json;version=2.1"
+
+
+def back_fill_days():
+    """How many past report days a target gets when it is turned on (the user: 30 days). Asked in run(), once .env is read."""
+    return max(1, min(90, env_number("CONNECTOR_BACKFILL_DAYS", 30)))
 
 
 def _now_iso():
@@ -49,16 +55,25 @@ def _iso(v):
     return f"{m.group(1)}T{m.group(2)}.000Z" if m else None
 
 
+class Damaged(Exception):
+    """The state cannot be read: never taken for a new installation's, or everything would be sent again."""
+
+
 class State:
-    """What was sent: per target, per day, the data signature and each object's content hash."""
+    """What was sent: per target, per day, the data signature and each object's content hash. No file yet: nothing sent. A
+    file the system does not hand over stops the run (OSError); the next one tries again."""
 
     def __init__(self, path):
         self.path = path
         try:
             with open(path, encoding="utf-8") as f:
                 self.d = json.load(f)
-        except (OSError, ValueError):
+        except FileNotFoundError:
             self.d = {}
+        except (ValueError, RecursionError) as e:
+            raise Damaged(path) from e
+        if not (isinstance(self.d, dict) and all(isinstance(t, dict) and isinstance(t.get("days"), dict) for t in self.d.values())):
+            raise Damaged(path)
 
     def of(self, tid):
         return self.d.setdefault(tid, {"days": {}, "fails": 0})
@@ -69,6 +84,11 @@ class State:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(self.d, f)
         os.replace(tmp, self.path)
+
+
+def set_aside(path):
+    """The damaged state kept beside, one of them, as auth.py keeps the sign-in counters."""
+    os.replace(path, path + ".damaged")
 
 
 def report_collections(db):
@@ -83,6 +103,29 @@ def day_signature(db, cols, day):
         if n:
             sig[c] = n
     return sig
+
+
+def holds_days(db, cols):
+    """Whether the database holds any report day at all: an empty one, or another's, says nothing about a purge."""
+    return any(db[c].find_one({"filename": {"$regex": r"^\d{4}-\d{2}-\d{2}"}}, {"_id": 1}) for c in cols)
+
+
+def purged_before(base_dir):
+    """The report days before this date went in a quarterly purge: by the pipeline's own record, or by the results kept here with
+    their quarters (quarterly.py take_results). "" when no record can be read: then nothing counts as purged."""
+    import glob
+
+    import pipeline_link
+    found = [pipeline_link.purge_status(pipeline_link.find_dir(base_dir)).get("purged_before")]
+    for path in glob.glob(os.path.join(glob.escape(base_dir), "data", "quarterly", "*", "purge_result.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                res = json.load(f)
+            if res["outcome"] == "done":
+                found.append(res["cutoff"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return max((d for d in found if isinstance(d, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), default="")
 
 
 def beacon_summary(v):
@@ -169,13 +212,12 @@ def run(base_dir=HERE, now=None, log=print):
     import db_connect
     from auth import Audit
     from pymongo import MongoClient
-    data = os.path.join(base_dir, "data")
+    data, back_fill = os.path.join(base_dir, "data"), dt.timedelta(days=back_fill_days())
     targets = C.Targets(os.path.join(data, "connectors.json"))
     on = {k: v for k, v in targets.all().items() if v.get("on") and not v.get("paused")}
     if not on:
         return 0
     vault = C.Vault(os.path.join(data, "connector_keys.enc"))
-    state = State(os.path.join(data, "connectors_state.json"))
     audit = Audit(os.path.join(data, "audit.log"))
     log_path = os.path.join(data, "connectors_log.jsonl")
 
@@ -203,10 +245,29 @@ def run(base_dir=HERE, now=None, log=print):
         when the target is still the one the run worked with (same platform, address, TLP and scope), so a pause
         earned by the old setup never lands on a changed one. Read and written under the file's lock (B06-4)."""
         return targets.update(tid, same_as=same_as, same=SAME, **fields) is not None
+
+    state_path = os.path.join(data, "connectors_state.json")
+    try:
+        state = State(state_path)
+    except Damaged:
+        # every target pauses, so that a person decides; only then the file goes aside. A target changed at this very
+        # moment does not pause: the file stays, and the next run comes here again
+        why = (f"What was sent before cannot be read: data/connectors_state.json is damaged (kept as connectors_state.json.damaged). "
+               f"Put it back from a backup before turning the target on; without it the last {back_fill.days} days are sent again.")
+        paused = [mark(tid, same_as=t, paused=why) for tid, t in on.items()]
+        for (tid, t), done in zip(on.items(), paused):
+            if done:
+                write_log(target=tid, status="paused", detail=why)
+                audit.add("connector_paused", user="looking-glass", target=t["name"], detail=why[:200])
+        if all(paused):
+            set_aside(state_path)
+        log("connectors: nothing sent, data/connectors_state.json is damaged")
+        return 0
     db = MongoClient(**db_connect.kwargs(os.environ.get), username=os.environ.get("MONGO_USER") or None,
                      password=os.environ.get("MONGO_PASSWORD") or None, authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"),
                      serverSelectionTimeoutMS=8000)[os.environ.get("MONGO_DB", "shadowserver")]
     cols = report_collections(db)
+    before = purged_before(base_dir) if holds_days(db, cols) else ""
     know = cp.know_from(base_dir, advisory.Impact(base_dir))
     know_sig = hashlib.sha256(json.dumps([know["amap"], know["kb"], know["flags"], sorted(know["facts"])], sort_keys=True,
                                          default=str).encode()).hexdigest()[:16]
@@ -232,8 +293,8 @@ def run(base_dir=HERE, now=None, log=print):
             audit.add("connector_paused", user="looking-glass", target=t["name"], detail=t["paused"][:200])
             continue
         st = state.of(tid)
-        start = max(today - dt.timedelta(days=DAYS), dt.datetime.fromtimestamp(t.get("turned_on") or time.time(), dt.timezone.utc).date()
-                    - dt.timedelta(days=DAYS))
+        start = max(today - back_fill, dt.datetime.fromtimestamp(t.get("turned_on") or time.time(), dt.timezone.utc).date()
+                    - back_fill)
         scope = t.get("scope") or {}
         # failed: a send or a revocation failed in this run. A run that failed counts ONCE toward the failures in a row
         # that pause the target, whatever failed in it (audit 2026-11-28, r1-5: a failed revocation never counted, so a
@@ -241,9 +302,16 @@ def run(base_dir=HERE, now=None, log=print):
         failed = False
 
         def gone(day, prev, t=t, key=key, tid=tid, st=st):
-            """The purge removed this day: revoke what was sent. Forgotten only once the revocation went through; a
-            failed one is tried again next run (audit 2026-11-27: it was forgotten either way, and the day's data
-            stayed on the target)."""
+            """The database has nothing of this day. The purge removed it: revoke what was sent. Forgotten only once the
+            revocation went through; a failed one is tried again next run (audit 2026-11-27: it was forgotten either
+            way, and the day's data stayed on the target). No purge removed it: said once, asked again, no failure."""
+            if day >= before:
+                if not prev.get("missing"):
+                    st["days"][day] = dict(prev, missing=True)
+                    write_log(target=tid, day=day, status="kept", detail="not in the database, but not known to be removed by the quarterly purge: "
+                              "nothing taken back at the target")
+                    state.save()
+                return True
             if revoke(net, C, data, t, key, tid, day, prev, write_log, audit):
                 st["days"].pop(day, None)
                 return True
@@ -280,6 +348,7 @@ def run(base_dir=HERE, now=None, log=print):
                 if prev.get("objects"):                          # the purge removed this day: revoke what was sent
                     failed |= not gone(day, prev)
                 continue
+            prev.pop("missing", None)
             full_sig = hashlib.sha256(json.dumps([sig, know_sig, scope, t["tlp"], cp.FORMAT], sort_keys=True).encode()).hexdigest()[:16]
             retrying = False
             if t["kind"] == "opencti" and prev.get("verify_at") and time.time() >= prev["verify_at"]:

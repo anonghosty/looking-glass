@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- The Back button of every signed-in page (the user, 2026-12-29: "Yes, on every page"): included once in each of the two
+    parts the headers share (_page_nav.html; the platforms': _platform_gear.html). page-back.js takes it out of the header to
+    the top of the page's content and shows it when there is a page of ours to go back to. data-who: the account's code
+    (never its name) and what it may do now; a page noted under anything else is not offered. -#}
+<div class="page-back" id="pageBack" data-who="{% if lg_me %}{{ lg_me }}|{{ lg_perms|join(',') }}{% if lg_peace %}|peace{% endif %}{% endif %}" hidden><button type="button" class="pill-btn" title="Back to where you were in Looking Glass"><span aria-hidden="true">← </span>Back</button></div>
+<script src="{{ url_for('static', filename='js/page-back.js') }}"{% if nav_here == "account" %} defer{% endif %}></script>

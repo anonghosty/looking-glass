@@ -32,6 +32,9 @@ terminal, as the ordinary user who will run Looking Glass (not root).
    - **Network names** (optional, No by default): only AS numbers are sent, to PeeringDB and RIPEstat. Without them demo
      mode shows "Unlisted network"; later: `platform/manage/asn_registry.py 7` or Settings → Identify networks.
    - **Malware name lists** (optional, Yes by default): [Malware name lists](#malware-name-lists-misp-galaxy-and-mitre-attck).
+   - **Location data** (Yes offered, never assumed): DB-IP City Lite and two public network lists, about 125 MB, for the
+     estimated network, country and region of an attacking host. Yes agrees to their terms
+     ([CONFIGURATION.md](CONFIGURATION.md)); with an answers file only its own line `LOCATION_DATA=yes` does.
    - **Sign-up on the sign-in page:** *No* (default, recommended): only people an administrator invites (Admin → Users
      → Add a person). *Yes*: anyone who reaches the page can ask for an account, which waits for approval. The first
      administrator always uses the setup code.
@@ -228,7 +231,7 @@ deploy/install.sh
 It creates `.venv`, installs the packages, creates `.env` (mode 600) from `.env.example` and the private `data/` folder,
 and writes `deploy/looking-glass.service` for your user and folder. Then fill in `.env` (`nano .env`;
 [CONFIGURATION.md](CONFIGURATION.md)): at least `MONGO_USER` / `MONGO_PASSWORD` (the pipeline's account, replaced in
-A5), `MAPBOX_TOKEN` and `COUNTRY` (two-letter code, for example `KE`, `NG`, `SN`, `ZA`).
+A5) and `COUNTRY` (two-letter code, for example `KE`, `NG`, `SN`, `ZA`).
 
 ### A4. The service and its timers **(security)**
 The service listens on 127.0.0.1 only, sandboxed: it reads its code but writes only to `data/`, and nothing in
@@ -351,7 +354,7 @@ Let no group write in the folders above `database/` and `platform/`, above all w
 ### B2. Platform
 ```bash
 sudo -u lookingglass -H bash -c 'cd /opt/looking-glass/src/platform && deploy/install.sh'   # the code is from B1
-sudoedit /opt/looking-glass/src/platform/.env          # MongoDB, MAPBOX_TOKEN, COUNTRY (CONFIGURATION.md)
+sudoedit /opt/looking-glass/src/platform/.env          # MongoDB, COUNTRY (CONFIGURATION.md)
 ```
 
 ### B3. Service **(security)**
@@ -649,6 +652,7 @@ LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py && tools/e
   Settings → Update (`deploy/update.sh` refuses it), only if every file the signed release tracks is exactly as
   released; a changed file stops it, named. A file the release adds that already exists is named, never overwritten.
   Older releases: *One-time steps* below.
+- The log names the settings of `platform/.env.example` that your `.env` lacks; it never changes `.env`.
 
 **The unit files.** An update cannot write units (that needs sudo), so it names each out of date or MISSING, as do the
 bell and **Security → Service files**. Then:
@@ -715,7 +719,7 @@ An update names what else it needs, once each:
   sudo ufw delete allow 443/tcp
   ```
 - **Pipeline check:** `./check.sh` in the database folder ([OPERATIONS.md](OPERATIONS.md#checking-your-installation)).
-- **Connector keys:** enter each stored key again with **New key** (Settings → Connectors); a key in `.env` as `LG_TARGET_<ID>_KEY` needs nothing.
+- **Stored keys:** enter each again (Settings → Connectors, **New key**; Settings → Keys); a key in `.env` as `LG_TARGET_<ID>_KEY` needs nothing.
 - **Bell "definitions set aside":** rename or remove the definition ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-bell-says-n-definitions-set-aside)).
 - **`PLATFORM_DIR=<the platform folder>`** in the pipeline's `.env` when the platform is not at `../platform` ([CONFIGURATION.md](CONFIGURATION.md#the-database-pipeline-from-the-platform)).
 - **Quarterly purge** (off until turned on in Settings → Quarterly): each quarter, in the database folder,
@@ -734,14 +738,12 @@ An update names what else it needs, once each:
 - **`/healthz` answers this computer only:** `curl -sk https://localhost:<your port>/healthz`, or through the proxy.
 - **A self-signed certificate from an older version:** run `deploy/make_tls_cert.sh <the name people use>` once
   (screens trust it again).
-- **Libraries:** `deploy/update_libraries.sh` once (platform folder), then `deploy/reload.sh`.
 - **Every update first checks** the MongoDB certificate rules (one that stops, stops the update before any change:
   [TROUBLESHOOTING.md, MongoDB certificate](TROUBLESHOOTING.md#mongodb-certificate))
   and the top of both folders (move aside an entry it names, with the command given).
 - **Report feed:** `ssh -V` must show OpenSSH 8.1 or later. Report-text numbers: [SECURITY.md](SECURITY.md#numbers-in-report-text).
 - **Guided installer:** a value `.env` cannot hold as typed stops it at the start; change that password where it is
   set before rerunning.
-- **`deploy/looking-glass.service.template` changed:** `python3 deploy/service_unit.py install` in `platform` (asks first).
 
 ### The pipeline's own database account
 
@@ -827,7 +829,8 @@ and asks first.
 - Your own firewall rules for the platform's port (A7 / B6) stay.
 - Caddy and its rule go only when the port after `reverse_proxy https://127.0.0.1:` in `/etc/caddy/Caddyfile` is
   `LG_PORT` in `platform/.env`; else `sudo platform/deploy/caddy_front.sh remove`.
-- **Exit 1:** Caddy in front could not be removed; it says why and keeps the folder that can remove it.
+- **Exit 1:** Caddy in front, the door or the copy to a second computer was not removed, or not all of it; it says why and
+  what to run, and keeps the folder.
 - `~/looking-glass/libraries` goes with `--remove-files` only inside this folder; elsewhere:
   `chmod -R u+w ~/looking-glass/libraries && rm -r ~/looking-glass/libraries`.
 - After a plain `./uninstall.sh`, `./install.sh` reinstalls with the kept settings and data.

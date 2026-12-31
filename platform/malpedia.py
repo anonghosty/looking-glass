@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Malpedia lookups (https://malpedia.caad.fkie.fraunhofer.de) for infections, tags and sample hashes.
 
-The API token stays on the server (MALPEDIA_TOKEN in .env); browsers only see the results. Answers are cached
+The API token stays on the server (source_keys.py); browsers only see the results. Answers are cached
 in data/malpedia_cache.json for a week, so repeated lookups are instant and Malpedia is not asked twice.
 """
 import json
@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 
 import https_only
+import source_keys
 
 BASE = "https://malpedia.caad.fkie.fraunhofer.de/api/"
 SITE = "https://malpedia.caad.fkie.fraunhofer.de/details/"
@@ -29,7 +30,7 @@ PLATFORM_HINT = {"android": "apk.", "apk": "apk.", "elf": "elf.", "linux": "elf.
 
 class Malpedia:
     def __init__(self, token, cache_path, ttl=7 * 86400, logger=None):
-        self.token = (token or "").strip()
+        self.token = token
         self.cache_path = cache_path
         self.ttl = ttl
         self.log = logger
@@ -40,6 +41,14 @@ class Malpedia:
                 self.cache = json.load(f)
         except (OSError, ValueError):
             self.cache = {}
+
+    @property
+    def token(self):
+        return self._token()
+
+    @token.setter
+    def token(self, given):
+        self._token = source_keys.live(given)
 
     @property
     def enabled(self):

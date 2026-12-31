@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Every portal role reaches the page right after signing in (/welcome) and then its portal's Overview.
 
-Found 1 Dec by the preview smoke: a successful sign-in goes to /welcome?next=/overview (auth.start_session), but the
+Found 1 Dec by the preview smoke: a successful sign-in goes to /welcome (auth.start_session), but the
 path lists of management, researchers, advisors and auditors did not hold /welcome, so those four roles got a 403
 between the sign-in and their portal. Fails on 96432aa; passes once /welcome is in every portal list."""
 import os, sys
@@ -26,8 +26,8 @@ for role, paths in LISTS.items():
     # nothing wider than the one page: no prefix entry that would open other paths under it
     ok(f"{role}: /welcome opens that page only (no '/welcome/' prefix)", "/welcome/" not in paths)
 src = open(auth.__file__, encoding="utf-8").read()
-ok("the sign-in still goes to /welcome?next=... (so the lists above are what a person meets)",
-   'target = "/welcome?next=" + quote(nxt, safe="/")' in src)
+ok("the sign-in still goes to /welcome (so the lists above are what a person meets)",
+   'resp = redirect("/welcome")' in src)
 total = len(LISTS) * 3 + 1
 print(f"{total - fails} of {total} passed")
 sys.exit(1 if fails else 0)

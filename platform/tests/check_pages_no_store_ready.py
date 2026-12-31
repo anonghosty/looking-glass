@@ -7,7 +7,7 @@ needs a kept page or a kept answer. Read from the files (the held copies when th
 1. No template or script registers a service worker, uses an application cache (manifest=) or sets its own caching
    with <meta http-equiv>.
 2. Back and Forward: the only code for a page the browser restored as it was (pageshow with persisted) is loader.js
-   taking the leaving logo down; a page opened afresh (what no-store gives) starts through LGLoader.arrive().
+   taking the leaving logo down, hiding the copy and loading the page anew; a page opened afresh (what no-store gives) starts through LGLoader.arrive().
 3. Every script the templates load exists, and every page template that loads scripts loads loader.js (the page's
    start, the 401 handling and the transitions), except the pages shown before sign-in.
 Run: .venv/bin/python tests/check_pages_no_store_ready.py"""
@@ -85,6 +85,9 @@ ok("…auth-step.js is a sign-in page script (signin_js) and no signed-in page l
 ld = JS.get("loader.js", "")
 m = re.search(r"addEventListener\(\"pageshow\", \(e\) => \{(.*?)\n  \}\);", ld, re.S)
 ok("…and only takes the leaving logo down there", bool(m) and "fetch(" not in m.group(1) and "lgTransition" in m.group(1), m.group(1) if m else "")
+ok("…then hides the browser's copy and loads the page anew, once, and never shows the copy again", bool(m)
+   and re.search(r"classList\.add\(\"lg-asking\"\);.*\n    location\.reload\(\);$", m.group(1), re.S) is not None and m.group(1).count("reload(") == 1
+   and not any(re.search(r"remove\([^)]*lg-asking", t) for t in JS.values()), m.group(1) if m else "")
 ok("a page opened afresh starts through LGLoader.arrive()", "window.LGLoader.arrive()" in ld)
 
 print("\n3. Every page's scripts")

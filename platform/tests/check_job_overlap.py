@@ -9,17 +9,18 @@ is jobs colliding on large data, not many users).
    heavy jobs whose windows (start + longest duration) overlap must be kept apart by a lock (one both take, not both
    shared), or be listed in job_schedule.ALLOWED_TOGETHER with the reason; the quarterly report and the purge never
    fall on one day; no heavy job other than the pipeline's own runs falls in the working hours (AUDIT_WORK_HOURS); the
-   weekly names refresh sits in a quiet slot between two pipeline runs. Every schedule
+   weekly names refresh and the region file's sit in a quiet slot between two pipeline runs. Every schedule
    bin/shadowserver schedule accepts is tried for the purge.
 3. The locks really work, with temporary folders: while the platform holds the pipeline's run lock (making a report), a
    run started like run.sh exits; while a run holds it, the platform does not start a report (it waits for the next
    check and says so in the log; "Make it again" is refused with a plain sentence).
 4. The code takes the locks the table names (read from the files): quarterly.py, the pipeline's run.sh, its
    quarterly_purge.py (the deletes inside quiet()), and the purge inside a pipeline run.
-5. The numbers in the table are the code's: the report's day and check interval, the names refresh's crontab line,
+5. The numbers in the table are the code's: the report's day and check interval, the crontab lines of the names and the region file,
    the installer's recommended pipeline schedule.
 No database. Run from the platform's folder: .venv/bin/python tests/check_job_overlap.py
 (LG_PIPELINE_DIR: a held copy of the pipeline's changed files; else ../database or ../shadowserver)."""
+import importlib.util
 import logging
 import os
 import re
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 from datetime import date, datetime, timezone
 from unittest import mock
 
@@ -148,7 +150,7 @@ for first, days in spans:
     quiet_bad = [(j["name"], s) for j in js.JOBS if j["quiet"] for s, e in W[j["name"]]
                  if any(ps < e and s < pe for ps, pe in pl)
                  or any(max(s, d * 1440 + wh[0] * 60) < min(e, d * 1440 + wh[1] * 60) for d in range(s // 1440, e // 1440 + 1))]
-    ok(f"{first} + {days} days: the names refresh sits between two pipeline runs, outside working hours",
+    ok(f"{first} + {days} days: the refresh of the names and of the region file sit between two pipeline runs, outside working hours",
        not quiet_bad, "; ".join(f"{n} at {hm(s)}" for n, s in quiet_bad[:3]))
 
 print("\nEvery pipeline schedule bin/shadowserver accepts (the purge runs inside the first run of its day)")
@@ -424,8 +426,26 @@ print("\nThe table's numbers are the code's")
 ok("the report's day and its check interval (quarterly.MAKE_ON_DAY, CHECK_EVERY)",
    qq.MAKE_ON_DAY == js.QUARTERLY_MAKE_ON_DAY and qq.CHECK_EVERY == js.QUARTERLY_CHECK_EVERY_S,
    f"{qq.MAKE_ON_DAY} {qq.CHECK_EVERY}")
-fon = read(os.path.join(HERE, "manage", "fetch_offline_names.py")) or ""
-ok("the weekly names refresh's crontab line (manage/fetch_offline_names.py)", f'line = f"{js.NAMES_CRON}  ' in fon)
+spec = importlib.util.spec_from_file_location("fetch_offline_names", os.path.join(HERE, "manage", "fetch_offline_names.py"))
+fon = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fon)
+
+
+def crontab_line(only):
+    """What it gives to crontab, on a computer whose crontab is empty."""
+    given = []
+
+    def crontab(_argv, **more):
+        given.append(more.get("input"))
+        return types.SimpleNamespace(returncode=1, stdout="")
+    with mock.patch("subprocess.run", crontab), mock.patch("shutil.which", lambda _name: "crontab"), mock.patch.object(fon, "log", lambda _text: None):
+        fon.schedule(True, only)
+    return given[-1]
+
+
+for only, cron in (("", js.NAMES_CRON), ("networks", js.NAMES_CRON), ("regions", js.REGIONS_CRON)):
+    said = crontab_line(only)
+    ok(f"the weekly refresh's crontab line, {only or 'every source'} (manage/fetch_offline_names.py)", said.startswith(f"{cron}  ") and said.count("\n") == 1, said)
 inst = read(os.path.join(HERE, "tools", "release_root", "install.sh"))
 if inst is not None:
     ok("the installer recommends 'every 30m', which bin/shadowserver writes as */30 (the table's pipeline schedule)",

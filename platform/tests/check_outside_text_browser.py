@@ -53,7 +53,7 @@ def page_policy():
 
 NONCE = "made-up-nonce"
 POLICY = page_policy().replace("{nonce}", NONCE)
-SCRIPTS = {"/" + f: os.path.join(PLAT, "static", "js", f) for f in ("mp-cards.js", "loader.js", "advisory.js")}
+SCRIPTS = {"/" + f: os.path.join(PLAT, "static", "js", f) for f in ("mp-cards.js", "loader.js", "text-tools.js", "advisory.js")}
 FOUR = ["attribute", "link", "script", "svg"]
 RAW = ("<script>lgRun('script')</script><img src=/none onerror=\"lgRun('attribute')\"><svg onload=\"lgRun('svg')\"></svg>"
        "<a id=\"out\" href=\"javascript:lgRun('link')\">a link</a>")
@@ -80,7 +80,7 @@ PAGES = {
               "fetch('/card.json').then((r) => r.json()).then((x) => { document.getElementById('box').append(window.LGMp.mpCard(x, 'examplebot')); });"
               "</script></body></html>"),
     "/advisory": (HEAD.replace("<body>", '<body data-fid="7">') + '<main id="avMain"></main>'
-                  + "".join(f'<script nonce="{NONCE}" src="/{s}.js"></script>' for s in ("loader", "advisory")) + "</body></html>"),
+                  + "".join(f'<script nonce="{NONCE}" src="/{s}.js"></script>' for s in ("loader", "text-tools", "advisory")) + "</body></html>"),
 }
 
 

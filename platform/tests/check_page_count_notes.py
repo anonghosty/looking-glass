@@ -110,7 +110,11 @@ out.intel = lines($("intel"));
 out.ktitle = kTile.title || "";
 const d = { ...s, day: "2026-11-25", day_total: 9000, vulnerable_hosts: 0, issues: 3, multi_issue_hosts: 0, services: 3, cross_report_hosts: 0, networks: 4, regions: 3,
   findings: [], peak_hour: null, host_rows: [], hosts_total: 0 };
+renderInsight([], { ...d, total: 9000 });
+const issueTiles = () => $("iBody").querySelectorAll("div").filter((x) => x.className === "k" && x.textContent.includes("ssues")).map((x) => x.textContent);
+out.tiles_day = issueTiles();
 renderInsight([], d);
+out.tiles = issueTiles();
 setTimeout(() => {
   out.secs = $("iBody").querySelectorAll("section").map((x) => lines(x));
   state.facets = F; buildFilters();
@@ -136,6 +140,8 @@ setTimeout(() => {
            "7 records without a network (not counted as a network)." in o["intel"], o["intel"])
         ok("Intel Regions: '1 record without a region (not counted as a region).'",
            "1 record without a region (not counted as a region)." in o["intel"], o["intel"])
+        ok("analysis of a selection: the tiles on issues say 'in these records'; of the whole day they do not",
+           o["tiles"][:2] == ["Hosts with issues in these records", "Issues in these records"] and o["tiles_day"][:2] == ["Hosts with issues", "Issues"], (o["tiles"], o["tiles_day"]))
         load = "3 records without an address (not counted as hosts). " + LOAD_TEXT
         ok("load figures: the records without an address and the loader's own sentence, in the Intel panel",
            load in o["intel"], o["intel"])
@@ -258,6 +264,17 @@ console.log(JSON.stringify(out));
         ok("Executive services: Shadowserver's own column is titled 'Industry (Shadowserver)' (comms keeps its own card)",
            o["x2"] == "Industry (Shadowserver)" and o["x2_comms"] == "", (o["x2"], o["x2_comms"]))
 
+SAID = "These figures count the records selected here. The same hosts can have more in the day's other records."
+sel_def = defs_of(MG, ["selectionNote"])
+if sel_def is not None:
+    o, raw = H.run("const $ = (id) => document.getElementById(id);\n" + sel_def + r"""
+const look = (d) => { selectionNote(d); return [$("mgSelNote").textContent, $("mgSelNote").hidden]; };
+console.log(JSON.stringify(JSON.parse(process.argv[1]).map(look)));
+""", [{"selection_note": SAID}, {"selection_note": ""}])
+    ok("Executive: the line under the figures of a selection; gone again for the whole day", o == [[SAID, False], ["", True]], o or raw)
+    ok("...the page has its place, right under the tiles, and calls it with the figures",
+       re.search(r'id="mgKpis"[^>]*></section>\s*<p [^>]*id="mgSelNote" hidden>', open(os.path.join(H.PF, "templates", "management.html"), encoding="utf-8").read()) and "kpiTiles(d); selectionNote(d);" in MG)
+
 # ---------------------------------------------------------------- combos-enrich.js
 CE = H.page_src("combos-enrich.js")
 print(f"== combos-enrich.js ({os.path.basename(H.page_path('combos-enrich.js'))})")
@@ -325,7 +342,7 @@ console.log(JSON.stringify({ none: said({ name: "Made up" }), day: said({ name: 
 
 # ---------------------------------------------------------------- one of a thing
 print("== one of a thing")
-one_defs = defs_of(MG, ["donut", "bars", "steps", "comboList"], optional=("cutNote",))
+one_defs = defs_of(MG, ["waits", "figure", "donut", "bars", "steps", "comboList"], optional=("waits", "figure"))
 if one_defs is not None:
     JS = r"""const SEV_COLOURS = {}, PALETTE = ["#111"], state = { plat: "comms", filters: { comms: {} } }, setFilter = () => {}, empty = () => {}, requestAnimationFrame = () => {};
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -345,9 +362,9 @@ console.log(JSON.stringify(out));
     ok("NEGATIVE: ...with 2: the plural", bool(o) and "2 events" in o["2"] and "2 devices" in o["2"] and "All 2 combinations" in o["2"], o or raw)
 # the C2 domains' card, by the page's own insight(): what it hands to bars() is the server's order (management.c2_top puts the most
 # devices first: check_calc_offline.py); numbers out of order here, so a second sort would show
-c2_defs = defs_of(MG, ["insight"])
+c2_defs = defs_of(MG, ["waits", "insight"], optional=("waits",))
 if c2_defs is not None:
-    JS = r"""const given = {}, no = () => {}, $ = (id) => document.getElementById(id), pct = String, hero = no, steps = no, comboList = no, devNote = no, donut = no;
+    JS = r"""const given = {}, state = {}, no = () => {}, $ = (id) => document.getElementById(id), pct = String, hero = no, steps = no, comboList = no, devNote = no, donut = no;
 const el = (tag) => document.createElement(tag), bars = (box, rows) => { given[box.id] = rows.map((r) => r.hosts); };
 """ + c2_defs + r"""
 const top = [5, 41, 1, 90, 7, 40, 3, 12].map((hosts) => ({ label: `d${hosts}.example.org`, hosts })), cross = { devices: 0, by_count: [], combos: [] };
@@ -370,7 +387,7 @@ ok("NEGATIVE: ...such words are found", bool(EITHER.search("el(\"p\", null, `${n
 # the name of a region and its figure take one place, kept free for both: the figure of one never stands under another's name
 RG = H.page_src("regions.js")
 place = defs_of(RG, ["placeLabels"])
-map_src = defs_of(MG, ["regionMap"])
+map_src = defs_of(H.page_src("region-map.js"), ["draw"])      # the drawing moved out of management.js
 if place is not None and map_src is not None:
     ok("the Regions map: the place asked for a name holds its figure too", "lines: [window.LGRegions.shortName(reg.name), ...(r ? [fmt(v)] : [])]" in map_src)
     JS = place + r"""

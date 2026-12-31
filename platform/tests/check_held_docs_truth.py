@@ -13,6 +13,7 @@ data folder's bell item. Static: the source is read (ast for Python), nothing is
 2. The password reset request: RESET_REQUEST_DAYS from auth.py is in the "Ask an administrator" bullet of both
    USER_GUIDE.md and both SECURITY.md copies.
 3. CONFIGURATION.md (both copies): the four settings read at first use and the NOT-in-use words as the code has them.
+   AUDIT_LOG_PROOF.md: when an audit entry is on the disk, as audit_disk.py's WAITS has it.
 4. TROUBLESHOOTING.md: a heading for the front door's line (deploy/caddy_front.sh), for each of the two "cannot be read
    just now" messages (app.py, api_errors.py), and for the data folder's bell title (data_mode_check.py); the journal
    words and the command named exist in the code; both people-codes key titles of the bell (short, unreadable) are
@@ -188,6 +189,12 @@ for name, t in (("docs", cfg_d), ("release", cfg_r)):
        "no setting is read before `.env` is loaded" in t and all(f"`{k}`" in t for k in four)
        and '"Settings kept on Configuration are NOT in use"' in t and '"Settings kept on this page are NOT in use"' in t
        and "`Settings → Configuration NOT applied at start`" in t)
+
+print("3b. AUDIT_LOG_PROOF.md: what a power cut can take, as the switch in audit_disk.py has it")
+SAID = {True: "are on the disk before they are answered. A power cut can take about the last second of the others",
+        False: "A power cut can take about the last second of entries"}
+waits, proof = consts("audit_disk.py").get("WAITS"), flat(src(os.path.join("docs", "AUDIT_LOG_PROOF.md")))
+ok("the guide says it for the switch as it is, and not the other way", waits in SAID and [k for k, words in SAID.items() if words in proof] == [waits], waits)
 
 print("4. TROUBLESHOOTING.md: the messages a person sees, and the data folder")
 tr = src(os.path.join(REL, "docs", "TROUBLESHOOTING.md"))

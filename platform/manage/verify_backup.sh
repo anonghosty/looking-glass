@@ -7,10 +7,16 @@
 # files. Exits non-zero if the signature or the checksum fail. A backup without a signature, or with no public key to
 # check it, fails too, unless --allow-unsigned is given (for backups made before they were signed).
 # The signature and checksum are over the encrypted file: they are checked without any private key.
+# Run it as the user the backups belong to; root is refused.
 # Usage: manage/verify_backup.sh [--allow-unsigned] [--identity YOUR-PRIVATE-KEY] [archive] [public key file]
 #        (default: the newest backup of this project in BACKUP_DIR of .env, else ~/backups, and this installation's data/audit_signing/signing_key.pub)
 set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
+# before anything of the installation runs: its files belong to the service's user, and root would run them
+if [[ "$(id -u)" = 0 ]]; then
+  echo "NOT CHECKED: refused as root. Run it as $(stat -c %U "$project/data" 2>/dev/null || echo "the owner of data/"): sudo -u $(stat -c %U "$project/data" 2>/dev/null || echo USER) $0 $*" >&2
+  exit 2
+fi
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
 if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
 else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
@@ -72,7 +78,7 @@ case "$f" in
 esac
 # read as it is decrypted, never written to disk: no readable copy of the backup (.env, the accounts) in /tmp, not even
 # for a moment, nor left there when the check is stopped (audit 2026-11-27)
-res="$(bc_decrypt "$f" "$identity" | "$py" -c '
+res="$(bc_decrypt "$f" "$identity" | "$py" -I -X "$LG_PYX" -c '
 import sys, tarfile
 name, live = sys.argv[1], sys.argv[2]
 try:
@@ -93,7 +99,7 @@ print(("same" if env is not None and env == want else "different"), files)
 ' "$name" "$project/.env")" || res="unreadable"
 case "$res" in
   same\ *|different\ *) ;;
-  *) echo "contents: CANNOT BE OPENED with that key"; exit 1 ;;
+  *) echo "contents: NOT OPENED here: the reason is above. Keep the archive: this alone does not say that it is damaged"; exit 1 ;;
 esac
 if [[ "${res%% *}" = same ]]; then echo ".env: included and identical"; else echo ".env: MISSING OR DIFFERENT"; fi
 echo "files: ${res##* }"

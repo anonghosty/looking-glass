@@ -158,7 +158,10 @@ try:
     os.remove(os.path.join(db, "bin", "x"))
 
     print("\nD. gate: the places in the shipped code that make links or second names")
-    allowed = {"deploy/safe_libraries.py": "os.symlink", "person_code.py": "os.link"}
+    # lg_keep.py (the second computer): a finished backup gets its name by os.link, which refuses a name that is taken; a rename would go over it. Both
+    # names are in one folder and made of fixed words, that computer's day and a checked SHA-256: neither leads out. The first name goes at once; were
+    # the program stopped in between, the file is 0400 and its sum counts as kept, so nothing more is written to it (check_lg_keep.py, part 9)
+    allowed = {"deploy/safe_libraries.py": "os.symlink", "person_code.py": "os.link", "deploy/lg_keep.py": "os.link"}
     db_allowed = {"safe_libraries.py": "os.symlink"}
     py_pat = re.compile(r"\bos\.(symlink|link)\(|\.(symlink_to|hardlink_to)\(")
     # the ln COMMAND, not a word ln: Python inside a shell file's heredoc names a variable ln (install.sh's .env

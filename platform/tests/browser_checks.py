@@ -3,8 +3,9 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Every page, for every role, in a real browser (the user, 2026-11-18: "tests always to be done"). Signs in as each
 test account on a RUNNING install and opens every page the role's Overview links to. On each page it checks:
-1. keyboard: every visible control is reached by the Tab key, focus is never trapped, and nothing that looks
-   clickable (pointer cursor) sits outside a control the keyboard can reach;
+1. keyboard: every visible control is reached by the Tab key, or by the arrow keys from the one control of its group
+   that Tab reaches (tabs, the marks of a chart); focus is never trapped, and nothing that looks clickable (pointer
+   cursor) sits outside a control the keyboard can reach;
 2. lists: a list (ul/ol) holds list items only, and no list item is itself made into a button (screen readers);
 3. cut-off text: once the page has settled, no text is cut with "…"; and no MITRE ATT&CK technique or mitigation is
    shown twice in one box (a rule, 2026-11-19); a header button shows its hover label at once (header-tips.js);
@@ -370,7 +371,7 @@ if not (BASE and ACC and os.path.exists(ACC) and sync_playwright):
 ACCOUNTS = json.load(open(ACC, encoding="utf-8"))
 ROLES = sys.argv[1:] or list(ACCOUNTS)
 NEVER = ("logout", "/api/", "download", "export", ".csv", ".pdf", ".zip", "/static/")
-MAX_PAGES = 14
+MAX_PAGES = 40          # more than any role has; a page past it is a problem, never left out without a word
 
 # 5. loading (the user, 2026-11-18: "check the loading screens load properly and don't load twice"): watched from the
 # first moment of every page. The centred logo (loader.js #lgTransition) is on screen at most once and draws itself at
@@ -456,6 +457,122 @@ PAGE_JS = """(sel) => {
   return {n, pointer, lists, cut, dup: dup.slice(0, 8)}; }"""
 
 
+# what Tab did not reach: [its number, its words], every one of them
+MISSED = """(got) => [...document.querySelectorAll('[data-kb]')].filter(e => !got.includes(e.dataset.kb) && e.isConnected && e.getBoundingClientRect().width > 0)
+  .map(e => [e.dataset.kb, e.tagName.toLowerCase() + ': ' + (e.getAttribute('aria-label') || e.textContent || e.value || '').trim().slice(0, 40)])"""
+# the groups with one stop for Tab: for each control left out of the Tab order (tabindex -1), the nearest box that holds a control of its
+# kind Tab does stop at; it is a group only with exactly one such stop, one that Tab reached. Tabs last: another view may be drawn anew
+ONE_STOP = """(got) => { const boxes = new Map();
+  for (const e of document.querySelectorAll('[data-kb][tabindex="-1"]')) {
+    const alike = (x) => x.tagName === e.tagName && x.getAttribute('role') === e.getAttribute('role');
+    let box = e.parentElement; while (box && ![...box.querySelectorAll('[tabindex="0"]')].some(alike)) box = box.parentElement;
+    if (!box || boxes.has(box)) continue;
+    const all = [...box.querySelectorAll('[data-kb][tabindex]')].filter(alike), stops = all.filter((x) => x.tabIndex === 0);
+    if (stops.length === 1 && got.includes(stops[0].dataset.kb)) boxes.set(box, [stops[0].dataset.kb, all.length, e.getAttribute('role') === 'tab']); }
+  return [...boxes.values()].sort((a, b) => a[2] - b[2]); }"""
+FOCUSED = "() => document.activeElement?.dataset.kb || ''"
+
+
+# LG Activity asks for new events by itself and then draws its charts anew: the controls the keys are counted on would be gone.
+# "waiting" is the server's own answer when there is nothing new; the page asks again later
+LIVE = "**/api/activity/live"
+
+
+def nothing_new(route):
+    route.fulfill(status=200, content_type="application/json", body='{"state": "waiting"}')
+
+
+def by_arrows(pg, reached):
+    """What the arrow keys reach from the one stop of each group (Home, then ArrowRight through it), and what is wrong on the way back to that stop."""
+    found, wrong = set(), []
+    for stop, size, _tabs in pg.evaluate(ONE_STOP, sorted(reached)):
+        pg.evaluate("(k) => document.querySelector(`[data-kb=\"${k}\"]`)?.focus()", stop)
+        pg.keyboard.press("Home")
+        for _ in range(size):
+            found.add(pg.evaluate(FOCUSED))
+            pg.keyboard.press("ArrowRight")
+        pg.keyboard.press("Home")
+        for _ in range(size):                                # the view and the stop the page had
+            if pg.evaluate(FOCUSED) == stop:
+                break
+            pg.keyboard.press("ArrowRight")
+        else:
+            wrong.append(f"the arrow keys do not come back to where Tab stops in a group of {size}")
+        pg.wait_for_timeout(500)
+    return found - {""}, wrong
+
+
+def not_reached(pg, reached):
+    """[the controls neither Tab nor the arrow keys reach, what is wrong with a group, how many the arrow keys reached]"""
+    missed = pg.evaluate(MISSED, sorted(reached))            # before the arrow keys: they may open another view
+    arrows, wrong = by_arrows(pg, reached) if missed else (set(), [])
+    left = [words for kb, words in missed if kb not in arrows]
+    return left, wrong, len({kb for kb, _words in missed} & arrows)
+
+
+# a group whose arrow keys work (one of its marks is the stop, not the first), and the ways it can fail
+GROUP = """<!doctype html><html lang="en"><title>Made-up</title><div id="g">%s</div>%s<script>{      // its own scope: each group is set into the same tab
+  const all = [...document.querySelectorAll("#g button")];
+  document.getElementById("g").addEventListener("keydown", (ev) => { const i = all.indexOf(ev.target), to = { ArrowRight: i + STEP, ArrowLeft: i - 1, Home: 0 }[ev.key]; if (to === undefined || !STEP) return;
+    const next = all[Math.min(all.length - 1, to)]; all[i].tabIndex = -1; next.tabIndex = 0; next.focus(); });
+  document.body.dataset.ran = "STEP"; }
+</script></html>"""
+MARKS = "".join(f'<button tabindex="{0 if i == 2 else -1}">mark {i}</button>' for i in range(12))
+GROUPS = (("a group the arrow keys go through", MARKS, "", 1, [], 11), ("a group whose arrow keys do nothing", MARKS, "", 0, [f"button: mark {i}" for i in range(12) if i != 2], 0),
+          ("a group whose arrow keys leave marks out", MARKS, "", 2, [f"button: mark {i}" for i in (1, 3, 5, 7, 9)], 6),
+          ("a control on its own that Tab leaves out", "", '<button tabindex="-1">alone</button>', 1, ["button: alone"], 0),
+          ("a group with two stops", MARKS.replace('"-1">mark 5', '"0">mark 5'), "", 1, [f"button: mark {i}" for i in range(12) if i not in (2, 5)], 0))
+
+
+PARTS = 12      # presses inside one date and time field: day, month, year, hour, minutes, AM or PM and the calendar are a stop each
+
+
+def tab_walk(pg, n):
+    """(what Tab reaches, whether it stays on one control for good)"""
+    reached, prev, same = set(), None, 0
+    for _ in range(min(4000, n * 4 + 80)):            # long pages: enough presses to reach the end
+        pg.keyboard.press("Tab")
+        # inside an embedded page (the review page's Executive views) focus moves within the frame: not a trap
+        k = pg.evaluate("""(() => { const a = document.activeElement; if (!a) return '';
+            if (a.tagName === 'IFRAME') { try { const i = a.contentDocument.activeElement; return 'frame:' + (i ? i.tagName + (i.textContent || '').slice(0, 20) + i.className : ''); } catch (e) { return 'frame'; } }
+            // every element its own identity: several unlabelled inputs in a row are not one stuck element
+            window.__kbid = window.__kbid || new WeakMap(); window.__kbn = window.__kbn || 0;
+            if (!window.__kbid.has(a)) window.__kbid.set(a, 'u' + (++window.__kbn));
+            return a.dataset.kb || window.__kbid.get(a); })()""")
+        reached.add(k)
+        same = same + 1 if k == prev else 0
+        prev = k
+        if same > (PARTS if pg.evaluate("() => (document.activeElement?.type || '').startsWith('date')") else 5):
+            return reached, True
+    return reached, False
+
+
+# a page of made-up fields; the last one is reached unless a field keeps the keyboard
+FIELDS = "<input type='datetime-local'><input type='datetime-local'><button>the last</button><script>%s</script>"
+KEEPS = "document.querySelectorAll('input')[%d].addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); });"
+
+
+def planted_groups(pg):
+    """The keyboard row can fail: [] when each made-up group is judged as it is."""
+    wrong = []
+    for name, marks, beside, step, want, arrows in GROUPS:
+        pg.set_content((GROUP % (marks, beside)).replace("STEP", str(step)))
+        if pg.evaluate("() => document.body.dataset.ran") != str(step):
+            wrong.append(f"{name}: its script did not run")
+        pg.evaluate(PAGE_JS, FOCUSABLE)
+        stops = set(pg.evaluate("() => [...document.querySelectorAll('[data-kb]')].filter((e) => e.tabIndex === 0).map((e) => e.dataset.kb)"))
+        left, _wrong, n = not_reached(pg, stops)
+        if (left, n) != (want, arrows):
+            wrong.append(f"{name}: {left}, {n} by the arrow keys")
+    for name, script, want in (("two date and time fields", "", (3, False)), ("one of them keeps the keyboard", KEEPS % 1, (2, True))):
+        pg.set_content(FIELDS % script)
+        n = pg.evaluate(PAGE_JS, FOCUSABLE)["n"]
+        got, trapped = tab_walk(pg, n)
+        if (len([k for k in got if k.isdigit()]), trapped) != want:
+            wrong.append(f"{name}: {sorted(got)}, trapped {trapped}")
+    return wrong
+
+
 _TOTP_LAST = {}          # the last 30-second step used per account: each code works once (sign-in and step-up alike)
 
 
@@ -531,7 +648,8 @@ def pages_of(pg):
         if u.netloc != urlparse(BASE).netloc or any(w in u.path for w in NEVER) or u.path in out:
             continue
         out.append(u.path)
-    return out[:MAX_PAGES], layout_access_problems(perms, peace, st)
+    past = [f"not opened, past {MAX_PAGES} pages: {out[MAX_PAGES:]}"] if len(out) > MAX_PAGES else []
+    return out[:MAX_PAGES], layout_access_problems(perms, peace, st) + past
 
 
 def tour_walk(pg):
@@ -926,7 +1044,7 @@ def policy_checks(pg, reports):
     status = {p: pg.request.get(urljoin(BASE, p), max_redirects=0).status for p in (MAP_PATH, *REFUSABLE)}
     refused = next((p for p in REFUSABLE if status[p] == 403), None)
     probs = []
-    for path in ("/no-such-page", refused, "/welcome?next=/overview", "/overview"):
+    for path in ("/no-such-page", refused, "/welcome", "/overview"):
         probs += policy_visit(pg, reports, path) if path else []
     black = pg.evaluate(BLACK_COVER)
     if black != "rgb(0, 0, 0) fixed 2147483000":
@@ -949,6 +1067,9 @@ with sync_playwright() as p:
     blind = letters(br.new_page())
     if blind:
         print(f"  FAIL {LETTERS}: {blind}"); fails += 1
+    unseen = planted_groups(br.new_page())
+    print(f"  {'FAIL' if unseen else 'ok  '} planted: a control neither Tab nor the arrow keys reach is found, one the arrow keys reach is not; a date and time field is walked through, one that keeps the keyboard is found{': ' + ' | '.join(unseen) if unseen else ''}")
+    fails += bool(unseen)
     ctx = br.new_context(ignore_https_errors=True, viewport=dict(VIEWPORT))
     out_reports, out_page = watch_policy(ctx), ctx.new_page()
     fails += run_pages("signed out", SIGNED_OUT,
@@ -1001,6 +1122,7 @@ with sync_playwright() as p:
                 load_probs.append("loading timeline " + str(events[-8:]) + " still showing: " + str(pg.evaluate(
                     "[...document.querySelectorAll('.i-loading, .st-loading, .lg-loading, .svc-loading, .kbn-loading, .mp-loading')]"
                     ".filter(e => e.offsetParent !== null).map(e => e.textContent.trim().slice(0, 40)).slice(0, 3)")))
+            pg.route(LIVE, nothing_new)                   # until the keys are through
             info = pg.evaluate(PAGE_JS, FOCUSABLE)
             once = nav_once(pg)                           # as the page first shows, before anything is opened
             # hover labels (header-tips.js, 2026-11-19): a header button says what it is at once, on hover
@@ -1011,32 +1133,17 @@ with sync_playwright() as p:
               b.dispatchEvent(new MouseEvent('mouseout', {bubbles: true, relatedTarget: document.body})); return r; }""")
             info["tip"] = tip
             pg.evaluate("document.activeElement && document.activeElement.blur(); window.scrollTo(0, 0)")
-            reached, prev, same = set(), None, 0
-            for _ in range(min(4000, info["n"] * 4 + 80)):            # long pages: enough presses to reach the end
-                pg.keyboard.press("Tab")
-                # inside an embedded page (the review page's Executive views) focus moves within the frame: not a trap
-                k = pg.evaluate("""(() => { const a = document.activeElement; if (!a) return '';
-                    if (a.tagName === 'IFRAME') { try { const i = a.contentDocument.activeElement; return 'frame:' + (i ? i.tagName + (i.textContent || '').slice(0, 20) + i.className : ''); } catch (e) { return 'frame'; } }
-                    // every element its own identity: several unlabelled inputs in a row are not one stuck element
-                    window.__kbid = window.__kbid || new WeakMap(); window.__kbn = window.__kbn || 0;
-                    if (!window.__kbid.has(a)) window.__kbid.set(a, 'u' + (++window.__kbn));
-                    return a.dataset.kb || window.__kbid.get(a); })()""")
-                reached.add(k)
-                same = same + 1 if k == prev else 0
-                prev = k
-                if same > 5:
-                    break
-            missed = pg.evaluate("(got) => [...document.querySelectorAll('[data-kb]')].filter(e => !got.includes(e.dataset.kb) && e.isConnected"
-                                 " && e.getBoundingClientRect().width > 0).map(e => e.tagName.toLowerCase() + ': ' + (e.getAttribute('aria-label') ||"
-                                 " e.textContent || e.value || '').trim().slice(0, 40)).slice(0, 8)", sorted(reached))
+            reached, trapped = tab_walk(pg, info["n"])
+            missed, astray, arrows = not_reached(pg, reached)
+            pg.unroute(LIVE, nothing_new)
             tour = once + tour_walk(pg) + loader_links(pg) + layout_checks(pg, path)
-            probs = tour + ([f"not reached by Tab: {missed}"] if missed else []) + (["focus trapped"] if same > 5 else []) + \
+            probs = tour + astray + ([f"not reached by Tab or the arrow keys: {len(missed)}, {missed[:8]}"] if missed else []) + (["focus trapped"] if trapped else []) + \
                     ([f"clickable but not a control: {info['pointer']}"] if info["pointer"] else []) + \
                     ([f"list holds a non-item: {info['lists']}"] if info["lists"] else []) + \
                     ([f"cut off with '…': {info['cut']}"] if info["cut"] else []) + \
                     ([f"MITRE ATT&CK shown twice: {info['dup']}"] if info.get("dup") else []) + \
                     (["a header button shows no hover label"] if info.get("tip") == "" else []) + csp_problems(reports) + load_probs + errs[:4]
-            return probs, f"({len([r for r in reached if r.isdigit()])}/{info['n']} controls by keyboard)"
+            return probs, f"({len([r for r in reached if r.isdigit()]) + arrows}/{info['n']} controls by keyboard{f', {arrows} of them by the arrow keys' if arrows else ''})"
         fails += run_pages(role, paths, check, page=pg)
         fails += run_pages(role, ["(the page policy)"], lambda _p: policy_checks(pg, reports), page=pg)
         if role == "external":                            # 7. the external account's masking audit (r90)

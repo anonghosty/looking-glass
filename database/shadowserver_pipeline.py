@@ -77,6 +77,7 @@ import shared_files  # noqa: E402  shared/: what the platform's services may rea
 import env_backups  # noqa: E402  old copies of a .env: here only whether one still holds the administrator account
 import retention  # noqa: E402  old sorted copies removed once in MongoDB (SORTED_KEEP_DAYS); the run's status and free disk
 import quarterly_purge  # noqa: E402  the quarterly purge, with Looking Glass's permit (rows before the cutoff, once a quarter)
+import special_copies  # a Special Report stored under two names; here only the end of what its command saved
 
 log = logging.getLogger("shadowserver")
 
@@ -806,12 +807,50 @@ def _hold_message(s: Settings, auth, key: str, raw: bytes, res, names, links, su
     return True
 
 
+# Kept records of held e-mails before the bell says so, once: 50,000 are 137 a day for a year, and take about 0.5 GB of disk (a
+# folder and a file of 4 KB each, a row of 1 to 2 KB) and 100,000 file entries.
+HELD_RECORDS_MANY = 50_000
+
+
 def purge_mail_quarantine(s: Settings, stats: Counter) -> None:
+    """The quarantine at the start of a run: the files past their time, then the records past theirs. Run once per run by
+    fetch_reports, before the report source is chosen (review 2026-11-29: inside pull_emails it never ran with
+    REPORT_SOURCE=api or when the mailbox failed first). Never stops a run."""
+    _purge_held_files(s, stats)
+    _forget_held_records(s, stats)
+
+
+def _forget_held_records(s: Settings, stats: Counter) -> None:
+    """The records of held e-mails older than QUARANTINE_RECORD_DAYS go (0, the default: none), and the bell is told when very
+    many are kept. What cannot be removed: a warning in the log, and the bell (stats)."""
+    path = s.base_dir / ".mail_state.sqlite"
+    if not path.exists():
+        return
+    days, errors = mail_auth.record_days(), []
+    try:
+        gone = mail_auth.forget_records(s.base_dir, days, errors=errors)
+        rec = mail_auth.Log(path)
+        try:
+            stats["held_records_many"] = int(rec.held_records() > HELD_RECORDS_MANY)
+        finally:
+            rec.close()
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        stats["quarantine_errors"] += 1
+        log.warning("Sender check: the old records of held e-mails could not be removed this run: %s", type(exc).__name__)
+        return
+    stats["quarantine_errors"] += len(errors)
+    for qname, why in errors:
+        log.warning("Sender check: the record of held e-mail %s stays this run (%s)", qname, why)
+    if gone:
+        log.info("Sender check: the records of %d held e-mail(s) older than %d day(s) removed (QUARANTINE_RECORD_DAYS); how many "
+                 "there were each month is kept", gone, days)
+
+
+def _purge_held_files(s: Settings, stats: Counter) -> None:
     """The quarantine keeps a message's files for QUARANTINE_KEEP_DAYS (10) days, then purges them; the record stays
     (meta.json under quarantine/mail_auth/purged/, the row in the mail state, marked purged). The mail server still holds
-    the mail. Run once per run by fetch_reports, before the report source is chosen (review 2026-11-29: inside
-    pull_emails it never ran with REPORT_SOURCE=api or when the mailbox failed first), and marked through a mail state
-    opened here, whatever MAIL_AUTH says (with the check off, or its log not opened, purges were never marked).
+    the mail. Marked through a mail state opened here, whatever MAIL_AUTH says (with the check off, or its log not opened,
+    purges were never marked).
     Never stops a run. A folder that cannot be opened or purged: a warning in the log, and the bell (stats)."""
     days = mail_auth.keep_days()
     errors: list = []
@@ -919,8 +958,9 @@ def _waited(s: Settings, state, src, listed: set, stats: Counter) -> list:
     return items
 
 
-def _keep_waiting(state, src, keys: list, ids: dict) -> None:
-    """Notes the e-mails whose files found no room this run (ids: {key: id}), so they are asked for again when no longer listed."""
+def _keep_waiting(state, src, keys: list, ids: dict, stats: Counter) -> None:
+    """Notes the e-mails whose files found no room this run (ids: {key: id}), so they are asked for again when no longer listed.
+    Those the full list does not take: the log and the bell (stats) say what to run."""
     lasting = getattr(src, "lasting", None)
     if not lasting:
         return
@@ -930,6 +970,7 @@ def _keep_waiting(state, src, keys: list, ids: dict) -> None:
     except sqlite3.Error as exc:
         log.warning("The e-mails that wait for room on the disk could not be noted: %s", type(exc).__name__)
         return
+    stats["emails_not_noted"] = over
     if over:
         log.warning("%d more e-mail(s) wait for room on the disk than can be noted: once older than EMAIL_DAYS they need "
                     "shadowserver run --days N", over)
@@ -1146,7 +1187,7 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
     state.mark_messages(finished)                        # a file found broken later always finds its e-mail
     if stats["links_no_room"]:
         no_room += [k for k, ls in per_message.items() if not ls <= ok_links]
-    _keep_waiting(state, src, no_room, dict(todo))
+    _keep_waiting(state, src, no_room, dict(todo), stats)
     stats["emails_open"] = len(unfinished)
     _close_again(s, finished, again, read_now)
     if unfinished:
@@ -2340,7 +2381,8 @@ def _listed_twice(db) -> tuple:
     if not twice:
         return "OK", "Special Reports", "each file is listed under one report"
     return "WARN", "Special Reports", (f"{len(twice):,} file(s) are listed under more than one report, so their rows can count twice "
-                                       f"(nothing was removed): {', '.join(twice[:10])}{' ...' if len(twice) > 10 else ''}")
+                                       "(nothing was removed; shadowserver special-copies shows and removes the second copy): "
+                                       f"{', '.join(twice[:10])}{' ...' if len(twice) > 10 else ''}")
 
 
 def run_checks(s: Settings) -> int:
@@ -2679,6 +2721,7 @@ def main(argv=None) -> int:
     failed = False
     tls_rules_met = functools.cache(lambda: mongo_tls_rules(stats))      # once a run, before anything is sent to MongoDB
     try:
+        stats["special_saves_left"] = special_copies.end_saves(s.base_dir, log)
         if args.stage in ("all", "email"):
             fetch_reports(s, stats, refetch=args.all)
             unzip_and_sort(s, stats, listed_in_mongo(s, tls_rules_met))
@@ -2873,6 +2916,15 @@ def run_problems(stats) -> tuple[list, list]:
     add(warnings, "emails_waited_out", n("emails_waited_out"),
         f"{n('emails_waited_out'):,} e-mail(s) waited {mail_sources.MailState.WAITING_DAYS} days for room on the disk and are no "
         "longer asked for; load them with shadowserver run --days N")
+    add(warnings, "emails_not_noted", n("emails_not_noted"),
+        f"{n('emails_not_noted'):,} e-mail(s) found no room on the disk, and too many wait for room already to note them: they are not "
+        "read by themselves once older than EMAIL_DAYS. Make room, then run shadowserver run --days N")
+    # its count is always 1: the bell's key follows the count, so a record more does not ring again
+    add(warnings, "held_records_many", n("held_records_many"),
+        f"more than {HELD_RECORDS_MANY:,} records of held e-mails are kept: QUARANTINE_RECORD_DAYS can end those that are old")
+    add(warnings, "special_saves_left", n("special_saves_left"),
+        f"{n('special_saves_left'):,} saved second copies of Special Reports (quarantine/{special_copies.FOLDER}/) are past their "
+        "last day and could not be deleted (tried again next run)")
     add(warnings, "emails_gone", n("emails_gone"),
         f"{n('emails_gone'):,} e-mail(s) were deleted or moved out of the reports folder after it was listed and before "
         "they were fetched: not read (they are no longer there to fetch)")

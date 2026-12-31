@@ -5,7 +5,7 @@
 M1-M10 and B-1-B-6). Static checks of the stylesheets and the bell's script; the behaviour in a browser (rapid open /
 close / refresh leaves no class and no height behind) is tests/check_bell_motion_browser.py.
 
-T  one set of motion tokens in app.css :root, used by the bell, the dropdowns, the header menu and the dialogs;
+T  one set of motion tokens in app.css :root, used by the bell, the dropdowns and the header menu;
 M6 every rule that animates or transitions has a prefers-reduced-motion rule and a Lite rule for the same selector
    (parsed, not a word search); under reduced motion nothing moves (no transform);
 M1 the bell's motion is opacity and transform only, apart from the panel's height;
@@ -121,9 +121,9 @@ def anim_of(css, sel):
     return next((b for m, s, b in blocks(css) if m is None and sel in s and moves(b)), "")
 
 
-for sel, tok in ((".lgs-pop", "--motion-in"), (".modal", "--motion-in"), (".nav-menu[open] .nav-menu-list", "--motion-in")):
+for sel, tok in ((".lgs-pop", "--motion-in"), (".nav-menu[open] .nav-menu-list", "--motion-in")):
     b = anim_of(app, sel)
-    ok(f"{sel} moves on the shared tokens ({tok}: every menu, dropdown and dialog opens with the bell's timing, the user's uniform rule)",
+    ok(f"{sel} moves on the shared tokens ({tok}: every menu and dropdown opens with the bell's timing, the user's uniform rule; a pop-up has its own pair: check_popups.py)",
        f"var({tok})" in b and "var(--ease-out)" in b, b)
 ok("the bell's panel opens on --motion-in and closes on --motion-out",
    "var(--motion-in" in anim_of(notif, ".lg-notif-panel.opening") and "var(--motion-out" in anim_of(notif, ".lg-notif-panel.closing"))
@@ -136,7 +136,7 @@ for name, css in (("notifications.css", notif), ("app.css (the rules n20 moved)"
     lite_star = ".lite *" in lite
     wanted = [s for m, ss, b in bl if m is None and moves(b) for s in ss]
     if name.startswith("app"):
-        wanted = [s for s in wanted if s in (".lgs-pop", ".modal", ".nav-menu[open] .nav-menu-list", ".lgs-pop.lgs-closing",
+        wanted = [s for s in wanted if s in (".lgs-pop", ".nav-menu[open] .nav-menu-list", ".lgs-pop.lgs-closing",
                                              ".nav-menu::details-content")]
         ok("app.css: the closing rules are there to check (n20c: .lgs-pop.lgs-closing, .nav-menu::details-content)",
            {".lgs-pop.lgs-closing", ".nav-menu::details-content"} <= set(wanted), wanted)
@@ -227,9 +227,9 @@ ok("…reduced motion or Lite: removed at once", "if (calm()) { pop.remove(); re
    and 'document.documentElement.classList.contains("lite")' in sel and "prefers-reduced-motion: reduce" in sel)
 ok("the only place a dropdown list is removed is fadeOut", sel.count("remove()") == fo.count("remove()") == 2,
    (sel.count("remove()"), fo.count("remove()")))
-ok("lg-select.js: no innerHTML or style attribute, no new style write (minWidth, left, top as before)",
+ok("lg-select.js: no innerHTML or style attribute, no new style write (minWidth, left, top as before; maxHeight above a touch keyboard)",
    not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|setAttribute\(\s*[\"']style|cssText", sel)
-   and set(re.findall(r"\.style\.(\w+)\s*=", sel)) == {"minWidth", "left", "top"}, set(re.findall(r"\.style\.(\w+)\s*=", sel)))
+   and set(re.findall(r"\.style\.(\w+)\s*=", sel)) == {"minWidth", "maxHeight", "left", "top"}, set(re.findall(r"\.style\.(\w+)\s*=", sel)))
 dc = next((b for m, s, b in blocks(app) if m is None and ".nav-menu::details-content" in s), "")
 ok("the header menu: CSS only, its open state changes at once (no script holds it open), content fades on --motion-out",
    "var(--motion-out)" in dc and "allow-discrete" in dc and "content-visibility" in dc

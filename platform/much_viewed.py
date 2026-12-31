@@ -137,13 +137,14 @@ def saw(refs, masked, day=None):
     """This request's person is sent these hosts (their references, privacy.HostRefs). day: (platform, loaded day, field
     with the address). Never raises."""
     from flask import g
+    from auth import TEST_PREFIX      # here: auth.py imports this module
     count = COUNT
     if count is None or masked:
         return
     try:
         user = getattr(g, "user", None) or {}
         name = user.get("user") or ""
-        if not name or user.get("automation") or name.startswith("lg-selftest"):
+        if not name or user.get("automation") or name.startswith(TEST_PREFIX):
             return
         if day:
             count.day(*day)

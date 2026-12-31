@@ -291,7 +291,7 @@ if o:
     ok("...it asks again until they are in, then shows them", o["asked"] == ["1", "1", "1"] and "Top 20 of 57 recipients, the most first." in o["said"] and not o["errs"], o)
 
 # ---------------------------------------------------------------- advisory.js (the whole page)
-SRC = H.page_src("advisory.js")
+SRC = H.page_src("text-tools.js") + H.page_src("advisory.js")      # as the page loads them
 print(f"== advisory.js ({os.path.basename(H.page_path('advisory.js'))})")
 devs = [{"ip": f"192.0.2.{i % 250}.{i}", "hostname": "", "ports": [], "reports": [], "cves": [], "issues": [], "infections": [], "labels": [], "records": 1, "last": ""} for i in range(500)]
 idx = {"finding": {"number": 7, "title": "A finding"}, "organisation": "CSIRT", "org_set": True, "has_logo": False, "can_edit": False,

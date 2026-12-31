@@ -18,7 +18,6 @@
   const reducedMotion = mq("(prefers-reduced-motion: reduce)");
   const LT = () => window.LGTime || { on: () => false, also: () => "", slot: () => "", tag: () => "UTC", place: () => "UTC" };
   const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const httpUrl = (u) => { try { return ["http:", "https:"].includes(new URL(u).protocol); } catch { return false; } };
   // a share in words that never mislead (loader.js LGShare), as on the platforms
   // every share in words through LGShare (loader.js, loaded before this file by overview.html): never 0% or 100% for a part
   const pct = (n, total) => { const f = n / Math.max(1, total); return window.LGShare.pct(f, f < 0.1 ? 1 : 0); };
@@ -196,10 +195,10 @@
       const ul = $("introSvcReports"); ul.replaceChildren();
       for (const r of f.reports) {
         const li = el("li", r.rows ? "on" : "off"); const sw = el("span", "swatch"); sw.style.background = famColor[r.family] || "#8b8d98";
-        li.append(sw, el("span", "nm", r.label), el("span", "ct", r.rows ? fmt(r.rows) : "no data"));
+        li.append(sw, el("span", "nm", r.label), el("span", "ct", r.rows ? fmt(r.rows) : f.awaited ? "no data yet" : "no data"));
         const d = defs.get(r.label) || {};
         attachTip(li, () => [tipLine(r.label), ...(d.def ? [tipLine(null, d.def)] : []), ...(d.why ? [tipLine(null, `Why it matters: ${d.why}`)] : []),
-          tipLine(null, `${r.family}${d.rating ? ` · Shadowserver rating: ${d.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${window.LGShare.count(r.rows, "record")} on this day` : "No records on this day")]);
+          tipLine(null, `${r.family}${d.rating ? ` · Shadowserver rating: ${d.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${window.LGShare.count(r.rows, "record")} on this day` : window.LGLoader.none(f.awaited, "No records on this day"))]);
         ul.append(li);
       }
       const ub = $("introSvcUnsupported"), bad = f.unsupported || [];
@@ -231,14 +230,14 @@
     }
     // every monitored report, active ones first
     $("introReportsTitle").textContent = `${fmt(o.reports_total)} reports monitored`;
-    $("introReportsSub").textContent = `${fmt(o.reports_active)} with data for this day`;
+    $("introReportsSub").textContent = window.LGLoader.none(o.reports_active ? "" : o.awaited, `${fmt(o.reports_active)} with data for this day`);
     const ul = $("introReports"); ul.replaceChildren();
     for (const r of o.reports || []) {
       const li = el("li", r.rows ? "on" : "off"); const sw = el("span", "swatch"); sw.style.background = classColor(r.class);
-      li.append(sw, el("span", "nm", r.label), el("span", "ct", r.rows ? fmt(r.rows) : "no data"));
+      li.append(sw, el("span", "nm", r.label), el("span", "ct", r.rows ? fmt(r.rows) : o.awaited ? "no data yet" : "no data"));
       attachTip(li, () => [tipLine(r.title ? `${r.label} · ${r.title}` : r.label), ...(r.def ? [tipLine(null, r.def)] : []),
         ...(r.why ? [tipLine(null, `Why it matters: ${r.why}`)] : []),
-        tipLine(null, `${r.class}${r.rating ? ` · Shadowserver rating: ${r.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${window.LGShare.count(r.rows, "event")} on this day` : "No events on this day"),
+        tipLine(null, `${r.class}${r.rating ? ` · Shadowserver rating: ${r.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${window.LGShare.count(r.rows, "event")} on this day` : window.LGLoader.none(o.awaited, "No events on this day")),
         ...((r.warnings || []).length ? [tipLine(null, `Not in this report: ${r.warnings.join(", ").toLowerCase()}`)] : [])]);
       ul.append(li);
     }
@@ -273,53 +272,26 @@
   }
 
   // ---- the Glossary tab: both platforms, with every report defined from Shadowserver's report pages
-  // reportsLost: why the reports' terms are not in the glossary
+  // (drawn by glossary-window.js, as the header's Glossary). reportsLost: why the reports' terms are not in it
   let reportGroups = [], reportsLost = "";
-  function drawGlossary(box, groups, q) {
-    box.replaceChildren();
-    let shown = 0;
-    for (const g of groups) {
-      const items = g.items.filter((it) => !q || it.term.toLowerCase().includes(q) || it.def.toLowerCase().includes(q));
-      if (!items.length) continue;
-      const sec = el("section", "gl-group"); sec.append(el("h3", null, g.group));
-      const dl = el("dl");
-      for (const it of items) {
-        const dd = el("dd", null, it.def);
-        if (httpUrl(it.url)) { const a = el("a", "gl-link", "Shadowserver report page ↗"); a.href = it.url; a.target = "_blank"; a.rel = "noopener"; dd.append(" ", a); }
-        dl.append(el("dt", null, it.term), dd); shown++;
-      }
-      sec.append(dl); box.append(sec);
-    }
-    if (!shown) box.append(el("p", "muted", "No matching terms."));
-    return shown;
-  }
   function renderGlossary() {
-    const shown = drawGlossary($("glGroups"), [...GLOSSARY, ...reportGroups], $("glSearch").value.trim().toLowerCase());
+    const shown = window.LGGlossary.draw($("glGroups"), [...GLOSSARY, ...reportGroups], $("glSearch").value.trim().toLowerCase());
     $("glCount").textContent = `${shown} term${shown === 1 ? "" : "s"}${reportsLost}`;
   }
   async function loadReportGlossary() {
-    try {
-      const [a, b] = await Promise.all([getJSON("/api/report_glossary"), getJSON("/api/svc/glossary")]);
-      const item = (r) => ({ term: `${r.label}${r.title && r.title !== r.label ? ` (${r.title})` : ""}`, url: r.url,
-        def: `${r.def || "No definition yet."}${r.why ? ` Why it matters: ${r.why}` : ""}${r.rating ? ` Shadowserver rating: ${r.rating}.` : ""} ${r.rows ? `${window.LGShare.count(r.rows, "record")} on the replayed day.` : "No records on the replayed day."}` });
-      const byRows = (x, y) => (y.rows || 0) - (x.rows || 0) || x.label.localeCompare(y.label);
-      reportsLost = "";
-      reportGroups = [
-        { group: `Network communication reports (${a.communications.length}), defined from Shadowserver's report pages`, items: a.communications.slice().sort(byRows).map(item) },
-        { group: `Publicly accessible / vulnerable services reports (${b.reports.length})`, items: b.reports.map(item) },
-        { group: "Publicly accessible / vulnerable services: report families", items: b.families.map((f) => ({ term: f.name, def: f.def[0].toUpperCase() + f.def.slice(1) + "." })) },
-      ];
-    } catch (err) { reportsLost = ` · could not load the reports' terms: ${window.LGLoader.errorText(err)}`; }      // said beside the number of terms
+    try { reportGroups = await window.LGGlossary.reports(); reportsLost = ""; } catch (err) { reportsLost = window.LGGlossary.lost(err); }      // said beside the number of terms
     if (!$("introGlossary").hidden) renderGlossary();
   }
   function showTab(tab) {
     for (const b of document.querySelectorAll(".intro-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.itab === tab));
     $("introOverview").hidden = tab !== "overview";
     $("introGlossary").hidden = tab !== "glossary";
-    if (tab === "glossary") { renderGlossary(); if (!reportGroups.length) window.LGLoader.later(loadReportGlossary()); }
+    if (tab === "glossary") { if (!window.LGGlossary) return; renderGlossary(); if (!reportGroups.length) window.LGLoader.later(loadReportGlossary()); }
     else { const c = $("introTimeline"); if (c && c._data) setTimeout(() => barChart(c, c._data), 0); }
   }
   for (const b of document.querySelectorAll(".intro-tabs [role=tab]")) b.addEventListener("click", () => showTab(b.dataset.itab));
+  window.LGBack?.keep("tab", () => ($("introGlossary").hidden ? "overview" : "glossary"), (v) => { if (v === "glossary" && $("btnGlossary")) showTab(v); });      // drawn by the header button's script
+  document.addEventListener("DOMContentLoaded", () => { if (!$("introGlossary").hidden) showTab("glossary"); });      // Back opened it before glossary-window.js had run
   $("glSearch").addEventListener("input", renderGlossary);
 
   // ---- start: the cards register with the loader (after signing in, the black stays until they are in)

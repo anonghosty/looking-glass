@@ -142,7 +142,7 @@ try:
     ok("…and when posted with (403), no account made", r.status_code == 403 and users.get("second.use") is None, r.status_code)
 
     print("2. Approve keeps the role picked")
-    r = post_json(adm, f"/api/admin/users/{WAITING}", {"action": "approve", "role": "researcher"}, csrf)
+    r = post_json(adm, "/api/admin/users/change", {"name": WAITING, "action": "approve", "role": "researcher"}, csrf)
     u = users.get(WAITING) or {}
     ok("approved with the researcher role: active, researcher, approved by the administrator", r.status_code == 200
        and u.get("status") == "active" and u.get("role") == "researcher" and u.get("approved_by") == ADMIN, (r.status_code, u.get("role")))
@@ -152,7 +152,7 @@ try:
     fresh = auth.Users(users.path)
     ok("…and for a fresh reader of the file", (fresh.get(WAITING) or {}).get("role") == "researcher"
        and (fresh.get(WAITING) or {}).get("status") == "active")
-    r = post_json(adm, f"/api/admin/users/{WAITING}", {"action": "approve", "role": "admin"}, csrf)
+    r = post_json(adm, "/api/admin/users/change", {"name": WAITING, "action": "approve", "role": "admin"}, csrf)
     ok("approving it again (now active) is refused and leaves the role", r.status_code == 400
        and (users.get(WAITING) or {}).get("role") == "researcher")
 

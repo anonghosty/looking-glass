@@ -19,9 +19,8 @@
   actions.insertBefore(btn, filterBtn);
   let source = () => window.LGAnalysis, opener = btn;
 
-  const back = el("div", "ac-back"); back.hidden = true;
-  const box = el("section", "ac-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "acTitle");
-  const h = el("h2", null, "Make an analyst code"); h.id = "acTitle";
+  const back = el("div", "pop-back ac-back"); back.hidden = true;
+  const box = el("section", "pop pop-m pop-in ac-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "acTitle");
   const sel = el("p", "ac-sel");
   const lead = el("p", "ac-lead", "The code stands for exactly this selection on this day. It becomes a finding on the Findings page: the researchers open it "
     + "with the names, definitions and intel of exactly these records (never an address) and answer with their own codes; management filters the Executive portal by it.");
@@ -38,15 +37,23 @@
     b.addEventListener("click", () => { focus = k; for (const o of ask.children) o.setAttribute("aria-checked", String(o.dataset.k === focus)); });
     ask.append(b);
   }
-  const msg = el("div", "ac-msg"); msg.setAttribute("role", "status");
-  const row = el("div", "ac-row"); const cancel = el("button", "pill-btn", "Cancel"); cancel.type = "button";
+  const msg = el("div", "ac-msg"), parts = el("div", "pop-body"); msg.setAttribute("role", "status");
+  const row = el("div", "pop-foot"); const cancel = el("button", "pill-btn", "Cancel"); cancel.type = "button";
   const go = el("button", "pill-btn ac-go", "Make the code and the finding"); go.type = "button";
   row.append(cancel, go);
   // the researcher it goes to: a channel, only the two of you see it (people-pick.js)
   const toR = window.LGPeople ? window.LGPeople.picker("researcher") : null;
-  box.append(h, sel, lead, ask, ...(toR ? [toR.el] : []), t, n, msg, row);
+  parts.append(sel, lead, ask, ...(toR ? [toR.el] : []), t, n); box.append(parts, msg, row);
   document.body.append(back, box);
   const close = () => { box.hidden = true; back.hidden = true; opener.focus(); };
+  // the shared head (dialog-focus.js), when the window is first opened
+  function open() {
+    if (!box.querySelector(".m-head")) {
+      const { head, x } = window.LGDialogs.head({ kind: "Analyst code", title: "Make an analyst code", id: "acTitle", icon: "code" });
+      x.addEventListener("click", close); box.prepend(head);
+    }
+    box.hidden = false; back.hidden = false; setTimeout(() => t.focus(), 30);
+  }
   cancel.addEventListener("click", close); back.addEventListener("click", close);
   box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
 
@@ -56,8 +63,7 @@
     sel.textContent = `Selection: ${a.title || "this analysis"} · ${String(a.at || "").slice(0, 10)}`;
     t.value = ""; n.value = ""; msg.replaceChildren(); msg.className = "ac-msg"; go.disabled = false; go.hidden = false;
     focus = ""; for (const o of ask.children) o.setAttribute("aria-checked", String(o.dataset.k === ""));
-    toR?.reset();
-    box.hidden = false; back.hidden = false; setTimeout(() => t.focus(), 30);
+    toR?.reset(); open();
   }
   btn.addEventListener("click", () => { source = () => window.LGAnalysis; opener = btn; show(); });
   go.addEventListener("click", async () => {
@@ -78,9 +84,9 @@
         const r = await window.LGCopy.copy({ text: d.code, kind: "code", what: "an analyst code" });
         copy.textContent = r.ok ? "Copied" : "Not copied"; if (!r.ok) window.LGCopy.tell(r.message);
       });
-      const open = el("a", "pill-btn", `Open finding ${d.finding}`); open.href = `/findings#f${d.finding.slice(1)}`;
+      const link = el("a", "pill-btn", `Open finding ${d.finding}`); link.href = `/findings#f${d.finding.slice(1)}`;
       msg.append(el("div", null, `Finding ${d.finding} sent to ${d.to || "the researcher"}: ${window.LGShare.count(d.records, "record")} on ${fmt(d.hosts)} host${d.hosts === 1 ? "" : "s"}.`), code,
-        el("div", "ac-sub", `Researchers and management see it as: ${d.label}`), copy, open);
+        el("div", "ac-sub", `Researchers and management see it as: ${d.label}`), copy, link);
       go.hidden = true;
     } catch { msg.textContent = "The connection was interrupted. Try again."; msg.className = "ac-msg bad"; go.disabled = false; }
   });

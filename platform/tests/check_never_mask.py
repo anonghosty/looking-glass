@@ -139,7 +139,7 @@ bad = [(who, f, v, privacy.kept_value(f, v, viewer)) for who, viewer in V.items(
 ok("an address in every spelling, a hardware address, an e-mail address: never shown", not bad, bad[:8])
 ok("a bare decimal or 0x number is shown (the maintainer's decision: not an address)",
    privacy.kept_value("src_region", "3221226010", V["management"]) == "3221226010" and FC.shown("infection", "0xc000020a"))
-ok("a value holding the masker's placeholder characters is hidden", not FC.shown("ssl_cipher", "agent  end"))
+ok("a value holding the masker's placeholder characters is hidden", not FC.shown("ssl_cipher", "agent \ue000 end"))
 ok("the quarterly report's readers: Upper Hills and FILESRV01 shown, an address hidden",
    quarterly.shown_kept("src_region", "Upper Hills") == "Upper Hills" and quarterly.shown_kept("src_region", "FILESRV01") == "FILESRV01"
    and quarterly.shown_kept("src_region", "192.0.2.10") == H)

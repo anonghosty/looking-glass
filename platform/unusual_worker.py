@@ -25,6 +25,7 @@ import time  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from backup_fresh import finite  # noqa: E402
 FORMAT = "1"                          # raised when a summary's shape changes: every day is counted again
 
 
@@ -36,10 +37,7 @@ def env_int(name, default, lo, hi):
 
 
 def env_float(name, default, lo, hi):
-    try:
-        return max(lo, min(hi, float(os.environ.get(name, default))))
-    except (TypeError, ValueError):
-        return default
+    return max(lo, min(hi, finite(os.environ.get(name), default)))
 
 
 def config():

@@ -35,12 +35,13 @@ FIX = "python3 tools/screens_manifest.py --update"
 
 # the address each screenshot is taken on and the template that address draws
 ROUTES = {
-    "/login": "login.html", "/": "index.html", "/network-communications": "index.html",
+    "/login": "login.html", "/": "overview.html", "/network-communications": "index.html",
     "/publicly-accessible-services": "services.html", "/admin": "admin.html",
     "/audit": "audit.html", "/settings": "settings.html", "/findings": "findings.html", "/overview": "overview.html",
     "/management": "management.html", "/review/": "review.html", "/definitions": "definitions.html",
     "/intel/": "acode.html", "/combinations": "combinations.html", "/intelligence": "intelligence.html",
     "/advisory/": "advisory.html", "/advisory": "advisory_portal.html",
+    "/activity": "activity.html", "/review/activity/": "activity_report.html", "/incident": "incident.html",
 }
 # screenshot -> the address it shows; or the files it shows when it is not a page (paths from the top of the release)
 SCREENS = {
@@ -49,7 +50,7 @@ SCREENS = {
     "20-comms-map.png": "/network-communications", "21-comms-insight.png": "/network-communications",
     "22-comms-insight-drill.png": "/network-communications", "23-comms-event.png": "/network-communications",
     "26-comms-demo.png": "/network-communications", "56-peace-of-mind.png": "/", "70-mobile-map.png": "/network-communications",
-    "30-services.png": "/publicly-accessible-services", "31-services-view-kenya-regions.png": "/publicly-accessible-services",
+    "30-services.png": "/publicly-accessible-services", "31-services-view-regions.png": "/publicly-accessible-services",
     "32-services-insight.png": "/publicly-accessible-services", "33-services-host.png": "/publicly-accessible-services",
     "33-services-host-analysis.png": "/publicly-accessible-services",
     "50-admin-users.png": "/admin", "53-admin-roles.png": "/admin",
@@ -68,8 +69,11 @@ SCREENS = {
     "90-abused-compromised.png": "/intelligence", "91-abused-records.png": "/intelligence",
     "72-advisory.png": "/advisory/", "74-advisor-dashboard.png": "/advisory", "75-advisor-quarterly.png": "/advisory",
     "80-external-masked.png": "/network-communications", "81-external-event.png": "/network-communications",
+    "100-activity.png": "/activity", "101-activity-case.png": "/activity",
+    "103-activity-report.png": "/review/activity/", "104-incident.png": "/incident",
+    "105-settings-keys.png": "/settings", "106-audit-known.png": "/audit",
     # not pages: the advisory PDF's first page, and the guided installer in a terminal
-    "73-advisory-report.png": ["platform/advisory_pdf.py", "platform/executive_pdf.py"],
+    "73-advisory-report.png": ["platform/advisory_pdf.py", "platform/executive_pdf.py", "platform/pdf_logo.py"],
     "95-guided-installer.png": ["install.sh", "installer_anim.py"],
     "96-guided-installer-progress.png": ["install.sh", "installer_anim.py"],
 }

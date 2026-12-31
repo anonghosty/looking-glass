@@ -10,9 +10,9 @@ is refused while findings wait on that administrator ("Refuse until handed on").
 2. per kind, the server (POST /api/findings/<n>/status): naming the admin in Peace of mind, another role, a disabled
    account or an unknown code is refused, 403, each with an audit entry (recipient_refused); the custom role is accepted
    by the recipient rule;
-3. every route that takes a recipient goes through findings.recipient() and answers its refusal_code(): ALL EIGHT, by
+3. every route that takes a recipient goes through findings.recipient() and answers its refusal_code(): ALL ELEVEN, by
    name (findings status, decision and advisor; notes; combinations review; the two analyst-code routes; beacon
-   hand-over), found by walking every module of the platform, so a ninth place that names a recipient fails here until
+   hand-over; the activity report's three steps, refused for real in check_visitor_reports.py), found by walking every module of the platform, so another place that names a recipient fails here until
    it is listed; each of its recipient() calls answers refusal_code();
 4. Peace of mind: refused (409) while a finding waits on the admin, the answer naming "#<number> <title>" (never an id)
    and the audit entry peace_refused; the Admin page shows the server's message; after handing it on: allowed; then a
@@ -166,14 +166,38 @@ for kind, status in KINDS.items():
 
 print("\n3. Every route that names a recipient goes through recipient() and answers its refusal_code()")
 import ast  # noqa: E402
-ROUTES8 = {("findings.py", "api_findings_status"): "POST /api/findings/<fid>/status",
-           ("findings.py", "api_findings_decision"): "POST /api/findings/<fid>/decision",
-           ("findings.py", "api_findings_review_decision"): "POST /api/findings/<fid>/review-decision",
-           ("notes.py", "api_notes"): "POST /api/notes",
-           ("combo_review.py", "api_combo_review"): "POST /api/combos/search/<jid>/review",
-           ("acodes.py", "api_acode_new"): "POST /api/analyst-codes",
-           ("acodes.py", "api_acode_from_search"): "POST /api/combos/search/<jid>/acode",
-           ("beacon_findings.py", "api_beacon_finding"): "POST /api/beacon/finding"}
+ROUTES = {("findings.py", "api_findings_status"): "POST /api/findings/<fid>/status",
+          ("findings.py", "api_findings_decision"): "POST /api/findings/<fid>/decision",
+          ("findings.py", "api_findings_review_decision"): "POST /api/findings/<fid>/review-decision",
+          ("notes.py", "api_notes"): "POST /api/notes",
+          ("combo_review.py", "api_combo_review"): "POST /api/combos/search/<jid>/review",
+          ("acodes.py", "api_acode_new"): "POST /api/analyst-codes",
+          ("acodes.py", "api_acode_from_search"): "POST /api/combos/search/<jid>/acode",
+          ("beacon_findings.py", "api_beacon_finding"): "POST /api/beacon/finding",
+          ("visitor_reports.py", "api_admin_activity_report"): "POST /api/admin/activity/report",
+          ("visitor_reports.py", "api_activity_report_confirm"): "POST /api/activity/report/confirm",
+          ("visitor_reports.py", "api_activity_report_decide"): "POST /api/activity/report/decide"}
+# the two forms of an answer: at once, or as the refusal that the route turns into its words and status
+CALL = r"to, err = [^\n]*\.recipient\([^\n]*\n\s*if not to:\n\s*"
+ANSWERS = (CALL + r"return jsonify\(error=err\), ([^\n]+)", CALL + r"raise Refused\(err, ([^\n]+)\)\n")
+
+
+def is_route(fn):
+    return any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "route" for d in fn.decorator_list)
+
+
+def routes_of(name, funcs, s, passed=()):
+    """The routes that lead to a function: itself, or those that call it, also through another helper; its own name when none does."""
+    if any(is_route(fn) for fn in funcs if fn.name == name):
+        return {name}
+    out = set()
+    for fn in funcs:
+        within = any(isinstance(x, ast.FunctionDef) and x is not fn and x.name == name for x in ast.walk(fn))      # install() around it is no caller
+        if fn.name not in (name, *passed) and not within and re.search(rf"\b{re.escape(name)}\(", ast.get_source_segment(s, fn) or ""):
+            out |= routes_of(fn.name, funcs, s, (*passed, name))
+    return out or {name}
+
+
 PDIR = os.path.dirname(HERE)
 found, src_bad = {}, []
 for mod in sorted(n for n in os.listdir(PDIR) if n.endswith(".py")):
@@ -190,20 +214,14 @@ for mod in sorted(n for n in os.listdir(PDIR) if n.endswith(".py")):
         if n:
             calls_of[fn.name] = (n, ast.get_source_segment(s, fn))
     for name, (n, seg) in calls_of.items():
-        route = name
-        if not any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "route"
-                   for fn in funcs if fn.name == name for d in fn.decorator_list):
-            # a helper: counted for the route that calls it (notes.py: api_notes -> _add_note)
-            callers = [fn.name for fn in funcs if fn.name != name and any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "route"
-                       for d in fn.decorator_list) and re.search(rf"\b{re.escape(name)}\(", ast.get_source_segment(s, fn) or "")]
-            route = callers[0] if len(callers) == 1 else name
-        good = re.findall(r"to, err = [^\n]*\.recipient\([^\n]*\n\s*if not to:\n\s*return jsonify\(error=err\), ([^\n]+)", seg)
-        if len(good) != n or any("refusal_code" not in c for c in good):
-            src_bad.append((mod, route, name, n, good))
-        found[(mod, route)] = found.get((mod, route), 0) + n
-ok("ALL EIGHT routes that name a recipient call recipient(), found by walking every module (no other place does)",
-   set(found) == set(ROUTES8), {"missing": sorted(set(ROUTES8) - set(found)), "not listed": sorted(set(found) - set(ROUTES8))})
-for (mod, fn), path in ROUTES8.items():
+        good = [c for form in ANSWERS for c in re.findall(form, seg + "\n")]
+        for route in routes_of(name, funcs, s):               # a helper: counted for each route that leads to it (notes.py: api_notes -> _add_note)
+            if len(good) != n or any("refusal_code" not in c for c in good):
+                src_bad.append((mod, route, name, n, good))
+            found[(mod, route)] = found.get((mod, route), 0) + n
+ok("ALL ELEVEN routes that name a recipient call recipient(), found by walking every module (no other place does)",
+   set(found) == set(ROUTES), {"missing": sorted(set(ROUTES) - set(found)), "not listed": sorted(set(found) - set(ROUTES))})
+for (mod, fn), path in ROUTES.items():
     ok(f"{path} ({mod} {fn}): through recipient(), each call answering refusal_code()",
        (mod, fn) in found and not [b for b in src_bad if b[:2] == (mod, fn)], [b for b in src_bad if b[0] == mod])
 ok("no recipient() call anywhere answers anything but refusal_code()", not src_bad, src_bad)

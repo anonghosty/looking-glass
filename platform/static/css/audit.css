@@ -79,6 +79,13 @@ button.au-check:focus-visible { outline: 2px solid var(--accent); outline-offset
 .au-vf { margin: 0; font-weight: 600; } .au-vf.ok { color: #46c08a; } .au-vf.bad { color: #ff7a7f; } .au-vf.warn { color: #ffcf7a; }
 .au-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 8px 0 0; font-size: 12.5px; }
 .au-dl dt { color: var(--muted); } .au-dl dd { margin: 0; overflow-wrap: anywhere; }
+/* the damaged lines (audit-known.js) */
+.au-dam { display: grid; gap: 10px; width: 100%; margin: 8px 0 0; padding: 0; list-style: none; }
+.au-dam-line { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 9px; background: rgba(255, 255, 255, .015); }
+.au-dam-line .au-dl { margin: 0; align-items: baseline; } .au-dam-line .lg-btn { justify-self: start; }
+.au-dam-sum { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; } .au-dam-sum span { white-space: nowrap; }
+.au-dam-said { margin: 0; font-size: 12.5px; color: var(--text-2); } .au-dam-said:focus { outline: none; }
+@media (max-width: 700px) { .au-dam-line .lg-btn { justify-self: stretch; min-height: 44px; } .au-dam-sum .pill-btn { min-height: 44px; } }
 .au-ev-done { font-size: 12.5px; padding: 10px 12px; border: 1px solid rgba(48, 164, 108, .35); border-radius: 9px; background: rgba(48, 164, 108, .07); width: 100%; box-sizing: border-box; }
 .au-ev-done p { margin: 6px 0 0; }
 .au-hash { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }

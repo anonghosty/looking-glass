@@ -104,5 +104,25 @@ ok("NEGATIVE: ...a javascript: address, another site or data in the pair, or ano
    and not picked("other", [PAIR]))
 ok(f"every link built from data has an http(s) check ({len(NAMES)} files)", not unchecked, "; ".join(unchecked))
 
+print("\n3. Every page whose script asks the shared function loads it")
+PAGES = {os.path.basename(f): open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(PF, "templates", "*.html"))}
+loads = lambda page, name: f"js/{name}.js" in page or f'"{name}"' in page  # noqa: E731
+ASK = {n[:-3] for n, s in SRC.items() if re.search(r"window\.LGMp\.(httpUrl|extLink)\(", s)}
+
+
+def without(pages):
+    return sorted(p for p, text in pages.items() if any(loads(text, n) for n in ASK) and not loads(text, "mp-cards"))
+
+
+ok("mp-cards.js is on each of them", ASK >= {"location-data", "outside-sources", "visitor-report-kit"} and not without(PAGES), (sorted(ASK), without(PAGES)))
+ok("NEGATIVE: a page without it is named", without({"x.html": "filename='js/location-data.js'"}) == ["x.html"])
+
+print("\n4. A host's address never takes the place of its reference: that would put it into an address")
+INSTEAD = re.compile(r"\b(?:\w+_)?ref\b\s*(?:\|\||\?\?|\?[^.?:][^:\n]*:)\s*[\w.?]*ip\b")
+instead = lambda sources: [f"{n}: {m.group(0)}" for n, s in sources.items() for m in INSTEAD.finditer(s)]  # noqa: E731
+ok(f"no script does ({len(NAMES)} files)", not instead(SRC), "; ".join(instead(SRC)))
+PLANTED = ("ev.src_ref || ev.src_ip", "h.ref || h.ip", "h.ref ?? h.ip", "e.ip_ref ? e.ip_ref : e.ip")
+ok("NEGATIVE: each way to do it is found; the reference alone is not", all(instead({"x.js": x}) for x in PLANTED) and not instead({"x.js": 'drillTo(d, h.ref, h.ip); a.ref || ""'}), [x for x in PLANTED if not instead({"x.js": x})])
+
 print(f"\n{checks - len(fails)} of {checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

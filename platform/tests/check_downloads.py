@@ -99,6 +99,8 @@ for name in sorted(os.listdir(PLAT)):
     # (audit_portal's logged_export): a helper that only MAKES the file (combos.package) does not log its download
     helpers_audit = {f.name: EVENT.findall(seg[id(f)]) for f in funcs if not route_paths(f) and AUDIT.search(seg[id(f)])
                      and (ATTACH.search(seg[id(f)]) or re.search(r"log|audit", f.name))}
+    # a helper that writes the entry it is given: helper("event", …); the event stands where it is called (visitor_reports.py, note)
+    passes_on = {f.name for f in funcs if f.args.args and not route_paths(f) and re.search(rf"audit\.add\({f.args.args[0].arg}\b", seg[id(f)])}
     for f in funcs:
         paths = route_paths(f)
         if not paths:
@@ -106,8 +108,10 @@ for name in sorted(os.listdir(PLAT)):
         body, calls = seg[id(f)], called_names(f)
         if not (ATTACH.search(body) or calls & helpers_attach):
             continue
-        events = EVENT.findall(body) + [e for h in calls & set(helpers_audit) for e in helpers_audit[h]]
-        audited = bool(AUDIT.search(body) or calls & set(helpers_audit))
+        given = [n.args[0].value for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in passes_on
+                 and n.args and isinstance(n.args[0], ast.Constant)]
+        events = EVENT.findall(body) + [e for h in calls & set(helpers_audit) for e in helpers_audit[h]] + given
+        audited = bool(AUDIT.search(body) or calls & set(helpers_audit) or given)
         by_data_access = [p for p in paths if data_access.SENSITIVE.get(p, ("",))[0] == "data_exported"]
         if by_data_access:
             events.append("data_exported")

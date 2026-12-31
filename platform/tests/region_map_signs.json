@@ -1,0 +1,960 @@
+{
+ "AE": {
+  "read": "2026-12-29: two parts of each emirate, with other emirates between them: Dibba Al-Fujairah and Fujairah lie in Fujairah's, Ras Al Khaimah in the north of its own, and the south is an exclave (en.wikipedia.org/wiki/Dibba_Al-Fujairah, /Fujairah, /Emirate_of_Ras_Al_Khaimah)",
+  "signs": [
+   "large separate parts: FUJAIRAH",
+   "large separate parts: RAS AL-KHAIMAH",
+   "spelling: Ras al-Khaimah beside RAS AL KHAYMAH"
+  ]
+ },
+ "AF": {
+  "read": "",
+  "signs": [
+   "spelling: Paktia beside PAKTIYA",
+   "spelling: Sar-e Pol beside SAR-E PUL"
+  ]
+ },
+ "AG": {
+  "read": "",
+  "signs": [
+   "no region here: -61.8, 17.7"
+  ]
+ },
+ "AM": {
+  "read": "",
+  "signs": [
+   "spelling: Aragatsotn beside ARAGACOTN",
+   "spelling: Gegharkunik beside GEGARK'UNIK'",
+   "spelling: Shirak beside SIRAK",
+   "spelling: Tavush beside TAVUS",
+   "spelling: Yerevan beside EREVAN"
+  ]
+ },
+ "AO": {
+  "read": "",
+  "signs": [
+   "spelling: Malanje beside MALANGE"
+  ]
+ },
+ "AR": {
+  "read": "",
+  "fault": "The capital is drawn too far west: its middle (-58.446, -34.614) lies in no region.",
+  "signs": [
+   "parts with a border between them: BUENOS AIRES"
+  ]
+ },
+ "AZ": {
+  "read": "",
+  "signs": [
+   "2 regions, 70 in ISO 3166-2, not found: Abşeron, Astara, Ağcabədi, Ağdam, Ağdaş, Ağstafa, Ağsu, Bakı, Balakən, Beyləqan, Biləsuvar, Bərdə ..."
+  ]
+ },
+ "BA": {
+  "read": "",
+  "signs": [
+   "large separate parts: REPUBLIKA SRPSKA"
+  ]
+ },
+ "BD": {
+  "read": "",
+  "signs": [
+   "spelling: Barisal beside BARISHAL"
+  ]
+ },
+ "BH": {
+  "read": "",
+  "signs": [
+   "spelling: Muharraq Governorate beside AL MUHARRAQ"
+  ]
+ },
+ "BJ": {
+  "read": "",
+  "signs": [
+   "spelling: Atakora beside ATACORA"
+  ]
+ },
+ "BS": {
+  "read": "",
+  "signs": [
+   "no region here: -77.7, 24.3",
+   "spelling: Biminis beside BIMINI"
+  ]
+ },
+ "BT": {
+  "read": "",
+  "signs": [
+   "spelling: Chukha beside CHHUKHA",
+   "spelling: Lhuntse beside LHUENTSE",
+   "spelling: Mongar beside MONGGAR",
+   "spelling: Thimpu beside THIMPHU"
+  ]
+ },
+ "CA": {
+  "read": "",
+  "signs": [
+   "large separate parts: NUNAVUT"
+  ]
+ },
+ "CH": {
+  "read": "",
+  "signs": [
+   "spelling: St. Gallen beside SANKT GALLEN"
+  ]
+ },
+ "CI": {
+  "read": "",
+  "signs": [
+   "spelling: Valle Du Bandama beside VALLEE DU BANDAMA"
+  ]
+ },
+ "CL": {
+  "read": "",
+  "signs": [
+   "large separate parts: REGIA3N DE MAGALLANES Y ANTARTICA CHILENA"
+  ]
+ },
+ "CM": {
+  "read": "",
+  "signs": [
+   "spelling: East beside EST"
+  ]
+ },
+ "CV": {
+  "read": "",
+  "signs": [
+   "large separate parts: TARRAFAL DE SAO NICOLAU"
+  ]
+ },
+ "CY": {
+  "read": "",
+  "signs": [
+   "spelling: Larnaca beside LARNAKA"
+  ]
+ },
+ "CZ": {
+  "read": "",
+  "signs": [
+   "spelling: Jihomoravský kraj beside JIHOMORAVSKY",
+   "spelling: Karlovarský kraj beside KARLOVARSKY",
+   "spelling: Královéhradecký kraj beside KRALOVEHRADECKY",
+   "spelling: Moravskoslezský kraj beside MORAVSKOSLEZSKY",
+   "spelling: Středočeský kraj beside STREDOCESKY"
+  ]
+ },
+ "DE": {
+  "read": "",
+  "signs": [
+   "spelling: Hessen beside HESSE"
+  ]
+ },
+ "DK": {
+  "read": "",
+  "signs": [
+   "large separate parts: NORDJYLLAND",
+   "large separate parts: SYDDANMARK",
+   "spelling: Sjælland beside SJAELLAND"
+  ]
+ },
+ "DO": {
+  "read": "",
+  "signs": [
+   "spelling: Bahoruco beside BAORUCO",
+   "spelling: El Seybo beside EL SEIBO"
+  ]
+ },
+ "DZ": {
+  "read": "",
+  "signs": [
+   "spelling: Tamanrasset beside TAMANGHASSET"
+  ]
+ },
+ "EE": {
+  "read": "",
+  "signs": [
+   "spelling: Lääne-Viru maakond beside LAANE-VIRUMAA",
+   "spelling: Viljandi maakond beside VILJANDIMAA"
+  ]
+ },
+ "EG": {
+  "read": "",
+  "signs": [
+   "large separate parts: ISMAILIA",
+   "spelling: Al Sharqia Governorate beside SHARQIA",
+   "spelling: Gharbiyya Governorate beside GHARBIA",
+   "spelling: Matrouh Governorate beside MATRUH"
+  ]
+ },
+ "ER": {
+  "read": "",
+  "signs": [
+   "spelling: Gash-Barka Region beside QASH-BARKAH"
+  ]
+ },
+ "ES": {
+  "read": "2026-12-29: islands: Tenerife, Fuerteventura and Gran Canaria are the three largest parts, all Canary Islands (en.wikipedia.org/wiki/Tenerife, /Fuerteventura, /Gran_Canaria)",
+  "signs": [
+   "large separate parts: CANARIAS"
+  ]
+ },
+ "ET": {
+  "read": "",
+  "signs": [
+   "spelling: Addis Ababa beside ADIS ABEBA",
+   "spelling: Amhara beside AMARA",
+   "spelling: Beneshangul Gumu beside BENISHANGUL-GUMUZ, BENSHANGUL-GUMAZ",
+   "spelling: Oromia beside OROMIYA"
+  ]
+ },
+ "FI": {
+  "read": "",
+  "signs": [
+   "spelling: Lapland beside LAPPLAND",
+   "spelling: Northern Ostrobothnia beside NORTH OSTROBOTHNIA"
+  ]
+ },
+ "FJ": {
+  "read": "",
+  "fault": "Rotuma is on no outline",
+  "signs": [
+   "4 regions, 5 in ISO 3166-2, not found: Rotuma"
+  ]
+ },
+ "FM": {
+  "read": "",
+  "signs": [
+   "large separate parts: CHUUK"
+  ]
+ },
+ "FR": {
+  "read": "",
+  "signs": [
+   "13 regions, 26 in ISO 3166-2, not found: Clipperton, Guadeloupe, Guyane (française), La Réunion, Martinique, Mayotte, Nouvelle-Calédonie, Polynésie française, Saint-Barthélemy, Saint-Martin, Saint-Pierre-et-Miquelon, Terres australes françaises ...",
+   "spelling: Occitanie beside OCCITANIA"
+  ]
+ },
+ "GE": {
+  "read": "",
+  "signs": [
+   "spelling: Racha-Lechkhumi and Kvemo Svaneti beside RACH'A-LECHKHUMI-KVEMO SVANETI"
+  ]
+ },
+ "GM": {
+  "read": "",
+  "signs": [
+   "large separate parts: BASSE",
+   "large separate parts: KEREWAN"
+  ]
+ },
+ "GQ": {
+  "read": "",
+  "signs": [
+   "spelling: Bioko Norte beside BIOKO NORD",
+   "spelling: Bioko Sur beside BIOKO SUD",
+   "spelling: Centro Sur Province beside CENTRO SUD",
+   "spelling: Litoral Province beside LITTORAL"
+  ]
+ },
+ "GR": {
+  "read": "",
+  "signs": [
+   "8 regions, 14 in ISO 3166-2, not found: Anatolikí Makedonía kai Thráki, Dytikí Elláda, Dytikí Makedonía, Ionía Nísia, Kentrikí Makedonía, Nótio Aigaío, Pelopónnisos, Stereá Elláda, Thessalía, Vóreio Aigaío, Ípeiros",
+   "large separate parts: PELOPONISOS-W. GREECE & IONIAN",
+   "spelling: Egean beside AEGEAN",
+   "spelling: Epirus-Western Macedonia beside EPIRUS AND WESTERN MACEDONIA, WESTERN MACEDONIA",
+   "spelling: Macedonia-Thrace beside MACEDONIA AND THRACE",
+   "spelling: Thessalia-Central Greece beside THESSALY AND CENTRAL GREECE"
+  ]
+ },
+ "GT": {
+  "read": "2026-12-29: a lake: Izabal, 672 km2 (en.wikipedia.org/wiki/Lake_Izabal)",
+  "signs": [
+   "no region here: -89.2, 15.5"
+  ]
+ },
+ "HR": {
+  "read": "",
+  "signs": [
+   "20 regions, 21 in ISO 3166-2, not found: Bjelovarsko-bilogorska županija, Brodsko-posavska županija, Dubrovačko-neretvanska županija, Istarska županija, Koprivničko-križevačka županija, Krapinsko-zagorska županija, Ličko-senjska županija, Međimurska županija, Osječko-baranjska županija, Požeško-slavonska županija, Primorsko-goranska županija, Sisačko-moslavačka županija ...",
+   "large separate parts: DUBROVNIK-NERETVA",
+   "parts with a border between them: ZAGREB"
+  ]
+ },
+ "HU": {
+  "read": "2026-12-29: the cities with county rights are no independent territorial units; Budapest is named with Pest (en.wikipedia.org/wiki/Counties_of_Hungary)",
+  "fault": "Budapest lies inside Pest",
+  "named": "Pest with Budapest",
+  "signs": [
+   "19 regions, 43 in ISO 3166-2, not found: Békéscsaba, Debrecen, Dunaújváros, Eger, Győr, Hódmezővásárhely, Kaposvár, Kecskemét, Miskolc, Nagykanizsa, Nyíregyháza, Pécs ..."
+  ]
+ },
+ "ID": {
+  "read": "",
+  "signs": [
+   "large separate parts: BANGKA-BELITUNG ISLANDS",
+   "large separate parts: EAST NUSA TENGGARA",
+   "large separate parts: MALUKU",
+   "large separate parts: WEST NUSA TENGGARA",
+   "no region here: 104.0, 0.2"
+  ]
+ },
+ "IE": {
+  "read": "2026-12-29: the two parts of Ulster in this country: Letterkenny lies in one, Cavan in the other (en.wikipedia.org/wiki/Letterkenny, /Cavan)",
+  "signs": [
+   "large separate parts: ULSTER"
+  ]
+ },
+ "IQ": {
+  "read": "",
+  "signs": [
+   "spelling: Al-Sulaimaniyah beside AS SULAYMANIYAH, SULAYMANIYAH",
+   "spelling: Salah al-Din beside SALAH AD DIN"
+  ]
+ },
+ "IR": {
+  "read": "",
+  "signs": [
+   "spelling: Chaharmahal and Bakhtiari beside CHAHAR MAHAL VA BAKHTIARI",
+   "spelling: Isfahan beside ESFAHAN",
+   "spelling: Kohgiluyeh and Boyer-Ahmad beside KOHGILUYEH VA BOWYER AHMAD",
+   "spelling: Sistan and Baluchestan beside SISTAN VA BALUCHESTAN"
+  ]
+ },
+ "IS": {
+  "read": "2026-12-29: a glacier: Vatnajökull, 7,700 km2 (en.wikipedia.org/wiki/Vatnajökull)",
+  "signs": [
+   "no region here: -16.8, 64.4"
+  ]
+ },
+ "IT": {
+  "read": "",
+  "signs": [
+   "large separate parts: ISOLE"
+  ],
+  "older": [
+   "5 regions, 20 in ISO 3166-2, not found: Val d'Aoste"
+  ]
+ },
+ "JO": {
+  "read": "",
+  "signs": [
+   "spelling: Ajloun beside AJLUN",
+   "spelling: Mafraq beside AL MAFRAQ",
+   "spelling: Tafilah beside AT TAFILAH"
+  ]
+ },
+ "JP": {
+  "read": "2026-12-29: the sea between the islands: the prefectures around the five places are those on its coasts (en.wikipedia.org/wiki/Seto_Inland_Sea)",
+  "signs": [
+   "no region here: 131.4, 33.8",
+   "no region here: 132.0, 33.5",
+   "no region here: 132.5, 34.0",
+   "no region here: 133.4, 34.2",
+   "no region here: 134.5, 34.5"
+  ]
+ },
+ "KG": {
+  "read": "",
+  "fault": "Bishkek lies inside Chuy, the city of Osh inside Osh",
+  "signs": [],
+  "older": [
+   "7 regions, 9 in ISO 3166-2, not found: Gorod Osh"
+  ]
+ },
+ "KH": {
+  "read": "",
+  "signs": [
+   "spelling: Bantey Meanchey beside BANTEAY MEAN CHOAY",
+   "spelling: Battambang beside BAAT DAMBANG",
+   "spelling: Kampong Cham beside KAMPONG CHAAM",
+   "spelling: Kampong Speu beside KAMPONG SPUEU",
+   "spelling: Kampong Thom beside KAMPONG THUM",
+   "spelling: Kandal beside KANDAAL",
+   "spelling: Koh Kong beside KAOH KONG",
+   "spelling: Mondulkiri beside MONDOL KIRI",
+   "spelling: Oddar Meanchey beside OTDAR MEAN CHEY",
+   "spelling: Prey Veng beside PREY VEAENG",
+   "spelling: Ratanakiri Province beside ROTANAK KIRI",
+   "spelling: Siem Reap beside SIEM REAB",
+   "spelling: Stung Treng beside STUENG TRAENG",
+   "spelling: Svay Rieng beside SVAAY RIENG"
+  ]
+ },
+ "KP": {
+  "read": "",
+  "fault": "Kaesong lies inside North Hwanghae, Rason inside North Hamgyong",
+  "signs": [
+   "spelling: Nampo beside NAMPHO",
+   "spelling: Pyongyang beside PHYEONGYANG"
+  ]
+ },
+ "KR": {
+  "read": "",
+  "signs": [
+   "no region here: 127.8, 34.9"
+  ]
+ },
+ "KW": {
+  "read": "2026-12-29: an island: Failaka, of the Capital Governorate (en.wikipedia.org/wiki/Failaka_Island)",
+  "signs": [
+   "large separate parts: AL ASIMAH",
+   "spelling: Ahmadi beside AL AHMADI",
+   "spelling: Farwaniya beside AL FARWANIYAH",
+   "spelling: Mubarak Al-Kabeer beside MUBARAK AL KABIR"
+  ]
+ },
+ "KZ": {
+  "read": "",
+  "fault": "drawn before 2018: Shymkent lies inside South Kazakhstan, the centres of Abai, Ulytau and Jetisu inside East Kazakhstan, Karaganda and Almaty. Our old maker joined the city of Almaty and the region",
+  "signs": [
+   "parts with a border between them: ALMATY"
+  ],
+  "older": [
+   "15 regions, 20 in ISO 3166-2, not found: Abajskaja oblast’, Ulytauskaja oblast’"
+  ]
+ },
+ "LA": {
+  "read": "",
+  "signs": [
+   "17 regions, 18 in ISO 3166-2, not found: Viangchan, Viangchan",
+   "large separate parts: VIENTIANE",
+   "parts with a border between them: VIENTIANE",
+   "spelling: Attapeu beside ATTAPU",
+   "spelling: Bolikhamsai beside BOLIKHAMXAI",
+   "spelling: Khammouane beside KHAMMOUAN",
+   "spelling: Luang Namtha beside LOUANG NAMTHA",
+   "spelling: Luang Prabang beside LOUANGPHABANG",
+   "spelling: Oudomxay beside OUDOMXAI",
+   "spelling: Phongsaly beside PHONGSALI"
+  ]
+ },
+ "LB": {
+  "read": "",
+  "signs": [
+   "spelling: Aakkâr beside AKKAR"
+  ]
+ },
+ "LC": {
+  "read": "",
+  "signs": [
+   "spelling: Anse la Raya beside ANSE LA RAYE"
+  ]
+ },
+ "LI": {
+  "read": "",
+  "signs": [
+   "large separate parts: BALZERS",
+   "large separate parts: GAMPRIN",
+   "large separate parts: PLANKEN",
+   "large separate parts: SCHAAN",
+   "large separate parts: TRIESENBERG",
+   "large separate parts: VADUZ"
+  ]
+ },
+ "LV": {
+  "read": "",
+  "signs": [
+   "spelling: Jūrmalas beside JURMALA",
+   "spelling: Liepājas beside LIEPAJA"
+  ]
+ },
+ "LY": {
+  "read": "",
+  "signs": [
+   "spelling: Al Jifarah beside AL JAFARAH",
+   "spelling: Benghazi beside BANGHAZI",
+   "spelling: Wadi al Hayaa beside WADI AL HAYAT"
+  ]
+ },
+ "MA": {
+  "read": "",
+  "signs": [
+   "spelling: Dakhla-Oued Ed-Dahab beside DAKHLA-OUED ED-DAHAB (EH)",
+   "spelling: Fez-Meknes beside FES-MEKNES",
+   "spelling: Oriental beside L'ORIENTAL",
+   "spelling: Tangier-Tetouan-Al Hoceima beside TANGER-TETOUAN-AL HOCEIMA"
+  ]
+ },
+ "MC": {
+  "read": "",
+  "signs": [
+   "1 regions, 17 in ISO 3166-2, not found: Fontvieille, Jardin Exotique, La Colle, La Condamine, La Gare, La Source, Larvotto, Malbousquet, Monaco-Ville, Moneghetti, Monte-Carlo, Moulins ..."
+  ]
+ },
+ "MD": {
+  "read": "",
+  "signs": [
+   "large separate parts: CRIULENI",
+   "large separate parts: DUBASARI",
+   "large separate parts: TARACLIA",
+   "large separate parts: TRANSNISTRIA"
+  ]
+ },
+ "ME": {
+  "read": "",
+  "fault": "drawn before Tuzi and Zeta: both lie inside Podgorica",
+  "signs": []
+ },
+ "MH": {
+  "read": "",
+  "signs": [
+   "large separate parts: AILINGLAPLAP",
+   "large separate parts: ARNO",
+   "large separate parts: EBON",
+   "large separate parts: ENEWETAK",
+   "large separate parts: JALUIT",
+   "large separate parts: KILI",
+   "large separate parts: KWAJALEIN",
+   "large separate parts: LIKIEP",
+   "large separate parts: MALOELAP",
+   "large separate parts: MILI",
+   "large separate parts: NAMDRIK",
+   "large separate parts: NAMU",
+   "large separate parts: UTIRIK",
+   "large separate parts: WOTHO",
+   "spelling: Utirik beside UTRIK"
+  ]
+ },
+ "MK": {
+  "read": "",
+  "signs": [
+   "8 regions, 80 in ISO 3166-2, not found: Aerodrom †, Aračinovo, Berovo, Bitola, Bogdanci, Bogovinje, Bosilovo, Brvenica, Butel †, Centar Župa, Centar †, Debar ..."
+  ]
+ },
+ "MM": {
+  "read": "",
+  "fault": "Naypyidaw lies inside Mandalay",
+  "signs": [
+   "large separate parts: MON",
+   "spelling: Tanitharyi beside TANINTHARYI"
+  ]
+ },
+ "MN": {
+  "read": "",
+  "signs": [
+   "spelling: Bayan-Ölgii beside BAYAN-OLGIY",
+   "spelling: Bayankhongor beside BAYANHONGOR",
+   "spelling: Darkhan-Uul beside DARHAN UUL",
+   "spelling: Govi-Altai beside GOVI-ALTAY",
+   "spelling: Hovsgel beside HOVSGOL",
+   "spelling: Khovd beside HOVD",
+   "spelling: Orkhon beside ORHON",
+   "spelling: Sükhbaatar beside SUHBAATAR",
+   "spelling: Zavkhan beside DZAVHAN",
+   "spelling: Övörkhangai beside OVORHANGAY"
+  ]
+ },
+ "MT": {
+  "read": "",
+  "signs": [
+   "large separate parts: GHAJNSIELEM",
+   "no region here: 14.5, 35.9",
+   "spelling: Ghajnsielem beside GAJNSIELEM",
+   "spelling: Gharb beside GARB",
+   "spelling: Ghasri beside GASRI",
+   "spelling: Saint Lawerence beside SAINT LAWRENCE"
+  ]
+ },
+ "MV": {
+  "read": "",
+  "signs": [
+   "large separate parts: ADDU",
+   "large separate parts: GAAFU DHAALU",
+   "large separate parts: HAA ALIF",
+   "large separate parts: HAA DHAALU",
+   "large separate parts: KAAFU",
+   "large separate parts: LAAMU",
+   "large separate parts: NOONU",
+   "large separate parts: SHAVIYANI"
+  ]
+ },
+ "MX": {
+  "read": "2026-12-29: two parts of each state with a gap in the drawing: Villahermosa and Cárdenas lie in Tabasco, Xalapa and Coatzacoalcos in Veracruz (en.wikipedia.org/wiki/Villahermosa, /Cárdenas,_Tabasco, /Xalapa, /Coatzacoalcos)",
+  "signs": [
+   "large separate parts: TABASCO",
+   "large separate parts: VERACRUZ DE IGNACIO DE LA LLAVE"
+  ]
+ },
+ "NA": {
+  "read": "",
+  "signs": [
+   "spelling: Karas beside KHARAS"
+  ]
+ },
+ "NG": {
+  "read": "",
+  "signs": [
+   "spelling: Abuja Federal Capital Territory beside FEDERAL CAPITAL TERRITORY"
+  ]
+ },
+ "NI": {
+  "read": "2026-12-29: a lake: Nicaragua, 8,264 km2 (en.wikipedia.org/wiki/Lake_Nicaragua)",
+  "signs": [
+   "no region here: -85.5, 11.7"
+  ]
+ },
+ "NL": {
+  "read": "2026-12-29: the six that are not drawn are three countries and three special municipalities; the twelve provinces are all there (en.wikipedia.org/wiki/ISO_3166-2:NL)",
+  "signs": [
+   "12 regions, 18 in ISO 3166-2, not found: Aruba, Bonaire, Curaçao, Saba, Sint Eustatius, Sint Maarten"
+  ]
+ },
+ "NO": {
+  "read": "",
+  "signs": [
+   "11 regions, 13 in ISO 3166-2, not found: Jan Mayen (Arctic Region), Svalbard (Arctic Region)",
+   "spelling: Møre og Romsdal beside MORE OG ROMSDAL",
+   "spelling: Trøndelag beside TRONDELAG"
+  ]
+ },
+ "NP": {
+  "read": "",
+  "signs": [
+   "spelling: Sudurpaschim beside SUDURPASHCHIM"
+  ]
+ },
+ "NR": {
+  "read": "",
+  "signs": [
+   "spelling: Baiti beside BAITSI"
+  ]
+ },
+ "NZ": {
+  "read": "",
+  "signs": [
+   "spelling: Manawatu-Wanganui Region beside MANAWATU-WHANGANUI"
+  ]
+ },
+ "OM": {
+  "read": "",
+  "fault": "Al Buraymi lies inside Az Zahirah",
+  "signs": []
+ },
+ "PA": {
+  "read": "2026-12-29: the comarca has two sections; the empty place is the Chiriquí Lagoon; Naso Tjër Di was made in 2020 from Changuinola in Bocas del Toro (en.wikipedia.org/wiki/Emberá-Wounaan_Comarca, /Chiriquí_Lagoon, /Naso_Tjër_Di_Comarca)",
+  "fault": "Naso Tjer Di lies inside Bocas del Toro",
+  "signs": [
+   "large separate parts: COMARCA EMBERA-WOUNAAN",
+   "no region here: -82.0, 9.0"
+  ]
+ },
+ "PE": {
+  "read": "",
+  "signs": [
+   "parts with a border between them: LIMA"
+  ],
+  "older": [
+   "25 regions, 26 in ISO 3166-2, not found: Lima hatun llaqta"
+  ]
+ },
+ "PG": {
+  "read": "",
+  "signs": [
+   "spelling: Northern (Oro) Province beside NORTHERN"
+  ]
+ },
+ "PH": {
+  "read": "",
+  "signs": [
+   "large separate parts: BICOL",
+   "large separate parts: CENTRAL VISAYAS",
+   "large separate parts: EASTERN VISAYAS",
+   "large separate parts: MIMAROPA",
+   "large separate parts: WESTERN VISAYAS"
+  ]
+ },
+ "PS": {
+  "read": "2026-12-29: the sixteen governorates lie in the two regions drawn: eleven in the West Bank, five in the Gaza Strip (en.wikipedia.org/wiki/Governorates_of_Palestine)",
+  "signs": [
+   "2 regions, 16 in ISO 3166-2, not found: Bethlehem, Deir El Balah, Hebron, Jenin, Jericho and Al Aghwar, Jerusalem, Khan Yunis, Nablus, North Gaza, Qalqilya, Rafah, Ramallah ..."
+  ]
+ },
+ "PW": {
+  "read": "",
+  "signs": [
+   "large separate parts: KOROR"
+  ]
+ },
+ "QA": {
+  "read": "",
+  "signs": [
+   "spelling: Al Rayyan beside AR RAYYAN",
+   "spelling: Umm Slal beside UMM SALAL"
+  ]
+ },
+ "RS": {
+  "read": "",
+  "signs": [
+   "spelling: Jablanica District beside JABLANICKI",
+   "spelling: Zlatibor District beside ZLATIBORSKI"
+  ]
+ },
+ "RU": {
+  "read": "",
+  "signs": [
+   "large separate parts: ARKHANGELSK OBLAST",
+   "no region here: 37.3, 65.6",
+   "spelling: Arkhangelsk Oblast beside ARKHANGEL'SKAYA OBLAST'",
+   "spelling: Astrakhan Oblast beside ASTRAKHANSKAYA OBLAST'",
+   "spelling: Belgorod Oblast beside BELGORODSKAYA OBLAST'",
+   "spelling: Bryansk Oblast beside BRYANSKAYA OBLAST'",
+   "spelling: Chelyabinsk Oblast beside CHELYABINSKAYA OBLAST'",
+   "spelling: Chuvashia beside CHUVASH",
+   "spelling: Irkutsk Oblast beside IRKUTSKAYA OBLAST'",
+   "spelling: Khabarovsk Krai beside KHABAROVSKIY, KHABAROVSKIY KRAY",
+   "spelling: Komi Republic beside KOMI, RESPUBLIKA",
+   "spelling: Kostroma Oblast beside KOSTROMSKAYA OBLAST'",
+   "spelling: Krasnodar Krai beside KRASNODARSKIY",
+   "spelling: Krasnoyarsk Krai beside KRASNOYARSK, KRASNOYARSKIY, KRASNOYARSKIY KRAY",
+   "spelling: Kursk Oblast beside KURSKAYA OBLAST'",
+   "spelling: Leningrad oblast beside LENINGRADSKAYA OBLAST'",
+   "spelling: Lipetsk Oblast beside LIPETSKAYA OBLAST'",
+   "spelling: Murmansk Oblast beside MURMANSKAYA OBLAST'",
+   "spelling: Novgorod Oblast beside NOVGORODSKAYA OBLAST'",
+   "spelling: Novosibirsk Oblast beside NOVOSIBIRSKAYA OBLAST'",
+   "spelling: Omsk Oblast beside OMSKAYA OBLAST'",
+   "spelling: Orenburg Oblast beside ORENBURGSKAYA OBLAST'",
+   "spelling: Primorsky Krai beside PRIMORSKIY KRAY",
+   "spelling: Saint Petersburg beside SANKT-PETERBURG, ST. PETERSBURG",
+   "spelling: Sakhalin Oblast beside SAKHALINSKAYA OBLAST'",
+   "spelling: Samara Oblast beside SAMARSKAYA OBLAST'",
+   "spelling: Smolensk Oblast beside SMOLENSKAYA OBLAST'",
+   "spelling: Stavropol Krai beside STAVROPOL'SKIY",
+   "spelling: Sverdlovsk Oblast beside SVERDLOVSKAYA OBLAST'",
+   "spelling: Tomsk Oblast beside TOMSKAYA OBLAST'",
+   "spelling: Ulyanovsk Oblast beside UL'YANOVSKAYA OBLAST'",
+   "spelling: Vladimir Oblast beside VLADIMIRSKAYA OBLAST'",
+   "spelling: Volgograd Oblast beside VOLGOGRADSKAYA OBLAST'",
+   "spelling: Voronezh Oblast beside VORONEZHSKAYA OBLAST'",
+   "spelling: Zabaykalsky Krai beside ZABAYKAL'SKIY KRAY, ZABAYKALSKY"
+  ]
+ },
+ "SA": {
+  "read": "",
+  "signs": [
+   "spelling: Al-Qassim Region beside AL QASIM"
+  ]
+ },
+ "SB": {
+  "read": "",
+  "signs": [
+   "large separate parts: WESTERN"
+  ]
+ },
+ "SC": {
+  "read": "",
+  "signs": [
+   "large separate parts: LA DIGUE A",
+   "large separate parts: MONT FLEUR"
+  ]
+ },
+ "SE": {
+  "read": "",
+  "signs": [
+   "spelling: Blekinge län beside BLEKINGE, BLEKINGE LAN [SE-10]",
+   "spelling: Dalarnas län beside DALARNAS LAN [SE-20]",
+   "spelling: Gotlands län beside GOTLANDS LAN [SE-09]",
+   "spelling: Gävleborgs län beside GAVLEBORGS LAN [SE-21]",
+   "spelling: Hallands län beside HALLANDS LAN [SE-13]",
+   "spelling: Jämtlands län beside JAMTLANDS LAN [SE-23]",
+   "spelling: Jönköpings län beside JONKOPINGS LAN [SE-06]",
+   "spelling: Kalmar län beside KALMAR LAN [SE-08]",
+   "spelling: Kronobergs län beside KRONOBERGS LAN [SE-07]",
+   "spelling: Norrbottens län beside NORRBOTTENS LAN [SE-25]",
+   "spelling: Skåne län beside SKANE LAN [SE-12]",
+   "spelling: Stockholms län beside STOCKHOLMS LAN [SE-01]",
+   "spelling: Södermanlands län beside SODERMANLAND, SODERMANLANDS LAN [SE-04]",
+   "spelling: Uppsala län beside UPPSALA LAN [SE-03]",
+   "spelling: Värmlands län beside VARMLANDS LAN [SE-17]",
+   "spelling: Västerbottens län beside VASTERBOTTEN, VASTERBOTTENS LAN [SE-24]",
+   "spelling: Västernorrlands län beside VASTERNORRLAND, VASTERNORRLANDS LAN [SE-22]",
+   "spelling: Västmanlands län beside VASTMANLAND, VASTMANLANDS LAN [SE-19]",
+   "spelling: Västra Götalands län beside VASTRA GOTALAND, VASTRA GOTALANDS LAN [SE-14]",
+   "spelling: Örebro län beside OREBRO LAN [SE-18]",
+   "spelling: Östergötlands län beside OSTERGOTLAND, OSTERGOTLANDS LAN [SE-05]"
+  ]
+ },
+ "SG": {
+  "read": "",
+  "signs": [
+   "large separate parts: NORTH-EAST"
+  ]
+ },
+ "SI": {
+  "read": "",
+  "signs": [
+   "2 regions, 212 in ISO 3166-2, not found: Ajdovščina, Ankaran, Apače, Beltinci, Benedikt, Bistrica ob Sotli, Bled, Bloke, Bohinj, Borovnica, Bovec, Braslovče ..."
+  ]
+ },
+ "SO": {
+  "read": "",
+  "signs": [
+   "spelling: Banadir beside BANAADIR"
+  ]
+ },
+ "SY": {
+  "read": "",
+  "signs": [
+   "spelling: Al-Hasakeh beside AL HASAKAH",
+   "spelling: Tartous beside TARTUS"
+  ]
+ },
+ "TD": {
+  "read": "",
+  "signs": [
+   "spelling: Bahr el Gazel beside BAHR EL GHAZAL"
+  ]
+ },
+ "TH": {
+  "read": "",
+  "signs": [
+   "77 regions, 78 in ISO 3166-2, not found: Phatthaya"
+  ]
+ },
+ "TL": {
+  "read": "",
+  "signs": [
+   "large separate parts: DILI"
+  ]
+ },
+ "TM": {
+  "read": "",
+  "fault": "Ashgabat lies inside Ahal",
+  "signs": []
+ },
+ "TN": {
+  "read": "",
+  "signs": [
+   "spelling: Ariana beside L'ARIANA",
+   "spelling: Manouba beside LA MANOUBA"
+  ]
+ },
+ "TO": {
+  "read": "",
+  "signs": [
+   "large separate parts: HA'APAI",
+   "large separate parts: NIUAS"
+  ]
+ },
+ "TR": {
+  "read": "2026-12-29: Istanbul on both sides of the strait: Fatih lies in one part, Kadıköy in the other; the empty place is the Sea of Marmara (en.wikipedia.org/wiki/Fatih, /Kadıköy, /Sea_of_Marmara)",
+  "signs": [
+   "large separate parts: ISTANBUL",
+   "no region here: 28.2, 40.7"
+  ]
+ },
+ "TT": {
+  "read": "",
+  "fault": "Arima lies inside Tunapuna-Piarco",
+  "signs": []
+ },
+ "TV": {
+  "read": "",
+  "signs": [
+   "large separate parts: NANUMEA",
+   "large separate parts: NUKULAELAE",
+   "spelling: Nanumanga beside NANUMAGA"
+  ]
+ },
+ "TW": {
+  "read": "",
+  "signs": [
+   "parts with a border between them: CHIAYI",
+   "parts with a border between them: HSINCHU",
+   "parts with a border between them: TAIPEI"
+  ],
+  "fault": "our old maker joined the cities of Hsinchu and Chiayi and the counties around them: one name each"
+ },
+ "TZ": {
+  "read": "",
+  "signs": [
+   "spelling: Zanzibar Urban/West beside ZANZIBAR URBAN"
+  ]
+ },
+ "UA": {
+  "read": "",
+  "signs": [
+   "26 regions, 27 in ISO 3166-2, not found: Avtonomna Respublika Krym, Sumska oblast",
+   "parts with a border between them: KYIV",
+   "spelling: Cherkasy Oblast beside CHERKASKA OBLAST",
+   "spelling: Chernihiv Oblast beside CHERNIHIVSKA OBLAST",
+   "spelling: Chernivtsi Oblast beside CHERNIVETSKA OBLAST",
+   "spelling: Dnipropetrovsk Oblast beside DNIPROPETROVSKA OBLAST",
+   "spelling: Donetsk Oblast beside DONETSKA OBLAST",
+   "spelling: Ivano-Frankivsk Oblast beside IVANO-FRANKIVSKA OBLAST",
+   "spelling: Kharkiv Oblast beside KHARKIVSKA OBLAST",
+   "spelling: Kherson Oblast beside KHERSONSKA OBLAST",
+   "spelling: Khmelnytskyi Oblast beside KHMELNYTSKA OBLAST",
+   "spelling: Kirovohrad Oblast beside KIROVOHRADSKA OBLAST",
+   "spelling: Luhansk Oblast beside LUHANSKA OBLAST",
+   "spelling: Lviv Oblast beside LVIVSKA OBLAST",
+   "spelling: Mykolaiv Oblast beside MYKOLAIVSKA OBLAST",
+   "spelling: Odessa Oblast beside ODESKA OBLAST",
+   "spelling: Poltava Oblast beside POLTAVSKA OBLAST",
+   "spelling: Rivne Oblast beside RIVNENSKA OBLAST",
+   "spelling: Ternopil Oblast beside TERNOPILSKA OBLAST",
+   "spelling: Vinnytsia Oblast beside VINNYTSKA OBLAST",
+   "spelling: Volyn Oblast beside VOLYNSKA OBLAST",
+   "spelling: Zakarpattia Oblast beside ZAKARPATSKA OBLAST",
+   "spelling: Zaporizhia Oblast beside ZAPORIZKA OBLAST",
+   "spelling: Zhytomyr Oblast beside ZHYTOMYRSKA OBLAST"
+  ]
+ },
+ "US": {
+  "read": "2026-12-29: the islands that are not drawn have no permanent residents; the Virgin Islands are drawn under their full name; Michigan has two parts: Marquette lies in the upper, Lansing in the lower (en.wikipedia.org/wiki/United_States_Minor_Outlying_Islands, /Marquette,_Michigan, /Lansing,_Michigan)",
+  "signs": [
+   "56 regions, 57 in ISO 3166-2, not found: United States Minor Outlying Islands, Virgin Islands, U.S.",
+   "large separate parts: MICHIGAN"
+  ]
+ },
+ "UZ": {
+  "read": "",
+  "fault": "our old maker joined the city of Tashkent and the region: one name",
+  "signs": [
+   "large separate parts: XORAZM",
+   "parts with a border between them: TASHKENT",
+   "spelling: Andijan Region beside ANDIJON"
+  ]
+ },
+ "VC": {
+  "read": "",
+  "signs": [
+   "large separate parts: GRENADINES"
+  ]
+ },
+ "VE": {
+  "read": "",
+  "signs": [
+   "no region here: -71.5, 9.7"
+  ]
+ },
+ "VU": {
+  "read": "",
+  "signs": [
+   "large separate parts: MALAMPA",
+   "large separate parts: PENAMA",
+   "large separate parts: SHEFA",
+   "large separate parts: TAFEA",
+   "large separate parts: TORBA"
+  ]
+ },
+ "WS": {
+  "read": "",
+  "signs": [
+   "large separate parts: SATUPA'ITEA",
+   "spelling: Fa'asaleleage beside FA'ASALELEAGA"
+  ]
+ },
+ "YE": {
+  "read": "",
+  "signs": [
+   "spelling: Hadhramaut beside HADRAMAWT",
+   "spelling: Sanʿaʾ beside SANAA"
+  ]
+ },
+ "ZA": {
+  "read": "2026-12-29: the empty place is Lesotho, surrounded by South Africa (en.wikipedia.org/wiki/Lesotho)",
+  "signs": [
+   "no region here: 28.3, -29.6"
+  ]
+ }
+}

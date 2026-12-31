@@ -16,6 +16,8 @@ the answer's length):
   string (connector_net.parse refuses a user name or password, not a query); that address is also written into
   audit entries (connectors.py), and audit rows carry text an outsider can steer (a browser string, a name tried at
   sign-in), so a token put in an address is kept out of any compressed answer;
+* every answer of LG Activity (/api/activity and below): it carries what visitors sent, beside what this server knows of them;
+* every answer of the incident assessment (/api/incident and below): audit entries and visitors' addresses;
 * answers to POST, PUT, PATCH, DELETE (the one-time grants and passes are handed out there: stepup.py, connectors.py);
 * streamed answers (a generator), downloads (Content-Disposition: attachment, sent byte for byte as listed), an answer
   already encoded or marked no-transform, any status but 200 (a 304 of a static file only gets its tag and Vary; a
@@ -58,7 +60,7 @@ LEVEL = 6
 STATIC_TEXT = (".css", ".js", ".svg", ".json", ".geojson", ".txt", ".map")
 JSON_TYPES = ("application/json",)
 NEVER_PATHS = ("/api/me", "/api/admin/audit")   # the form token; the administrator's audit log (audit rows)
-NEVER_PREFIXES = ("/api/connectors", "/api/audit")   # an address typed by an administrator, audit rows (see above)
+NEVER_PREFIXES = ("/api/connectors", "/api/audit", "/api/activity", "/api/incident")   # an address typed by an administrator, audit rows, visitors' requests (see above)
 FRONT_HEADER = "X-LG-Front-Encode"
 GZIP_SUFFIX = "-gzip"
 GZIP_SENT = "lg.compress.gzip_tag"     # environ: the browser's If-None-Match had a "-gzip" tag

@@ -11,6 +11,8 @@
 4. Restarting the service (POST /api/admin/config/restart) is a settings change: refused without a fresh check,
    allowed within the window after one.
 5. Static: every rule's grant is stored with the body fingerprint (stepup.py keeps the "body" key in each grant).
+6. The audit log names the account in every entry of the two changes that carry it in their body: asked, refused, passed,
+   used. A name that is no account's gets a fixed word, never what was typed.
 In-process on a temporary copy of the platform; nothing is written outside a temporary folder; no database, no network.
 Run: .venv/bin/python tests/check_stepup_grant_body.py"""
 import base64
@@ -140,9 +142,9 @@ def confirm(c, csrf, method, path, name=None):
 
 
 ad, ad_csrf, ad_key = client(ADMIN)
-PATH = f"/api/admin/users/{OTHER}"
-BODY_A = {"role": "analyst", "status": "active"}
-BODY_B = {"role": "admin", "status": "active"}
+PATH = "/api/admin/users/change"
+BODY_A = {"name": OTHER, "role": "analyst", "status": "active"}
+BODY_B = {"name": OTHER, "role": "admin", "status": "active"}
 
 print("== 1. a grant covers the body it was asked for")
 r = call(ad, ad_csrf, "POST", PATH, BODY_A)
@@ -172,6 +174,54 @@ call(ad, ad_csrf, "POST", PATH, BODY_A)
 st, g = confirm(ad, ad_csrf, "POST", PATH)
 r = call(ad, ad_csrf, "POST", PATH + "?x=1", BODY_A, {"X-LG-Stepup": g.get("grant", "")})
 ok("the same body with another query string: asked again", asked(r)[0], r.status_code)
+
+# the account stands in the body, not in the address: the check for one account must not cover another
+for path in (PATH, "/api/admin/users/passkeys/reset"):
+    call(ad, ad_csrf, "POST", path, {"name": OTHER, "action": "kick"})
+    st, g = confirm(ad, ad_csrf, "POST", path)
+    r = call(ad, ad_csrf, "POST", path, {"name": ADMIN, "action": "kick"}, {"X-LG-Stepup": g.get("grant", "")})
+    ok(f"{path}: the check for one account does not cover another", st == 200 and bool(g.get("grant")) and asked(r)[0], (st, r.status_code))
+
+# ...and the audit log names it in each entry, as before the name left the address, also when nothing is confirmed
+def entries_of(path, body, wrong=False, scripted=False):
+    """[(event, target)] of one try: asked, then a wrong code or a right one and the change sent with its grant."""
+    AUDIT.clear()
+    if scripted:
+        stepup.SCRIPTED_LOG_SECONDS = 0                # else one entry a minute
+        call(ad, ad_csrf, "POST", path, body, {"X-LG-Scripted": "1"})
+        return [(e, k.get("target", "")) for e, k in AUDIT if e == "scripted_click"]
+    call(ad, ad_csrf, "POST", path, body)
+    if wrong:
+        call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": "not-a-code", "method": "POST", "path": path})
+        throttle.fail.clear()
+    else:
+        _, given = confirm(ad, ad_csrf, "POST", path)
+        call(ad, ad_csrf, "POST", path, body, {"X-LG-Stepup": given.get("grant", "")})
+    return [(e, k.get("target", "")) for e, k in AUDIT if e.startswith("stepup_")]
+
+
+def not_named(got, events, target):
+    """What is wrong with these entries: an event missing, or one that does not name the target."""
+    return [e for e in events if e not in [x for x, _ in got]] + [e for e, t in got if t != target]
+
+
+TYPED = "lg-test-typed-by-mistake"
+PASSED, REFUSED = ("stepup_asked", "stepup_ok", "stepup_used"), ("stepup_asked", "stepup_failed")
+# an account each change stops at after the check, so nothing is changed: an unknown action, one's own passkeys
+for path, shown, account in ((PATH, "/api/admin/users/{}", OTHER), ("/api/admin/users/passkeys/reset", "/api/admin/users/{}/passkeys/reset", ADMIN)):
+    for what, name, word in (("an account", account, account), ("a name that is no account's", TYPED, stepup.NO_ACCOUNT),
+                             ("a list as the name", [TYPED], stepup.NO_ACCOUNT), ("no name", None, stepup.NO_ACCOUNT)):
+        body, target = {"name": name, "action": "made-up"}, shown.format(word)
+        got = entries_of(path, body)
+        ok(f"{path}, {what}: asked, passed and used, each entry names it in the words of before", not not_named(got, PASSED, target), got)
+        ok("...the first one is written when it is asked, so also when nobody confirms", got[:1] == [("stepup_asked", target)], got)
+        got = entries_of(path, body, wrong=True)
+        ok("...a wrong code: the refusal names it too", not not_named(got, REFUSED, target), got)
+        got = entries_of(path, body, scripted=True)
+        ok("...a script's click: the refusal names it too", got == [("scripted_click", target)], got)
+        ok("...nothing typed is in the log", TYPED not in repr(AUDIT), AUDIT)
+ok("planted: an entry without the account is found, and one that is missing",
+   not_named([("stepup_asked", PATH), ("stepup_ok", "/api/admin/users/x")], PASSED, "/api/admin/users/x") == ["stepup_used", "stepup_asked"])
 
 CERT_PATH = "/api/pipeline/mail-certificate"      # accepting the mail server's expired certificate: that one only
 CERT_A, CERT_B = {"sha256": "ab12" * 16, "serial": ""}, {"sha256": "cd34" * 16, "serial": ""}

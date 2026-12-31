@@ -2,7 +2,8 @@
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Looking Glass · the name cards (what an infection / category is, from the researchers' definitions, Malpedia, MISP
    Galaxy and MITRE ATT&CK), shared by the map's analysis window (app.js) and an analyst's pattern in the analysis
-   window (pattern-table.js, Unusual activity; lgolink3d). Moved from app.js unchanged: window.LGMp. Text as text. */
+   window (pattern-table.js, Unusual activity; lgolink3d). Moved from app.js unchanged: window.LGMp. Text as text.
+   httpUrl() and extLink() are every page's: LG Activity, its reports and Settings load this file for them. */
 (() => {
   "use strict";
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };

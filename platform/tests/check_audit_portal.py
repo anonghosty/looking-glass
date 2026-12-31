@@ -37,6 +37,7 @@ H = {"User-Agent": UA}
 try:
     print("The permission")
     ok("'audit' is described as the Audit portal", auth.PERMS["audit"].startswith("The Audit portal"), auth.PERMS["audit"])
+    ok("...and names LG Activity, which it opens too", "LG Activity" in auth.PERMS["audit"] and "/activity" in auth.AUDIT_PATHS, auth.PERMS["audit"])
     print("An audit-only role")
     r = c.get("/audit", headers=H)
     page = r.get_data(as_text=True)

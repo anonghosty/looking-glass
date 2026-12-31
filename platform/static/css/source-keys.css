@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* Settings → Keys (source-keys.js): the cards of the tab */
+.kx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; margin: 14px 0 20px; }
+.kx-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255, 255, 255, .015); min-width: 0; overflow-wrap: anywhere; }
+.kx-card > :is(h3, p), .kx-acts > p { margin: 0; } .kx-card .muted { font-size: 12.5px; }
+.kx-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 13px; } .kx-row > span { color: var(--muted); }
+.kx-row > .ok { color: #3dd68c; } .kx-row > .no { color: #f5b54a; }
+.kx-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; } .kx-acts > button { flex: 1 1 120px; }
+.kx-only { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; font-size: 13px; } .kx-only dt { color: var(--muted); } .kx-only dd { margin: 0; }
+
+/* the window for a key: what is inside it. The window itself: app.css, "pop-ups" */
+.kx-rest { display: grid; gap: 10px; } .kx-rest p { margin: 0; } .kx-rest input { width: 100%; box-sizing: border-box; }
+.kx-out:empty { display: none; }
+.kx-step { display: flex; gap: 8px; margin: 0 0 6px; font-size: 13.5px; } .kx-step > i { flex: none; font-style: normal; } .kx-step.ok > i { color: #3dd68c; } .kx-step.bad > i { color: #ff8b8e; }
+.kx-step.run > i { width: 12px; height: 12px; margin-top: 3px; box-sizing: border-box; border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: kxTurn 1s linear infinite; }
+@keyframes kxTurn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .kx-step.run > i { animation: none; } }

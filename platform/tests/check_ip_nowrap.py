@@ -10,6 +10,7 @@ Page files are read from the held copies ($LG_HELD_DIR/<name>.new) when there is
 3. app.js and services.js: the drill tables mark ip / dst / first / last and numbers "nw"; domains, intervals and
    ports keep wrapping; the top-hosts tables mark the IP, the count and the times "nw"; no IP cell is plain "mono".
 4. The other host tables keep their own rule: Abused or Compromised (.it-table td.c-ip) and the advisory (.av-ips).
+5. combos.css: a code in the Combinations page's help (LG-C-...) stays on one line.
 Run: .venv/bin/python tests/check_ip_nowrap.py"""
 import os
 import re
@@ -90,6 +91,10 @@ ok("intelligence.css: .it-table td.c-ip nowrap",
    any("nowrap" in b for _, b in rules(page("intelligence.css"), ".it-table td.c-ip")))
 ok("advisory.css: .av-ips td:nth-child(1) (the IP column) nowrap",
    any("nowrap" in b for _, b in rules(page("advisory.css"), ".av-ips td:nth-child(1)")))
+
+print("5. the codes in the Combinations page's help")
+ok("combos.css: .cb-hero code nowrap: a code never breaks after \"LG-\"",
+   any(re.search(r"white-space:\s*nowrap", b) for _, b in rules(page("combos.css"), ".cb-hero code")))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed")
 sys.exit(1 if fails else 0)

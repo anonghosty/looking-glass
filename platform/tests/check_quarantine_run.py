@@ -185,6 +185,26 @@ try:
     os.remove(os.path.join(tmp, "twin_other_name.py"))
     with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
         json.dump({"decided": dec}, fh)
+    print("== .env.*: left where it is, whatever is marked")
+    envs = (".env.swp", ".env.before-install-1", "deploy/.env.swp", "deploy/.env.local", "..env.swp")
+    for f in envs:
+        with open(os.path.join(plat, f), "w") as fh:
+            fh.write("a made-up line of the file\n")
+    os.chmod(os.path.join(plat, ".env.swp"), 0o755)           # an executable one stays too
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump({"decided": {f"platform/{f}": {"sha256": sha(os.path.join(plat, f)), "kind": "unknown"} for f in envs}}, fh)
+    for how in (("--dry-run",), ()):
+        r = run(*how)
+        ok(f"{'a dry run' if how else 'the run'}: none is moved, each is named, no line of one is shown",
+           r.returncode == 2 and all(os.path.isfile(os.path.join(plat, f)) and f"Not moved: platform/{f} can hold passwords" in r.stdout for f in envs)
+           and "ould move: platform" not in r.stdout and "made-up line" not in r.stdout, r.stdout + r.stderr)
+    r = subprocess.run([sys.executable, "-B", os.path.join(plat, "deploy", "verify_install.py"), "--folder", plat, "--part", "platform",
+                        "--quarantine", "deploy/.env.local"], capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+    ok("...nor by verify_install.py --quarantine", r.returncode == 2 and "can hold passwords" in r.stdout and os.path.isfile(os.path.join(plat, "deploy", ".env.local")), r.stdout + r.stderr)
+    for f in envs:
+        os.remove(os.path.join(plat, f))
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump({"decided": dec}, fh)
     print("== without an ADDED list")
     os.remove(os.path.join(tmp, "live_edits", "ADDED"))
     r = run("--dry-run")

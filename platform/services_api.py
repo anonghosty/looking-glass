@@ -72,6 +72,7 @@ import facets as _facets  # noqa: E402  (drop-down counts that follow the other 
 import counting_keys as _ck  # noqa: E402  (one rule for regions and networks on every page: count audit round 2)
 import filesig  # noqa: E402
 import svc_onepass as _onepass  # noqa: E402  (the analysis's one pass over the records, svcwarm 2026-12-10)
+from schedule import note_row  # noqa: E402
 from shares import count, pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
 
 import privacy as _privacy  # noqa: E402  (free_text, kept_value: what a masked viewer gets of a record's text)
@@ -87,6 +88,25 @@ DEVICE_SVC = {"vendor": "device_vendor", "device_type": "device_type", "product"
 # the request parameters that can change an answer: the filters and the view's own. Cache keys are built from these
 # only, so a parameter nothing reads (&x=random) cannot make every request a new cache entry (external review, 2026-11-12)
 KEY_PARAMS = frozenset(FILTER_KEYS) | {"cross", "multi", "time", "metric", "kind", "from", "to", "limit", "latest", "all", "id"}
+
+
+def hosts_in(ips):
+    """How many hosts these are: the records without an address stand under one empty one, which is no host."""
+    return sum(1 for ip in ips if ip)
+
+
+def several(ips, by):
+    """The hosts among these with more than one of what the whole day says of a host (its issues, its reports). The records
+    without an address are many devices, not one host with all of it: never among them, in a figure, a list or a filter."""
+    return [ip for ip in ips if ip and len(by.get(ip, ())) > 1]
+
+
+def issues_elsewhere(here, on_day, hosts):
+    """The sentence after "N hosts have a concrete issue in these records" when more of the same hosts have one in the
+    day's other records, as management.exposed_text says it; "" when there are no more. on_day: over all of the day's records."""
+    if on_day <= here:
+        return ""
+    return f" {count(on_day, 'host')} of this selection ({pct(on_day / max(1, hosts))}) {'has' if on_day == 1 else 'have'} one in all of the day's records."
 
 
 def cache_args(args, drop=()):
@@ -292,11 +312,9 @@ def register(app, ctx):
         if ips is None:
             ips = {e["ip"] for e in day.events if matches(e, seed_flt)}
             if multi:
-                hi = day_host_issues(day)
-                ips = {ip for ip in ips if len(hi.get(ip, ())) > 1}
+                ips = set(several(ips, day_host_issues(day)))
             if cross:
-                hr = day_host_reports(day)
-                ips = {ip for ip in ips if len(hr.get(ip, ())) > 1}
+                ips = set(several(ips, day_host_reports(day)))
             if len(scope_cache) > 64:
                 scope_cache.clear()
             scope_cache[key] = ips
@@ -644,7 +662,8 @@ def register(app, ctx):
             done, total, hosts = hi, len(day.events), None
             # the next record after the replay position, so an empty stream can say when something will appear
             nxt = day.events[hi] if hi < len(day.events) else None
-        return jsonify(replayed=done, total=total, day=day.start.date().isoformat(), next_at=iso_t(nxt["_t"]) if nxt else None, hosts=hosts)
+        return jsonify(replayed=done, total=total, day=day.start.date().isoformat(), next_at=iso_t(nxt["_t"]) if nxt else None, hosts=hosts,
+                       awaited=schedule.awaited(day.start))
 
     @app.route("/api/svc/stats")
     def svc_stats():
@@ -670,8 +689,8 @@ def register(app, ctx):
                                 load_notes=notes,
                                 reports_monitored=len(registry.items), quarters=quarters(evs, day),
                                 hours_by_family=hours_by_family(evs, day), severity=severity_rows(evs, demo),
-                                cross_report_hosts=sum(1 for ip in sel if len(day_reports.get(ip, ())) > 1),
-                                multi_issue_hosts=sum(1 for ip in sel if len(day_host_issues(day).get(ip, ())) > 1),
+                                cross_report_hosts=len(several(sel, day_reports)),
+                                multi_issue_hosts=len(several(sel, day_host_issues(day))),
                                 breakdowns=b), meta)
 
     # masked and unmasked viewers each keep their own lists (review 2026-11-13); worked out once for everyone asking at
@@ -708,7 +727,7 @@ def register(app, ctx):
         key = (day_key(day), viewer_key(demo), ctx["country_name"](), asns.mtime, registry.version, region_version(),
                cache_args(request.args))
         b, filtered = facets_cache.get(key, lambda: facet_counts(day, request.args, demo))
-        return jsonify(day=day.start.date().isoformat(), total=len(day.events), facets=b, filtered=filtered,
+        return jsonify(day=day.start.date().isoformat(), total=len(day.events), facets=b, filtered=filtered, awaited=schedule.awaited(day.start),
                        reports=[{"name": s["name"], "label": s["label"], "family": s["family"],
                                  "rows": day.per_source.get(s["name"], 0), "warnings": s["diagnostic"]["warnings"]}
                                 for s in sorted(registry.items, key=lambda s: (-day.per_source.get(s["name"], 0), s["label"]))],
@@ -734,7 +753,7 @@ def register(app, ctx):
         out = view_cache.get(view_key("insight", args, demo), lambda: svc_insight_core(args, demo))
         # the one per-request field: the replay moment it was asked at (the rest depends on the day and selection only)
         saw((r.get("ref") for r in out.get("host_rows") or ()), demo)
-        return jsonify(dict(out, as_of=iso(parse_iso(args.get("at"), replay_now()))))
+        return jsonify(dict(out, as_of=iso(parse_iso(args.get("at"), replay_now())), awaited=schedule.awaited(out["day"])))
 
     def svc_insight_core(args, demo, onepass=True):
         """onepass (the default, svcwarm 2026-12-10): the figures, the selection's hosts and every list's counts from
@@ -750,8 +769,10 @@ def register(app, ctx):
             k = kpis(evs)
             sel, day_reports = host_profile(evs, day.events)
         day_issues = day_host_issues(day)
-        multi_issue = sum(1 for ip in sel if len(day_issues.get(ip, ())) > 1)
-        cross = sum(1 for ip in sel if len(day_reports.get(ip, ())) > 1)
+        multi_issue = len(several(sel, day_issues))
+        cross = len(several(sel, day_reports))
+        here = " in these records" if len(evs) < len(day.events) else ""
+        more = issues_elsewhere(k["vulnerable_hosts"], sum(1 for ip in sel if ip and day_issues.get(ip)), k["hosts"])
         b = breakdowns_onepass(t, evs, demo, 10, meta) if onepass else breakdowns(evs, demo, 10, meta)
         tot = max(1, len(evs))
         for rows in b.values():
@@ -766,8 +787,10 @@ def register(app, ctx):
             if k["vulnerable_hosts"]:
                 ti = b["issue"][0] if b["issue"] else None
                 f.append(f"{n_(k['vulnerable_hosts'], 'host')} ({pct(k['vulnerable_hosts'] / max(1, k['hosts']))}) "
-                         + ("has" if k["vulnerable_hosts"] == 1 else "have") + " a concrete issue"
-                         + (f"; the most common is {ti['label']} ({n_(ti['hosts'], 'host')})." if ti else "."))
+                         + ("has" if k["vulnerable_hosts"] == 1 else "have") + f" a concrete issue{here}"
+                         + (f"; the most common is {ti['label']} ({n_(ti['hosts'], 'host')})." if ti else ".") + more)
+            elif more:
+                f.append("No host has a concrete issue in these records." + more)
             if multi_issue:
                 f.append(f"{n_(multi_issue, 'host')} " + ("carries" if multi_issue == 1 else "carry")
                          + " more than one issue across their reports of the day: follow these up first.")
@@ -806,10 +829,10 @@ def register(app, ctx):
         if args.get("metric", "hosts") not in DRILL_METRICS:
             return jsonify(error="unknown metric"), 400
         if args.get("all") == "1":                         # the whole list (a download): worked out, not kept
-            return jsonify(svc_drill_core(args, demo))
+            return jsonify(dict(svc_drill_core(args, demo), awaited=schedule.awaited(day_for(args.get("at")).start)))
         out = view_cache.get(view_key("drill", args, demo), lambda: svc_drill_core(args, demo))
         saw((r.get("ref") for r in out.get("rows", ())), demo, day_for(args.get("at")))
-        return jsonify(out)
+        return jsonify(dict(out, awaited=schedule.awaited(day_for(args.get("at")).start)))
 
     DRILL_METRICS = ("hosts", "events", "vulnerable", "multi", "cross", "issues", "services", "networks", "regions", "share")
 
@@ -875,21 +898,24 @@ def register(app, ctx):
                        columns=cols(("name", title.split(" ")[0] if not extra else extra), ("events", "Records"), ("hosts", "Hosts"),
                                     ("critical", "Critical"), ("share", "Share"), ("services", "Services"), ("issues", "Issues")))
 
-        n = len(sel)
+        n = hosts_in(sel)            # the sentences count hosts; the lists of all hosts and of those with issues keep the records without an address
         if metric in ("hosts", "events"):
             hosts_list(list(sel), "Hosts, ranked for follow-up",
                        f"{count(n, 'host')}. Hosts with several issues, critical records or several reports come first.")
         elif metric == "vulnerable":
             ips = [ip for ip, h in sel.items() if h["issues"]]
-            hosts_list(ips, "Hosts with issues", f"{count(len(ips), 'host')} {'has' if len(ips) == 1 else 'have'} a concrete issue (CVE, weak encryption, expired certificate, admin panel, implant or compromise).",
-                       "No host in this selection has an issue.")
+            here = " in these records" if len(evs) < len(day.events) else ""
+            k = hosts_in(ips)
+            more = issues_elsewhere(k, sum(1 for ip in sel if ip and day_issues.get(ip)), n)
+            hosts_list(ips, "Hosts with issues", f"{count(k, 'host')} {'has' if k == 1 else 'have'} a concrete issue (CVE, weak encryption, expired certificate, admin panel, implant or compromise){here}.{more}",
+                       f"No host has a concrete issue in these records.{more}" if more else "No host in this selection has an issue.")
         elif metric == "multi":
-            ips = [ip for ip in sel if len(day_issues.get(ip, ())) > 1]
+            ips = several(sel, day_issues)
             hosts_list(ips, "Hosts with multiple issues", f"{count(len(ips), 'host')} {'carries' if len(ips) == 1 else 'carry'} more than one issue across all their reports of the day. These have the largest attack surface. "
                        "Filter the view shows these hosts with all their reports.",
                        "No host in this selection has more than one issue, in any of its reports.", wide=True)
         elif metric == "cross":
-            ips = [ip for ip in sel if len(day_reports.get(ip, ())) > 1]
+            ips = several(sel, day_reports)
             hosts_list(ips, "Hosts in several reports", f"{count(len(ips), 'host')} {'appears' if len(ips) == 1 else 'appear'} in more than one Shadowserver report on the same day, for example an exposed admin panel and an old SSH server. "
                        "Filter the view shows these hosts with all their reports.",
                        "None of these hosts appear in another report.", wide=True)
@@ -913,7 +939,8 @@ def register(app, ctx):
         """Regions heatmap (country from Settings): records, hosts and what makes up each region (active filters)."""
         demo = is_demo()
         args = request.args
-        return jsonify(view_cache.get(view_key("regions", args, demo), lambda: svc_regions_core(args, demo)))
+        out = view_cache.get(view_key("regions", args, demo), lambda: svc_regions_core(args, demo))
+        return jsonify(dict(out, awaited=schedule.awaited(out["day"])))
 
     def svc_regions_core(args, demo):
         day, evs, _ = selection(args)
@@ -952,6 +979,8 @@ def register(app, ctx):
         for r in rows:
             w.writerow([r["ip"], r["events"], r["severity"], "; ".join(r["issues"]), "; ".join(r["services"]), "; ".join(r["ports"]),
                         r["city"], r["network"], r["vendor"], r["product"], r["first"], r["last"]])
+        if awaited := schedule.awaited(day.start):
+            w.writerow(note_row(awaited, bool(rows), 12))
         return Response(buf.getvalue(), mimetype="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="services-hosts-{day.start.date()}.csv"'})
 
@@ -967,7 +996,8 @@ def register(app, ctx):
                          "def": info.get("def", ""), "why": info.get("why", ""), "url": info.get("url", ""),
                          "ipv6": info.get("ipv6", False), "rows": day.per_source.get(s["name"], 0) if day else 0,
                          "supported": s in registry.items, "fields": s.get("fields", [])})
-        return jsonify(reports=reps, families=[{"name": f, "def": d} for _, f, d in FAMILIES])
+        return jsonify(reports=reps, families=[{"name": f, "def": d} for _, f, d in FAMILIES],
+                       awaited=schedule.awaited(store.day_start(replay_now())))
 
     @app.route("/api/svc/diagnostics")
     def svc_diagnostics():

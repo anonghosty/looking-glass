@@ -130,6 +130,7 @@ its last day no e-mail is read until it is renewed; the reports wait in the mail
 Only when that cannot wait, and not recommended: **Settings → Workers → The mail server's certificate**. Compare the
 fingerprint there with whoever runs the server, type the serial number if you have it, and verify with your passkey or code.
 During installation: **Continue anyway** (answers file: `SKIP_FAILED_CHECKS=yes`, for every failed check), then that card.
+A re-run by answers file with `KEEP_DB_ENV=no` goes on by itself when only the date is wrong, and says so.
 After you change `IMAP_SERVER`, the old server's result can show for up to 26 hours, until a run reaches the new one.
 
 **Look the certificate up yourself:**

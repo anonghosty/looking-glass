@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """tools/analyze_services.py writes nothing into the code folder (review 2026-12-15: it wrote services_fields.json
-beside itself); its JSON goes only to the file --out names. Run on a copy of the tool in a throwaway folder, with
+beside itself); its JSON goes only to the file --out names. The collections that are no
+report (lg_*, system.*) are not listed. Run on a copy of the tool in a throwaway folder, with
 stand-ins for pymongo and dotenv (no database is reached). Run: .venv/bin/python tests/check_analyze_services.py"""
 import json
 import os
@@ -24,7 +25,7 @@ class _Coll:
     def list_indexes(self): return [{"key": {"filename": 1}}]
     def count_documents(self, q): return 5
 class _DB:
-    def list_collection_names(self): return ["scan_example"]
+    def list_collection_names(self): return ["lg_load_stamps", "scan_example", "system.views"]
     def __getitem__(self, name): return _Coll()
 class MongoClient:
     def __init__(self, *a, **k): pass

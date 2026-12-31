@@ -102,7 +102,7 @@ for f in sorted(os.listdir(JDIR)):
         near = "\n".join(lines[max(0, i - 6):i + 1])
         if "LGLoader" in near:                         # LGLoader.go(…) with the plain switch only as its fallback
             continue
-        if "u.toString()" in ln or "/audit" in ln:   # the address's own query (display.js); a moved tab's redirect
+        if "u.toString()" in ln or "/audit" in ln or 'location.replace("/activity#locked")' in ln:   # the address's own query (display.js); a moved tab's redirect
             continue
         bad.append(f"{f}:{i + 1}: {ln.strip()[:120]}")
 ok("every page switch in a script goes through LGLoader.go (a plain switch only as its fallback)", not bad, bad)

@@ -16,14 +16,22 @@ check_attack_mergeout_parity.py # advisory page = PDF, ATT&CK boxes
 check_copy_fail_closed.py       # copy buttons fail closed
 check_welcome_next.py           # welcome page's next path
 check_loader_retry.py           # loader.js retries
+check_page_back.py              # the Back button's script
 check_failures_said.py          # failed reads and actions are said
+check_report_page_steps.py      # the report pages and cases: what a press does while a step runs
 check_services_withchosen.py    # services filter menus
 check_device_note.py            # the device note on pages and PDFs
 check_findings_ui.py            # Findings page wording
+check_activity_profile_page.py  # LG Activity's profiles, data sources, locks and abuse protection
 
 # real browsers and rendered PDFs (Playwright with Chromium, pypdfium2)
 browser_checks.py               # every page, every role, in Chromium
 check_logo_tool.py              # the logo tool, in Chromium
+check_audit_known_browser.py    # the damaged lines of the audit log on the Audit portal, in Chromium
+check_page_back_browser.py      # the Back button, in Chromium
+check_glossary_button_browser.py  # the Glossary button and its window, in Chromium
+check_session_use_browser.py    # what is use of the session, and what is left when it has ended, in Chromium
+check_signin_page_browser.py    # which page opens after signing in, a sign-up to its last step, the Executive view in a review's frame, in Chromium
 check_bell_motion_browser.py    # the bell's motion, in Chromium
 check_menu_motion_browser.py    # drop-downs and the header menu closing, in Chromium
 check_scrollbar_gutter_browser.py  # the header not shifting with the scrollbar, in Chromium
@@ -33,8 +41,15 @@ check_narrow_pages_browser.py   # every page filled with made-up answers at thre
 check_arrive_holds.py           # the map and the Executive keep the loading screen until their first content, in Chromium
 check_arrive_logo_loop.py       # the loading screens' logo keeps moving until it lifts, in Chromium
 check_escape_layers_browser.py  # one Escape closes one layer, in Chromium
+check_popups_browser.py         # every pop-up at three widths, in Chromium
 check_hand_click_browser.py     # a script's click told apart from a person's, in Chromium
 check_outside_text_browser.py   # the page policy and outside text, in Chromium
+check_source_keys_browser.py    # Settings, Keys and its window, in Chromium
+check_incident_browser.py       # Incident assessment at three widths, in Chromium
+check_activity_page_browser.py  # LG Activity's page, in Chromium
+check_activity_profile_browser.py  # LG Activity's profiles, data sources and locks, in Chromium
+check_visitor_report_pages_browser.py  # the pages of an activity report, in Chromium
+check_visitor_report_pdf.py     # the PDF of an activity report, its text read back (pypdfium2)
 check_code_check_browser.py     # what "Check now" on the Code check card shows, in Chromium
 check_tour_walk_moment.py       # the browser check's tour walk counts what the tour lists, in Chromium
 pdf_pages_check.py              # every PDF page rendered

@@ -31,6 +31,7 @@ from flask import g, jsonify
 import across_tally
 import much_viewed
 import report_day
+from schedule import never_awaited
 from combos import asks_calls, calls_of_day
 
 SYSTEM_USER = "looking-glass"
@@ -85,7 +86,7 @@ def install(app, ctx):
     """ctx: findings (Findings), book (combination codes), acodes, labels(), svc_matcher(entry, day), comms_matcher(entry),
     stores {"comms","services"}, replay_now(), network(asn), has_perm(p), logger."""
     F, book, hp = ctx["findings"], ctx["book"], ctx["has_perm"]
-    log = ctx.get("logger")
+    log, awaited = ctx.get("logger"), ctx.get("awaited") or never_awaited
     cache, lock = {}, threading.Lock()                # fid -> {"key", "at", "result"}
     work, queued = queue.Queue(), set()
 
@@ -166,6 +167,9 @@ def install(app, ctx):
         if s["days"] and s["days"][-1] >= latest:
             out.update(again=None, again_ips=[])        # reported in the latest report itself: nothing to compare yet
             return out
+        if awaited(latest):
+            out.update(state="awaited", awaited=latest)     # its reports are not in: no "0 again" counted from it
+            return out
         try:
             now, latest = latest_hosts(s)
         except NotLoaded as exc:
@@ -178,7 +182,7 @@ def install(app, ctx):
     def key_of(x):
         # version: the latest day's rows per report, so a report that comes in later is counted too
         copies = [d for st in ctx["stores"].values() for d in report_day.select(list(st.days.values()), None, ctx["replay_now"])]
-        return (x["history"][-1]["at"], tuple(x.get("codes") or []), x.get("network") or "", latest_iso_quick(),
+        return (x["history"][-1]["at"], tuple(x.get("codes") or []), x.get("network") or "", latest_iso_quick(), awaited(),
                 tuple((d.start, getattr(d, "version", "")) for d in copies))
 
     def latest_iso_quick():

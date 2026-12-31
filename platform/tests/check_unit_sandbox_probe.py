@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The units' sandbox, tried on REAL system units. As root on a maintainer's test machine with a system systemd (the
 release run's test machine, as root, LG_PROBE_USER=csirt): a throwaway copy of the release (platform/ and
-database/) in that user's home, its web service, unusual-activity and connectors workers and update helper installed
+database/) in that user's home, its web service, unusual-activity and connectors workers, update helper and daily backup installed
 into /etc/systemd/system with deploy/service_unit.py install --all (over minimal older unit files, as an update
 does), started, and then looked at:
 - each unit's own sandbox self-check (data/sandbox_selfcheck.json, sandbox_selfcheck.py): every item refused;
@@ -13,6 +13,8 @@ does), started, and then looked at:
   shared/ (.env, env_backups/, secrets/, the report folders and a new file cannot be read), shared/ is read and a file
   renamed into it while a unit runs is read at once; the code cannot be changed, data/ can; the web service answers
   /healthz; the workers start inside their rules;
+- the daily backup: of the pipeline's folder it sees shared/, .env and the one key file a setting names, read-only; a file
+  in secrets/ that no setting names is not there, while the web service still cannot open .env at all;
 - MONGO_TLS_CA_FILE naming a made-up file that holds a CA certificate AND a private key: the sudo step wrote the
   certificates-only copy (root's, 644), and inside the running web service that path reads certificates only, the
   key file beside it and the original file are nowhere to be found;
@@ -189,7 +191,7 @@ ok("the probe account's copy (Install.copy, planted tree) holds no .env, no copy
 # every unit file deploy/service_unit.py install --all can write for an installation named NAME (UNIT_KINDS)
 CLEAN_KINDS = (".service", "-unusual.service", "-unusual.timer", "-hostpat.service", "-hostpat.timer",
                "-connectors.service", "-connectors.timer", "-update.service", "-update.path",
-               "-backup.service", "-backup.timer")
+               "-backup.service", "-backup.timer", "-evidence.service")
 
 
 def clean_calls():
@@ -292,8 +294,9 @@ try:
     bundle = inst.write("ca/bundle.pem", MC.pem_cert(MC.new_cert(k, "lg-probe-ca.example")) + MC.pem_key(k), 0o644)
     key_only = inst.write("ca/key_only.pem", MC.pem_key(k), 0o600)
     inst.write("platform/.env", f"ACCESS_MODE=local\nMONGO_HOST=127.0.0.1\nMONGO_PORT=9\nLG_SERVICE={inst.name}\n"
-               f"MONGO_TLS_CA_FILE={bundle}\n")
-    for rel, text in (("database/.env", "IMAP_PASSWORD=made-up-pass\n"), ("database/env_backups/.env.before-x", "MONGO_PASSWORD=made-up\n"),
+               f"MONGO_TLS_CA_FILE={bundle}\nBACKUP_DIR={top}/kept-here\n")
+    os.makedirs(os.path.join(top, "kept-here"), mode=0o700)      # the backup unit binds it: it must be there
+    for rel, text in (("database/.env", "IMAP_PASSWORD=made-up-pass\nGMAIL_SERVICE_ACCOUNT_FILE=secrets/named.json\n"), ("database/secrets/named.json", "{}"), ("database/env_backups/.env.before-x", "MONGO_PASSWORD=made-up\n"),
                       ("database/secrets/key.json", "{}"), ("database/sorting_backup/scan_x/a.csv", "ip\n")):
         inst.write(rel, text)
     sys.path.insert(0, db)
@@ -309,7 +312,7 @@ try:
     for cmd in (["git", "init", "-q", top], ["git", "-C", top, "add", "-A", "database/.gitignore", "platform/app.py"],
                 ["git", "-C", top, "-c", "user.name=lg-probe", "-c", "user.email=lg-probe@example.org", "commit", "-q", "-m", "x"]):
         inst.as_user(cmd, 120)
-    inst.pre_install(("", "-unusual", "-connectors", "-update"), f"127.0.0.1:{port}")
+    inst.pre_install(("", "-unusual", "-connectors", "-update", "-backup"), f"127.0.0.1:{port}")
     inst.extra += [f"/var/lib/{inst.name}-update"]
     rc, out, err = inst.service_unit(["install", "--all", "--name", inst.name, "--yes"], ca_dir)
     ok("deploy/service_unit.py install --all: every unit written and the web service restarted (exit 0)", rc == 0,
@@ -318,10 +321,10 @@ try:
     ok("...and nothing under the installation's folder belongs to root (data/, backups/, deploy/, the venv)",
        not inst.root_owned(), inst.root_owned()[:10])
     texts = {k: inst.unit_text(f"{inst.name}{sfx}.service") for k, sfx in
-             (("web", ""), ("unusual", "-unusual"), ("connectors", "-connectors"), ("update", "-update"))}
+             (("web", ""), ("unusual", "-unusual"), ("connectors", "-connectors"), ("update", "-update"), ("backup", "-backup"))}
     ok("the installed files are this release's (each has the start check; the workers and the update helper the "
        "self-check first)", all("verify_install.py --links-only" in t for t in texts.values())
-       and all("sandbox_selfcheck.py run --kind " + k in texts[k] for k in ("unusual", "connectors", "update")), texts["update"][:300])
+       and all("sandbox_selfcheck.py run --kind " + k in texts[k] for k in ("unusual", "connectors", "update", "backup")), texts["update"][:300])
 
     print("1. The web service starts, answers, and its own self-check finds every item refused")
     code = None
@@ -336,7 +339,9 @@ try:
             continue
         break
     j = SYS.run(["journalctl", "-u", inst.name, "--no-pager", "-o", "cat", "-n", "40"], 60)[1]
-    ok("the installed web service starts inside its rules and /healthz answers", code is not None, j[-800:])
+    whole = SYS.run(["journalctl", "-u", inst.name, "--no-pager", "-o", "cat"], 60)[1] if code is None else ""
+    at = whole.find("Exception in worker process")          # why it did not start, not what another thread said last
+    ok("the installed web service starts inside its rules and /healthz answers", code is not None, whole[at:at + 4000] if at >= 0 else j[-800:])
     ok("...without a refused read or write of its own files", "PermissionError" not in j and "Read-only file system" not in j, j[-800:])
     rec = {}
     for _ in range(30):
@@ -355,8 +360,9 @@ try:
         st = (None, str(e))
     ok("data/sandbox_selfcheck.json: the service user's, mode 600", st == (inst.uid, 0o600), st)
 
-    print("2. The workers and the update helper: their own self-checks")
-    for kind in ("unusual", "connectors", "update"):
+    print("2. The workers, the update helper and the daily backup: their own self-checks")
+    # (the backup makes no archive here: there is no public key, and it says so)
+    for kind in ("unusual", "connectors", "update", "backup"):
         SYS.run(["systemctl", "start", "--no-block", f"{inst.name}-{kind}.service"], 60)
         e = {}
         for _ in range(90):
@@ -383,7 +389,7 @@ try:
     new_in_db = os.path.join(db, f"made-up-{uuid.uuid4().hex[:6]}.pem")
     open(new_in_db, "w").write("made-up\n")
     hidden_home = [os.path.join(home, n) for n in (".ssh", ".gnupg", ".config", ".netrc", ".git-credentials", ".gitconfig")] + [planted]
-    hidden_db = [os.path.join(db, n) for n in (".env", "env_backups/.env.before-x", "secrets/key.json",
+    hidden_db = [os.path.join(db, n) for n in (".env", "env_backups/.env.before-x", "secrets/key.json", "secrets/named.json",
                                                "sorting_backup/scan_x/a.csv", "shadowserver_pipeline.py")] + [new_in_db]
     args = [f"stat:{p}" for p in hidden_home] + [f"read:{p}" for p in hidden_db] + [
         f"list:{home}", f"read:{db}/shared/web_settings.json", f"read:{plat}/app.py", f"write:{plat}/probe-new.txt",
@@ -407,6 +413,26 @@ try:
         ok(f"{k}: shared/ is read", res.get(f"read:{db}/shared/web_settings.json") == "ok", res)
         ok(f"{k}: the code is read, not changed; data/ is written", res.get(f"read:{plat}/app.py") == "ok"
            and str(res.get(f"write:{plat}/probe-new.txt")).startswith("errno") and res.get(f"write:{plat}/data/probe-new.txt") == "ok", res)
+
+    print("3b. The daily backup: of the pipeline's folder the named files only; the web service none of them")
+    env_file, named, unnamed = (os.path.join(db, *n) for n in ((".env",), ("secrets", "named.json"), ("secrets", "key.json")))
+    ok("the three files are there outside the units, the installation's user's own", all(os.path.isfile(p) and os.stat(p).st_uid == inst.uid
+                                                                                   for p in (env_file, named, unnamed)))
+    rc, out, err = SYS.run(["systemd-run", "--wait", "--pipe", "--quiet", "--collect"] + props(texts["backup"], user)
+                           + [f"{plat}/.venv/bin/python", "-I", "-c", PROBE, f"read:{env_file}", f"read:{named}", f"stat:{unnamed}", f"read:{unnamed}",
+                              f"list:{db}", f"list:{db}/secrets", f"list:{db}/env_backups", f"write:{db}/secrets/probe-new.txt", f"write:{named}"], 180)
+    res = last_json(out)
+    ok("backup: .env and the key file a setting names are read (the rows below are no accident of an empty folder)",
+       res.get(f"read:{env_file}") == "ok" and res.get(f"read:{named}") == "ok", (rc, res, err[-300:]))
+    ok("backup: a file in secrets/ that no setting names is NOT there (ENOENT), and secrets/ shows the named one alone",
+       res.get(f"stat:{unnamed}") == "errno 2" and res.get(f"read:{unnamed}") == "errno 2" and res.get(f"list:{db}/secrets") == ["named.json"], res)
+    ok("backup: the pipeline's folder shows .env, secrets/ and shared/ only; env_backups/ cannot be listed",
+       res.get(f"list:{db}") == [".env", "secrets", "shared"] and str(res.get(f"list:{db}/env_backups")).startswith("errno"), res)
+    ok("backup: nothing there can be written", all(str(res.get(f"write:{p}")).startswith("errno") for p in (f"{db}/secrets/probe-new.txt", named)), res)
+    rc, out, err = SYS.run(inside_web + ["/usr/bin/python3", "-I", "-c", PROBE, f"read:{env_file}", f"write:{env_file}", f"read:{named}", f"stat:{unnamed}"], 60)
+    res = last_json(out)
+    ok("the running web service still cannot open the pipeline's .env at all (reading, writing), nor either key file",
+       len(res) == 4 and all(str(v).startswith("errno") for v in res.values()), (rc, res, err[-300:]))
 
     print("4. shared/ stays current: a file renamed into it while the web service runs is read at once")
     shared_files.write_json(db, "web_settings.json", {"values": {"MAIL_AUTH": "enforce"}, "api_key_set": False, "v": 2})

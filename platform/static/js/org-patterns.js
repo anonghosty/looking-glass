@@ -218,7 +218,7 @@
         const maybe = g === "cves" && n.has(`Possible ${x}`);
         const text = g === "services" ? (repTitles[x] || x) : g === "issues" && n.get(x) != null ? `${x} · ${count(n.get(x))}`
           : `${x}${kev ? " · KEV" : ""}${maybe ? " · possible" : ""}`;
-        const c = window.lgWhole(el("span", `dz-pill ${kev ? "bad" : cls} op-kchip`, text));
+        const c = el("span", `dz-pill ${kev ? "bad" : cls} op-kchip`); c.append(window.lgWhole(el("span", null, text)));      // one piece in the pill (a flex box drops the space between pieces)
         if (kev) c.title = "In CISA's Known Exploited Vulnerabilities list";
         if (maybe) c.title = `${kev ? "In CISA's Known Exploited Vulnerabilities list. " : ""}Shadowserver: possibly vulnerable (the flaw needs a setting that is not the default)`;
         if (g === "issues" && n.get(x) != null) c.title = `${x}: on ${count(n.get(x))} of this row's hosts`;
@@ -580,7 +580,7 @@
       // analyst code is made from these rows until their own route lands (ABN_WHY, the Architect 2026-12-09 point 3)
       // lgolink3d (the Architect's S5-S7): Organisations affected (S5), the infection names as kind chips (S6), the
       // tick filter above narrows at once (S7); a row opens its infection combination in the analysis window
-      head.append(el("th", "op-tick"));
+      const tick = el("th", "op-tick"); tick.dataset.label = "Tick"; head.append(tick);
       for (const h of ["Address", "Infections, issues and CVEs", "Organisations affected", "Hours seen", "Different source ports", "Days seen"]) head.append(el("th", null, h));
       head.append(el("th", "dz-act"));
       const finds = (data.findings && data.findings.shared) || [];
@@ -1060,6 +1060,7 @@
   // in view; #cross falls back to the patterns tab for a role without it (load())
   const hashTab = (location.hash || "").slice(1);
   if (["asks", "patterns", "shared", "cross"].includes(hashTab)) tab = hashTab;
+  window.LGBack?.keep("patterns", () => tab, (v) => { if (Object.keys(PANES).includes(v)) tab = v; });
   const label = "Opening the organisational patterns…";
   const first = new Promise((ok) => { firstAnswer = ok; });
   const p = window.LGLoader?.card ? window.LGLoader.card(card, label, load) : load();

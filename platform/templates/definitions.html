@@ -73,10 +73,11 @@
 
   </main>
   {# Define a malware name: description and references (evidence) #}
-  <div class="st-modal-back" id="kbBack" hidden></div>
-  <section class="st-modal kb-modal" id="kbModal" role="dialog" aria-modal="true" aria-labelledby="kbTitle" hidden>
-    <div class="st-modal-head"><h2 id="kbTitle">Define a name</h2><button class="icon-btn" id="kbClose" type="button" aria-label="Close">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></div>
+  <div class="pop-back" id="kbBack" hidden></div>
+  <section class="pop pop-in" id="kbModal" role="dialog" aria-modal="true" aria-labelledby="kbTitle" hidden>
+    <header class="m-head"><span class="pop-ic" data-ic="book"></span><div class="m-title"><div class="m-kicker">Definitions</div><h2 id="kbTitle">Define a name</h2></div><button class="icon-btn" id="kbClose" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></header>
+    <div class="pop-body">
     <p class="st-hint" id="kbSeen"></p>
     {# what the other sources (Malpedia, MISP Galaxy, MITRE ATT&CK) say about the name, alongside the editor (name_sources.py) #}
     <div class="kb-others" id="kbOthers" hidden></div>
@@ -99,9 +100,9 @@
         <div id="kbRefs"></div>
         <button class="pill-btn" id="kbRefAdd" type="button">Add a reference</button>
       </fieldset>
-      <p class="id-msg" id="kbMsg"></p>
-      <div class="kb-actions"><span class="muted" id="kbBy"></span><button class="lg-btn primary" id="kbSave" type="submit">Save definition</button></div>
     </form>
+    </div>
+    <footer class="m-foot kb-actions"><p class="id-msg" id="kbMsg"></p><span class="muted" id="kbBy"></span><button class="lg-btn primary" id="kbSave" type="submit" form="kbForm">Save definition</button></footer>
   </section>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
   <script src="{{ url_for('static', filename='js/row-cards.js') }}"></script>

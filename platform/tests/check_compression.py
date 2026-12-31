@@ -9,7 +9,7 @@
    same JSON once unpacked), as it was without it; Vary set (merged with a Vary already there); a HEAD gives the GET's
    headers; real routes of the app too;
 3. never compressed: every HTML page of every role (the form token is in each), /api/me, the connector list and the
-   audit answers (/api/audit/..., /api/admin/audit) by their path alone (a large body without the token; every
+   audit answers (/api/audit/..., /api/admin/audit) and LG Activity's (/api/activity...) by their path alone (a large body without the token; every
    route that reads the audit log falls under the never rule, a route that fails after reading it too), any JSON
    holding the person's form token, small answers, streams (JSON and text/event-stream), downloads, answers to POST;
 4. a style sheet and a script: gzip, Vary, a tag of their own ("-gzip"), a 304 when asked again with it, a HEAD with
@@ -354,6 +354,11 @@ ok("pages were looked at", pages >= 5, pages)
 r = c.get("/api/me", headers=GZ)
 ok("/api/me (the form token): not compressed", r.status_code == 200 and plain(r) and tok and tok.encode() in r.get_data(),
    (r.status_code, dict(r.headers)))
+_visits = sorted({ru.rule for ru in A.app.url_map.iter_rules() if ru.rule.startswith("/api/activity")})
+ok(f"every answer of LG Activity ({len(_visits)} routes), what visitors sent, is under the never rule by its path; a path that only begins alike is not",
+   "/api/activity" in _visits and len(_visits) > 5 and all(RC_MOD.never(p) for p in _visits) and not RC_MOD.never("/api/activityx"),
+   [p for p in _visits if not RC_MOD.never(p)])
+ok("every answer of the incident assessment too", all(RC_MOD.never(p) for p in ("/api/incident", "/api/incident/lines")) and not RC_MOD.never("/api/incidents"))
 # the path rule itself: each route answers a large made-up JSON WITHOUT the token, and must still not be compressed
 for path in NEVER:
     ep = next((ru.endpoint for ru in A.app.url_map.iter_rules() if ru.rule == path and "GET" in (ru.methods or ())), None)

@@ -41,8 +41,12 @@ try:
         if os.path.isfile(os.path.join(PLAT, f)):
             shutil.copy(os.path.join(PLAT, f), os.path.join(proj, f))
     open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\n")
-    for n in ("made-up.json", "tried_names.json", "tried_names.json.7.tmp", "known_browsers.json"):      # .7.tmp: what a stopped write leaves
+    for n in ("made-up.json", "tried_names.json", "tried_names.json.7.tmp", "tried_names.json.damaged", "signup_conflicts.json.damaged", "signup_conflicts.json.damaged.3", "known_browsers.json", "activity_payload.jsonl", "activity_payload.jsonl.tmp", "activity_cases.json", "activity_groups.json", "activity_groups.json.7.tmp", "outside_sources.json", "outside_settings.json"):      # .7.tmp: what a stopped write leaves
         open(os.path.join(proj, "data", n), "w").write("{}")
+    switches = '{"lock": {"on": true, "at": 1798500000, "by": "made-up"}, "bell": {"on": false, "at": 1798500000, "by": "made-up"}}'
+    with open(os.path.join(proj, "data", "activity_switches.json"), "w") as fh:
+        fh.write(switches)
+    os.chmod(os.path.join(proj, "data", "activity_switches.json"), 0o600)
     open(os.path.join(proj, "backups", "before-update-20261201-000000", "platform-old.tar.gz"), "w").write("NESTED")
     me = pwd.getpwuid(os.getuid()).pw_name
     os.makedirs(os.path.join(W, "no-system-key"))
@@ -69,8 +73,21 @@ try:
     ok("…without the in-tree backups/ (no backup nested in the next)", names and not any(
         n == "platform/backups" or n.startswith("platform/backups/") for n in names), [n for n in names if "backups" in n])
     ok("…with data/ and .env", "platform/data/made-up.json" in names and "platform/.env" in names)
+    ok("…with the copies of a damaged file (kept_aside.py)", {f"platform/data/signup_conflicts.json{e}" for e in (".damaged", ".damaged.3")} <= set(names))
+    back = os.path.join(W, "restored")                            # unpacked as manage/restore_check.sh does it
+    os.makedirs(back)
+    if arc:
+        subprocess.run(["tar", "-xzf", os.path.join(dest, arc[0]), "-C", back], check=True, timeout=300)
+    again = os.path.join(back, "platform", "data", "activity_switches.json")
+    ok("…with the two switches of LG Activity (activity_switches.py): restored as they were, the owner's alone", os.path.isfile(again)
+       and open(again).read() == switches and os.stat(again).st_mode & 0o777 == 0o600)
     ok("…without the browsers accounts are known to: a restored copy would bring back ended ones", names and not any("known_browsers" in n for n in names))
     ok("…without the names an attack tried, nor what a stopped write of them leaves", names and not any("tried_names" in n for n in names), [n for n in names if "tried_names" in n])
+    ok("…without what followed the \"?\" of visitors' requests", names and not any("activity_payload" in n for n in names), [n for n in names if "activity_payload" in n])
+    ok("…without LG Activity's attack stories, nor what external sources answered of visitors", names and not any(
+        x in n for n in names for x in ("activity_cases", "outside_sources.json")), [n for n in names if "activity_cases" in n or "outside_sources" in n])
+    ok("…without the traces of linked hosts, which a backup would keep past their time", names and not any("activity_groups" in n for n in names), [n for n in names if "activity_groups" in n])
+    ok("…with the switches of external sources, which a restored system keeps", any(n.endswith("/data/outside_settings.json") for n in names), len(names))
     # NB3: data/asns.json.lock, data/connectors.json.lock and data/users.json.lock, empty lock files, one held (flock) while the backup runs
     import fcntl
     for n in ("asns.json.lock", "connectors.json.lock", "users.json.lock"):
@@ -88,6 +105,34 @@ try:
        r.returncode == 0 and all(mem.get(f"platform/data/{n}") is not None and mem[f"platform/data/{n}"].size == 0
                                  for n in ("asns.json.lock", "connectors.json.lock", "users.json.lock"))
        and "lock" not in r.stderr and "changed" not in r.stderr, (r.returncode, r.stderr[-300:], sorted(mem)[:5]))
+    print("The keys of outside sources")
+    secret, sub = "ab" * 32, """import os, sys
+sys.path.insert(0, sys.argv[1])
+import source_keys as S
+b = S.Box(sys.argv[2], {"CONNECTOR_KEY_SECRET": sys.argv[3]})
+if sys.argv[4:]:
+    b.save("nvd", sys.argv[4:], "Made-up Person", 1)
+print(b.parts("nvd")[0], b.problem() or "well")
+"""
+
+    def keys(data, *new):
+        r = subprocess.run([sys.executable, "-B", "-c", sub, PLAT, os.path.join(data, "source_keys.enc"), secret, *new], capture_output=True, text=True, timeout=60)
+        return r.stdout.strip() or r.stderr[-300:]
+    ok("a key is saved in the copy's data/", keys(os.path.join(proj, "data"), "made-up-key-0123456789") == "made-up-key-0123456789 well")
+    dest, back = os.path.join(W, "keys"), os.path.join(W, "keys-restored")
+    r = subprocess.run(["bash", bs, "--unencrypted", dest], capture_output=True, text=True, timeout=300, env=env)
+    arc = [f for f in os.listdir(dest) if f.endswith(".tar.gz")] if os.path.isdir(dest) else []
+    os.makedirs(back)
+    subprocess.run(["tar", "-xzf", os.path.join(dest, arc[0]) if arc else "none", "-C", back], capture_output=True, timeout=60)
+    have = {n: os.path.join(back, "platform", "data", n) for n in ("source_keys.enc", "source_keys.json", "source_keys.enc.lock")}
+    ok("the backup has the keys, the list of whose they are, and the lock file, empty as every lock file", r.returncode == 0 and all(os.path.isfile(p) for p in have.values())
+       and os.path.getsize(have["source_keys.enc.lock"]) == 0, (r.returncode, r.stderr[-300:]))
+    ok("...encrypted, and the owner's only once unpacked", all(b"made-up-key" not in open(p, "rb").read() and os.stat(p).st_mode & 0o077 == 0 for p in have.values() if os.path.isfile(p)))
+    ok("restored: the key is read, with the same secret", keys(os.path.dirname(have["source_keys.enc"])) == "made-up-key-0123456789 well")
+    if os.path.isfile(have["source_keys.enc.lock"]):
+        os.remove(have["source_keys.enc.lock"])
+    ok("...also without the lock file: it is made again when a key is saved", keys(os.path.dirname(have["source_keys.enc"]), "made-up-key-9876543210") == "made-up-key-9876543210 well"
+       and os.path.isfile(have["source_keys.enc.lock"]))
     print("3. BACKUP_DIR")
     bd = os.path.join(W, "elsewhere")
     open(os.path.join(proj, ".env"), "w").write(f"ACCESS_MODE=local\nBACKUP_DIR={bd}\n")

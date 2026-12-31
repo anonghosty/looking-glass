@@ -75,18 +75,14 @@
     ask(info, target) {
       if (open) return open;
       open = new Promise((resolve) => {
-        const d = el("dialog", "lg-stepup"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-labelledby", "lgStepupTitle");     // dialog-focus.js: Tab and Escape are this window's
-        Object.assign(d.style, { maxWidth: "440px", width: "calc(100vw - 32px)", boxSizing: "border-box", padding: "20px 22px",
-          borderRadius: "12px", border: "1px solid #3a3a42", background: "#16161a", color: "#ededef", font: "14px/1.5 system-ui, sans-serif" });
-        const h = el("h2", "lg-stepup-title", "Confirm it is you"); h.id = "lgStepupTitle";
-        Object.assign(h.style, { margin: "0 0 8px", fontSize: "18px" });
+        const d = el("dialog", "lg-stepup pop pop-s pop-in"), { head, x } = window.LGDialogs.head({ kind: "Fresh check", title: "Confirm it is you", id: "lgStepupTitle", icon: "shield" }); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-labelledby", "lgStepupTitle");     // dialog-focus.js: Tab and Escape are this window's
         const p = el("p", "lg-stepup-text", `To ${info.action || "do this"}, confirm with ${info.stepup === "passkey" ? "your passkey" : "a code from your authenticator app"}.`
           + (info.every_time ? " This action asks every time." : " This covers the next 10 minutes."));
-        const err = el("p", "lg-stepup-error"); err.setAttribute("role", "alert"); Object.assign(err.style, { color: "#ff8a8a", minHeight: "1.2em", margin: "8px 0" });
-        const row = el("div", "lg-stepup-row"); Object.assign(row.style, { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginTop: "10px" });
+        const err = el("p", "lg-stepup-error"); err.setAttribute("role", "alert");
+        const row = el("div", "lg-stepup-row pop-foot"), parts = el("div", "pop-body");
         const cancel = el("button", "pill-btn", "Cancel"); cancel.type = "button";
-        const done = (res) => { d.close(); d.remove(); open = null; resolve(res); };
-        cancel.addEventListener("click", () => done({ ok: false }));
+        const done = (res) => { for (const i of d.querySelectorAll("input")) i.value = ""; window.LGDialogs.leave(d); open = null; resolve(res); };
+        for (const b of [cancel, x]) b.addEventListener("click", () => done({ ok: false }));
         d.addEventListener("cancel", (e) => { e.preventDefault(); done({ ok: false }); });
         const usePasskey = async (btn) => {
           err.textContent = ""; btn.disabled = true;
@@ -97,13 +93,11 @@
             done(await post(`${checkAt(info)}/passkey`, { credential, ...target }));
           } catch (e) { err.textContent = e && e.name ? window.LGPasskey.words(e) : window.LGLoader.errorText(e, true); btn.disabled = false; }
         };
-        d.append(h, p);
+        parts.append(p); d.append(head, parts, row);
         if (info.stepup === "code") {
           const lab = el("label", "lg-stepup-label", "Authenticator code");
           const inp = el("input", "lg-stepup-code"); inp.type = "text"; inp.inputMode = "numeric"; inp.autocomplete = "one-time-code";
           inp.maxLength = 8; inp.setAttribute("aria-label", "Authenticator code");
-          Object.assign(inp.style, { display: "block", width: "100%", boxSizing: "border-box", marginTop: "4px", padding: "8px 10px",
-            borderRadius: "8px", border: "1px solid #3a3a42", background: "#0f0f12", color: "#ededef", fontSize: "18px", letterSpacing: "3px" });
           lab.append(inp);
           const ok = el("button", "pill-btn primary", "Confirm"); ok.type = "button";
           const send = async () => {
@@ -113,19 +107,19 @@
           };
           ok.addEventListener("click", send);
           inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void send(); } });
-          row.append(ok, cancel);
           if (info.also_passkey) {
-            const pk = el("button", "pill-btn", "Use a passkey instead"); pk.type = "button";
+            const pk = el("button", "pill-btn is-back", "Use a passkey instead"); pk.type = "button";
             pk.addEventListener("click", () => usePasskey(pk)); row.append(pk);
           }
-          d.append(lab, err, row);
-          document.body.append(d); d.showModal(); inp.focus();
+          row.append(cancel, ok);
+          parts.append(lab, err);
+          window.LGDialogs.show(d); inp.focus();
         } else {
           const pk = el("button", "pill-btn primary", "Use your passkey"); pk.type = "button";
           pk.addEventListener("click", () => usePasskey(pk));
-          row.append(pk, cancel);
-          d.append(err, row);
-          document.body.append(d); d.showModal(); pk.focus();
+          row.append(cancel, pk);
+          parts.append(err);
+          window.LGDialogs.show(d); pk.focus();
         }
       });
       return open;

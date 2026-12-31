@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
-/* Looking Glass · the platform's own question windows, in the page's own style (st-modal, lg-btn), never the browser's
+/* Looking Glass · the platform's own question windows, in the page's own style (dialog-focus.js, lg-btn), never the browser's
    confirm, alert or prompt: tests/check_page_questions.py. Text is always set as text.
    LGConfirmList.open({title, intro, rows: [{title, sub, techs: [{id, name}]}], confirm}) -> Promise<boolean>
      lists exactly what an action will change ("Confirm all")
-   LGConfirmList.ask({title, text, yes, danger, careful}) -> Promise<boolean>
-     yes or no; a blank line in text starts a paragraph. danger (something is lost, or people are signed out): the red
+   LGConfirmList.ask({title, text, yes, danger, careful, change, points}) -> Promise<boolean>
+     yes or no; a blank line in text starts a paragraph. change {name, from, to}: what is changed, in a line above the text;
+     points: a short list under its first paragraph. danger (something is lost, or people are signed out): the red
      button, and the focus starts on Cancel. careful (it changes at once how everyone signs in, or which reports are
      accepted): the focus starts on Cancel, the button stays blue
    LGConfirmList.tell({title, text}) -> Promise, once it is closed: one OK button
@@ -20,28 +21,28 @@
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   let n = 0, last = Promise.resolve();
 
-  function show(no, { title, said, body, field, yes, danger, careful, alone }) {
+  function show(no, { title, said, body, field, yes, danger, careful, alone, wide }) {
     return new Promise((resolve) => {
       const id = `lgcl${++n}`;
-      const host = el("dialog", "cl-top"), back = el("div", "st-modal-back"), box = el("section", "st-modal cl-modal");
+      const host = el("dialog", "cl-top"), back = el("div", "pop-back"), box = el("section", `pop ${wide ? "pop-m" : "pop-s"} pop-in cl-modal`);
       host.setAttribute("role", danger || careful ? "alertdialog" : "dialog"); host.setAttribute("aria-modal", "true"); host.setAttribute("aria-labelledby", `${id}t`);
       said.forEach((p, i) => { p.id = `${id}p${i}`; });
       if (said.length) host.setAttribute("aria-describedby", said.map((p) => p.id).join(" "));
-      const head = el("div", "st-modal-head"), h = el("h2", null, title); h.id = `${id}t`;
-      const x = el("button", "icon-btn"); x.type = "button"; x.setAttribute("aria-label", "Close"); x.append(window.LGLoader.closeIcon());
-      head.append(h, x);
-      const foot = el("div", "cl-foot");
+      const { head, x } = window.LGDialogs.head({ kind: alone ? "Note" : "Please confirm", title, id: `${id}t`, icon: danger ? "warn" : "ask", tone: danger ? "bad" : "" });
+      const foot = el("div", "pop-foot cl-foot");
       const cancel = el("button", "lg-btn ghost", "Cancel"), go = el("button", `lg-btn ${danger ? "danger" : "primary"}`, yes);
       cancel.type = go.type = "button";
       foot.append(...(alone ? [go] : [cancel, go]));
-      box.append(head, ...said, ...body, foot); host.append(back, box);
+      const parts = el("div", "pop-body"); parts.append(...said, ...body); box.append(head, parts, foot); host.append(back, box);
       let done = false;
-      const opener = document.activeElement;      // focus goes back here when the window closes
+      const pressed = document.activeElement, key = pressed?.dataset?.k;      // focus goes back here when the window closes
+      // LG Activity draws itself anew meanwhile: the button then stands there once more, with the same data-k
+      const openerNow = () => (pressed?.isConnected || !key ? pressed : [...document.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key));
       const close = (v) => {
         if (done) return; done = true;
         window.removeEventListener("keydown", onKey, true);
-        if (host.open) host.close();
-        host.remove();
+        window.LGDialogs.leave(host);
+        const opener = openerNow();
         if (opener && opener.isConnected && typeof opener.focus === "function") { try { opener.focus({ preventScroll: true }); } catch { /* gone */ } }
         resolve(v);
       };
@@ -65,11 +66,10 @@
         field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!go.disabled) sure(); } });
       }
       try {
-        document.body.append(host); host.showModal();
+        window.LGDialogs.show(host);
         (field || (danger || careful ? cancel : go)).focus();
         if (field) field.select();
       } catch (e) { done = true; window.removeEventListener("keydown", onKey, true); host.remove(); throw e; }
-      window.LGDialogs?.sync();
     });
   }
   function queue(no, make) {
@@ -78,7 +78,16 @@
   }
   const paragraphs = (text) => String(text || "").split(/\n\s*\n/).filter((t) => t.trim()).map((t) => el("p", "st-hint cl-intro", t));
 
-  const ask = ({ title, text, yes, danger, careful }) => queue(false, () => ({ title, said: paragraphs(text), body: [], yes: yes || "Confirm", danger, careful }));
+  function changed({ name, from, to }, danger) {
+    const p = el("p", "cl-change"), arrow = el("span", "cl-arrow", "→");
+    p.setAttribute("role", "img"); p.setAttribute("aria-label", `${name}: from ${from} to ${to}.`);
+    p.append(el("b", null, name), el("span", "dz-pill", from), arrow, el("span", `dz-pill ${danger ? "warn" : "ok"}`, to)); return p;
+  }
+  function listed(points) { const u = el("ul", "cl-points"); u.append(...points.map((x) => el("li", null, x))); return u; }
+  const ask = ({ title, text, yes, danger, careful, change, points }) => queue(false, () => {
+    const [first, ...rest] = paragraphs(text), said = [change && changed(change, danger), first, points && listed(points), ...rest].filter(Boolean);
+    return { title, said, body: [], yes: yes || "Confirm", danger, careful };
+  });
   const tell = ({ title, text }) => queue(false, () => ({ title, said: paragraphs(text), body: [], yes: "OK", alone: true }));
   const name = ({ title, label, value, max, yes }) => queue(null, () => {
     const wrap = el("div", "st-form-stack"), lab = el("label", "st-field", label), field = el("input");
@@ -100,7 +109,7 @@
       }
       list.append(li);
     }
-    return { title, said: intro ? [el("p", "st-hint cl-intro", intro)] : [], body: [el("p", "cl-count", `${rows.length} in total`), list], yes: confirm || "Confirm" };
+    return { title, said: intro ? [el("p", "st-hint cl-intro", intro)] : [], body: [el("p", "cl-count", `${rows.length} in total`), list], yes: confirm || "Confirm", wide: true };
   });
   window.LGConfirmList = { open, ask, tell, name };
 })();

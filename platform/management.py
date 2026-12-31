@@ -30,6 +30,10 @@ from flask import Response, jsonify, render_template, request
 
 import counting_keys as _ck      # one rule for sectors, regions and networks on every page (count audit round 2)
 import intel as _intel           # INBOUND: the reports whose URL host is the constituent's own
+import followup_signs
+from analytics_api import _fmt_dur, _median      # the analysis report's own median and its words
+from backup_fresh import env_number
+from schedule import awaited_words, figure, never_awaited, note_row
 from security import public_error
 import timezones
 from shares import count as count_text
@@ -73,13 +77,36 @@ SCALE = [
 ]
 
 
-def exposed_text(n_hosts, vuln, day):
-    """The services figures' first sentence: how many hosts were reported and how many have a concrete issue."""
+def exposed_text(n_hosts, vuln, day, vuln_day=0):
+    """The services figures' first sentence: how many hosts were reported and how many have a concrete issue.
+    vuln_day: how many of them have one in any record of the day. More than vuln when the records looked at are a
+    selection (a code, a report): then both numbers are said, never "0 have an issue" of hosts that have one elsewhere."""
+    if vuln_day > vuln:
+        if n_hosts == 1:
+            return (f"{count_text(1, 'internet-facing host')} in the constituency was reported on {day}; "
+                    "it has a concrete issue in the day's other records, not in the records selected here.")
+        return (f"{count_text(n_hosts, 'internet-facing host')} in the constituency were reported on {day}; "
+                f"{vuln_day:,} of them ({share_text(vuln_day / n_hosts)}) {'has' if vuln_day == 1 else 'have'} a concrete issue, "
+                f"{vuln:,} of them in the records selected here.")
     if n_hosts == 1:
         return (f"{count_text(1, 'internet-facing host')} in the constituency was reported on {day}; "
                 f"it {'has' if vuln else 'does not have'} a concrete issue.")
     return (f"{count_text(n_hosts, 'internet-facing host')} in the constituency were reported on {day}; "
             f"{vuln:,} of them ({share_text(vuln / max(1, n_hosts))}) {'has' if vuln == 1 else 'have'} a concrete issue.")
+
+
+def selection_note(records, day_records, unit):
+    """The line by the key figures (page and PDFs) when they are of a selection, fewer records than the day has: a 0 there
+    says nothing of the same hosts' other records. "" for the whole day."""
+    return f"These figures count the records selected here. The same {unit} can have more in the day's other records." if records < day_records else ""
+
+
+def repeat_behaviour(stamps):
+    """The Repeat behaviour figures from each device's event times: the analysis report's rule, median and words."""
+    found = [r for r in (followup_signs.rhythm(sorted(ts)) for ts in stamps) if r[0] is not None]
+    regular = sum(1 for _, cv in found if cv is not None and cv < .5)
+    return {"repeating": len(found), "regular": regular, "typical": _fmt_dur(_median([med for med, _ in found])) or "",
+            "share": regular / max(1, len(found))}
 
 
 def assess(today, vals, unit="devices"):
@@ -449,6 +476,7 @@ def register(app, ctx):
         # the one sector function (counting_keys.sector_of): the network type of data/asns.json
         return _ck.sector_of(asn, ctx["asn_registry"].all(), ctx["type_labels"]())
 
+    awaited = ctx.get("awaited") or never_awaited            # the day whose reports are not in yet (schedule.py)
     region_of = ctx.get("region_key") or _ck.region_key      # the one region rule (counting_keys.region_key)
 
     # destination-only reports (sources.py layout "target": dst_* but no src_*): the constituent's host is the
@@ -584,7 +612,7 @@ def register(app, ctx):
                     and (not f["severity"] or (e["severity"] or "") == f["severity"])
                     and (not f["sector"] or sector_of(e["src_asn"]) == f["sector"])
                     and (not f["network"] or (net_of(e["src_asn"], d_mask) or _ck.UNKNOWN_NET) == f["network"]))
-        all_ev = constituent_side(day.events)
+        all_ev = whole = constituent_side(day.events)
         if f["code"]:                     # the records of a combination code, with the same rule as the analysts' search
             all_ev = ctx["combo_filter"](f["code"], "infections", all_ev, day) or []
         ev = [e for e in all_ev if keep(e)]
@@ -646,17 +674,7 @@ def register(app, ctx):
         rcombos = Counter(" + ".join(sorted(labels.get(x, x) for x in h["rep"])) for h in hosts.values() if len(h["rep"]) > 1)
         n_rep = Counter(min(len(h["rep"]), 4) for h in hosts.values() if len(h["rep"]) > 1)
         # repeat behaviour (beaconing): devices seen three times or more, regular rhythm, typical interval
-        gaps_med, regular = [], 0
-        for h in hosts.values():
-            ts = sorted(h["ts"])
-            if len(ts) >= 3:
-                gp = [b - a for a, b in zip(ts, ts[1:]) if b > a]
-                if len(gp) >= 2:
-                    gp_sorted = sorted(gp); med = gp_sorted[len(gp) // 2]; gaps_med.append(med)
-                    mean = sum(gp) / len(gp); sd = (sum((x - mean) ** 2 for x in gp) / len(gp)) ** .5
-                    regular += bool(mean and sd / mean < .5)
-        typical = sorted(gaps_med)[len(gaps_med) // 2] if gaps_med else None
-        dur = (lambda s: "" if s is None else f"{s / 3600:.1f} h" if s >= 3600 else f"{s / 60:.0f} min" if s >= 60 else f"{s:.0f} s")
+        beacon = repeat_behaviour(h["ts"] for h in hosts.values())
         names = ctx["read_names"](); kb = ctx["knowledge_base"]()
         def friendly(i):
             e = kb.get(i.lower()) or {}
@@ -699,6 +717,7 @@ def register(app, ctx):
         }
         out = {
             "platform": "comms", "day": day.start.date().isoformat(), "days": days, "filters": f, "facets": facets,
+            "selection_note": selection_note(n_ev, len(whole), "devices"),
             "kpis": {"events": n_ev, "devices": n_hosts, "infections": len(inf), "reports": len(rep), "regions": len([r for r in reg if r != "Unknown region"]),
                      # "Unknown network" is not a network (review 2026-11-13), as "Unknown region" is not a region
                      "networks": len([n for n in net if n != "Unknown network"]), "multi_infected": multi_inf, "cross_report": cross,
@@ -735,8 +754,7 @@ def register(app, ctx):
             "cross": {"devices": cross, "share": cross / max(1, n_hosts),
                       "by_count": [{"value": str(c), "label": f"{c}{'+' if c == 4 else ''} reports", "count": n_rep.get(c, 0)} for c in range(2, 5)],
                       "combos": top(rcombos, None, combos_n, cross or 1), "combinations": len(rcombos)},
-            "beacon": {"repeating": len(gaps_med), "regular": regular, "typical": dur(typical),
-                       "share": regular / max(1, len(gaps_med))},
+            "beacon": beacon,
             "c2": {"domains": len(c2), "destinations": len(dst_ips),
                    # a C2 / sinkhole domain is shown by its name, so the executive can tell what the devices call (the
                    # user, 2026-11-13: "Domain 1, 2" made no sense to them); one that is, or holds, an IP address is
@@ -840,6 +858,8 @@ def register(app, ctx):
                 dev_h[h["dev"]].add(ip_)
         devices, dev_held = keep_shared(devices, dev_h, full)
         vuln = sum(1 for h in hosts.values() if h["iss"])
+        # the same hosts in every record of the day: a selection's own records can hold none of their issues
+        vuln_day = vuln if len(ev) == len(day.events) else len({e["ip"] for e in day.events if e["issues"]} & hosts.keys())
         multi = sum(1 for h in hosts.values() if len(h["iss"]) > 1)
         cross = sum(1 for h in hosts.values() if len(h["svc"]) > 1)
         kev_hosts = sum(1 for h in hosts.values() if h["kev"])
@@ -864,7 +884,7 @@ def register(app, ctx):
         peak = max(range(24), key=lambda x: hours[x]) if n_ev else None
         findings = []
         if n_ev:
-            findings.append(exposed_text(n_hosts, vuln, day.start.date()))
+            findings.append(exposed_text(n_hosts, vuln, day.start.date(), vuln_day))
             if kev_hosts:
                 findings.append(f"{count_text(kev_hosts, 'host')} {'runs' if kev_hosts == 1 else 'run'} software with vulnerabilities that attackers are actively exploiting "
                                 f"(CISA KEV: {len(kev_list)} CVE{'s' if len(kev_list) != 1 else ''}). These come first.")
@@ -889,7 +909,8 @@ def register(app, ctx):
         }
         out = {
             "platform": "services", "day": day.start.date().isoformat(), "days": days, "filters": f, "facets": facets,
-            "kpis": {"records": n_ev, "hosts": n_hosts, "vulnerable_hosts": vuln, "multi_issue": multi, "cross_report": cross,
+            "selection_note": selection_note(n_ev, len(day.events), "hosts"),
+            "kpis": {"records": n_ev, "hosts": n_hosts, "vulnerable_hosts": vuln, "vulnerable_day": vuln_day, "multi_issue": multi, "cross_report": cross,
                      "kev_hosts": kev_hosts, "kev_cves": len(kev_list), "critical_cves": len(crit), "cves": len(cve_ids),
                      "issues": len(iss), "services": len(svc), "regions": len([r for r in reg if r != "Unknown region"]),
                      "critical": sev.get("critical", 0), "share_of_day": n_ev / max(1, len(all_ev)), "day_records": len(all_ev),
@@ -961,8 +982,13 @@ def register(app, ctx):
     # counting_keys.region_key, 2026-11-27: live's days counted before it held one region more, and were compared as equal;
     # 4: issues by the Shadowserver mapping, end of life included (op1217m, the user 2026-12-17: "Yes, one rule"): a day
     # counted before holds fewer vulnerable hosts and issues, and would read as a jump; 5: a day whose own reports are
-    # missing is left out, 2026-12-25: with only the next day's there it was kept as a day with 0 of everything)
-    BASE_VERSION = 5
+    # missing is left out, 2026-12-25: with only the next day's there it was kept as a day with 0 of everything;
+    # 6: more names lead to their region (Budapest to "Pest with Budapest"), 2026-12-29: a day counted before holds more regions;
+    # 7: Zagreb, Lima, Kyiv, Vientiane, Taipei and Buenos Aires are one region with the region around them, Grand Anse alone (two
+    # districts) is none, and names of Italy, Sweden, Belgium, Denmark and Chile lead to their maps; the English and local names of Germany, Austria,
+    # Finland, France, Czechia, Greece, Serbia, Norway, Iraq, Russia and Saudi Arabia too, and the pairs of names
+    # in reference/region_outlines.json (Poland, Bucharest): still 7, which no release had, 2026-12-29)
+    BASE_VERSION = 7
 
     def _base_load():
         try:
@@ -1037,7 +1063,7 @@ def register(app, ctx):
                              "src_asn", "dst_geo", "http_host", "dst_ip", "dst_asn", "dst_region", "dst_city", "dst_coords", "_t"),
                    "services": ("ip", "service", "report", "family", "severity", "region", "city", "geo", "asn", "issues",
                                 "sector", "vendor", "device_type", "_t")}
-    PAST_LIMIT = int(os.environ.get("MGMT_PAST_RECORDS", "3000000"))
+    PAST_LIMIT = env_number("MGMT_PAST_RECORDS", 3000000)
     past, past_lock = {}, threading.Lock()
 
     def _rec_class(fields):
@@ -1256,7 +1282,18 @@ def register(app, ctx):
                        f"with the last 7 days (no Caution or Danger).")
         return out
 
+    def some_in(platform, d):
+        return bool(d["kpis"]["events" if platform == "comms" else "records"])
+
     def with_baseline(platform, d, args, d_mask, wait=False):
+        d["awaited"] = awaited(d["day"])
+        if d["awaited"]:
+            # its reports are not in: nothing to compare with the 7 days before it, and no 0 that was counted
+            d["baseline"] = None
+            some = some_in(platform, d)
+            words = awaited_words(d["awaited"], some)
+            d["findings"] = d["findings"][:1] + [words] + d["findings"][1:] if some else [words]
+            return d
         if args.get("code"):
             # past days keep only the fields the portal counts, not the indicators a combination is made of: no
             # 7-day comparison for a combination code (the page and the PDF say "no baseline for this selection")
@@ -1371,7 +1408,8 @@ def register(app, ctx):
                       ("Sectors (network type)", d["sectors"]), ("Attack types", d["attack"])]
             et, plat = "Infections and categories explained", "Network communications"
         else:
-            kpis = [(f"{k['hosts']:,}", "internet-facing hosts"), (f"{k['vulnerable_hosts']:,}", "hosts with an issue"), (f"{k['kev_hosts']:,}", "hosts with actively exploited CVEs"),
+            kpis = [(f"{k['hosts']:,}", "internet-facing hosts"), (f"{k['vulnerable_hosts']:,}", "with an issue in these records" if k.get("vulnerable_day", 0) > k["vulnerable_hosts"] else "hosts with an issue"),
+                    (f"{k['kev_hosts']:,}", "hosts with actively exploited CVEs"),
                     (f"{k['kev_cves']:,}", "actively exploited CVEs"), (f"{k['critical_cves']:,}", "critical CVEs (CVSS 9+)"), (f"{k['multi_issue']:,}", "hosts with several issues"),
                     (f"{k['cross_report']:,}", "hosts in several reports"), (f"{k['services']:,}", "exposed services"), (f"{k['regions']:,}", "regions"),
                     (f"{k['records']:,}", "records")]
@@ -1400,7 +1438,7 @@ def register(app, ctx):
         spec = {"platform_label": plat, "title": f"Executive report · {plat}", "selection": sel, "day": d["day"], "generated_by": by,
                 "scope": ctx["scope_text"](), "demo": demo(), "executive": True,
                 "intro": "Aggregated figures for the constituency, as filtered in the management portal. No individual addresses are included.",
-                "summary_points": d["findings"], "kpis": kpis, "hours": d["hours"], "peak_hour": d["peak_hour"],
+                "summary_points": d["findings"], "kpis": [(figure(v, d["awaited"]), label) for v, label in kpis], "kpis_note": d["selection_note"], "hours": d["hours"], "peak_hour": d["peak_hour"],
                 "enrichment": enr, "enrichment_stats": stats, "enrichment_title": et,
                 "enrichment_note": "Infections are explained from the Looking Glass definitions, Malpedia (malware families and threat actors), "
                                    "MISP Galaxy and MITRE ATT&CK, each card naming its source; "
@@ -1440,6 +1478,8 @@ def register(app, ctx):
             for r in rows:
                 lbl = r["label"]
                 w.writerow([lbl, len(lbl.split(" + ")), r["count"], share_text(r["share"], 1)])     # never "0.0%" / "100.0%"
+            if d["awaited"]:
+                w.writerow(note_row(d["awaited"], some_in(platform, d), 4))
             return "\ufeff" + buf.getvalue()
         files = ({"infection-combinations": table(d["multi"]["combos"], "Infections on the same device", d["multi"]["devices"]),
                   "report-combinations": table(d["cross"]["combos"], "Reports seeing the same device", d["cross"]["devices"])} if platform == "comms" else

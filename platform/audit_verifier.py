@@ -29,6 +29,10 @@ The format it checks
                                      "audit_retention_set", recorded at start-up and whenever it changes); the archive's
                                      own dates come from the rotation entry written into the next file when it was
                                      archived (event "audit_archived"), which the note must agree with
+  An archive whose note is there and that is still there itself, whole (Looking Glass was stopped before it went): its
+  entries are kept ones and counted once, and the check names it. When the retention was longer at the next start, an
+  entry says that it stays (event "audit_archive_kept"); the same note covers it when it goes later, and its age is then
+  judged by the time of its removal entry. One noted before the newest that is there again is a break, and named.
   A line that is cut off is "damaged" only when the chain shows that it already was when the next entry was written:
   that entry (event "audit_line_damaged") links to the piece and names it. Everything else is a change. Either way the log
   is not verified.
@@ -166,17 +170,57 @@ def _counted_twice(line):
     return bool(both) and line[:-len(both[1])].endswith("\0")
 
 
-def counted_once(saved, lines, gone):
+def still_there(archives, notes, read=_lines):
+    """The archive the newest note names, when it is there all the same and whole: as many entries as noted, ending in the
+    noted link, each linked to the one before. Else None."""
+    note = notes[-1] if notes else {}
+    path = next((p for p in archives if os.path.basename(p) == note.get("archive")), None)
+    try:
+        lines = read(path) if path else []
+    except Damaged:
+        lines = []
+    whole = (lines and len(lines) == note.get("entries") and sha(lines[-1]) == note.get("last_hash")
+             and all((entry(b) or {}).get("prev") in (None, sha(a)) for a, b in zip(lines, lines[1:])))
+    return path if whole else None
+
+
+def seal_in(lines):
+    """The seal of the entries written before the chain, from its own entry in the chain ("audit_sealed"), or None."""
+    seal = None
+    for ln in lines:
+        if '"audit_sealed"' in ln:
+            rec = entry(ln)
+            m = _SEAL_RX.search(str(rec.get("detail") or "")) if isinstance(rec, dict) and rec.get("event") == "audit_sealed" else None
+            if m:
+                seal = {"entries": int(m.group(1)), "sha256": m.group(2), "t": rec.get("t")}
+    return seal
+
+
+def all_kept(lines, removed, seal):
+    """Whether as many entries from before the chain are kept as the seal counted, less those in the archives the retention
+    removed since. Without a seal none may be there."""
+    pre = _pre_chain(lines)
+    if not pre and lines and "prev" not in (entry(lines[0]) or {}):
+        pre = lines                               # no entry of the chain stands alone on its line
+    left = _int((seal or {}).get("entries")) - sum(_int(r.get("entries")) for r in removed
+                                                   if number(r.get("removed_at"), FAR) >= number((seal or {}).get("t")))
+    return len(pre) == left if left > 0 else not any(map(entry, pre))      # a damaged first line is no entry from before
+
+
+def counted_once(saved, lines, gone, removed):
     """audit.head with every line counted once. Older versions counted such a line (_counted_twice()) as two, and their
     number went on from there: one too many, though nothing is missing. Only when audit.head names the last line, or the
     one before it, by its hash, and never by more than there are such lines since the number was last put right
-    (COUNT_EVENT): after that entry they excuse nothing. Else as it is."""
+    (PUT_RIGHT): after such an entry they excuse nothing. Only while every entry from before the chain is there
+    (all_kept). Else as it is."""
     if isinstance(saved, dict):
         for n in range(len(lines), max(0, len(lines) - 2), -1):
             more = _int(saved.get("entries")) - gone - n
             if more > 0 and saved.get("head") in ends(lines[n - 1]):
-                right = max((i for i, ln in enumerate(lines[:n]) if COUNT_EVENT in ln and (entry(ln) or {}).get("event") == COUNT_EVENT), default=-1)
-                return dict(saved, entries=gone + n) if more <= sum(map(_counted_twice, lines[right + 1:n])) else saved
+                right = max((i for i, ln in enumerate(lines[:n]) if any(e in ln for e in PUT_RIGHT)
+                             and (entry(ln) or {}).get("event") in PUT_RIGHT), default=-1)
+                excused = more <= sum(map(_counted_twice, lines[right + 1:n])) and all_kept(lines, removed, seal_in(lines))
+                return dict(saved, entries=gone + n) if excused else saved
     return saved
 
 
@@ -192,6 +236,9 @@ def _cut(path):
 
 DAMAGED_EVENT, BEHIND_EVENT, CONFLICT_EVENT = "audit_line_damaged", "audit_head_behind", "audit_head_conflict"
 COUNT_EVENT = "audit_count_corrected"
+KEPT_EVENT = "audit_archive_kept"
+NOTED_PRESENT = "noted as removed, still present and whole"
+PUT_RIGHT = (COUNT_EVENT, DAMAGED_EVENT, BEHIND_EVENT, CONFLICT_EVENT)     # each is written with a number counted from the lines
 
 
 def vouched(line, n, before, after, saved):
@@ -451,9 +498,12 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     saved = _json(os.path.join(folder, "audit.head"))
     saved = saved if isinstance(saved, dict) else None
     removed, bad_notes = _notes(os.path.join(folder, "audit_archive", "removed.jsonl"))
+    noted_present = None
+    if still_there(archives, removed):                             # not removed yet: its entries are among the lines
+        noted_present, removed = {"archive": removed[-1]["archive"], "entries": removed[-1]["entries"], "state": NOTED_PRESENT}, removed[:-1]
     gone = sum(_int(r.get("entries")) for r in removed)            # entries of archives the retention removed
     read = saved
-    saved = counted_once(read, lines, gone)
+    saved = counted_once(read, lines, gone, removed)
 
     prev = removed[-1]["last_hash"] if removed else None
     before = chained = 0
@@ -464,7 +514,14 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     if unreadable and not brk:
         brk = {"entry": gone + 1, "what": f"a file of the log cannot be read ({', '.join(x + ': unreadable' for x in unreadable[:3])}): "
                                           "damaged or changed, the check cannot tell. It counts as changed"}
+    back = [os.path.basename(p) for p in (still_there(archives, [n]) for n in removed) if p]
+    if back and not brk:
+        brk = {"entry": gone + 1, "what": f"archive {back[0]} is noted as removed and is there again, whole: it was put back, or the "
+                                          "disk lost its removal. Its entries count twice: move it out of audit_archive and check again"}
     hashes, damaged, warnings, past = [], [], [], []
+    if noted_present:
+        warnings.append(f"archive {noted_present['archive']}: {NOTED_PRESENT}. Its {noted_present['entries']} entries are counted once; "
+                        "the service was stopped before it went, and it goes when the retention allows it")
     if saved != read:
         warnings.append(f"audit.head names entry {read['entries']}, by its hash that is entry {saved['entries']}: an older version "
                         "counted a damaged line twice. The next start of Looking Glass puts the number right and records it")
@@ -537,13 +594,8 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     # written when it was made, so deleting or rewriting audit.seal changes nothing (external review, 2026-11-12)
     seal = _json(os.path.join(folder, "audit.seal"))
     seal = seal if isinstance(seal, dict) else None
-    chain_seal = None
-    for ln in lines:
-        if '"audit_sealed"' in ln:
-            rec = entry(ln)
-            m = _SEAL_RX.search(str(rec.get("detail") or "")) if isinstance(rec, dict) and rec.get("event") == "audit_sealed" else None
-            if m:
-                chain_seal = {"entries": int(m.group(1)), "sha256": m.group(2)}
+    chain_seal = seal_in(lines)
+    sealed_t = (chain_seal or {}).pop("t", None)
     if chain_seal:
         if seal and (seal.get("entries") != chain_seal["entries"] or seal.get("sha256") != chain_seal["sha256"]) and not brk:
             brk = {"entry": gone + 1, "t": seal.get("first"), "what": "audit.seal differs from the seal recorded in the chain"}
@@ -553,7 +605,7 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
         pre = _pre_chain(lines)
         if len(pre) == seal.get("entries") and sha("\n".join(pre)) == seal.get("sha256"):
             seal_state = "intact"
-        elif removed and len(pre) < (seal.get("entries") or 0):
+        elif removed and all_kept(lines, removed, dict(seal, t=sealed_t or seal.get("sealed_at"))):
             seal_state = "partly removed by the retention"
         else:
             seal_state = "changed"
@@ -605,7 +657,7 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     # Each rotation writes an entry into the new file ("audit_archived": the archive's name, entries, oldest and newest
     # times, last link). It stays in the kept log after the archive is deleted: a note must agree with it, and the age
     # of the entries is judged by it, not by the note.
-    history, rec_at, rotations, by_link, rotated = [], {}, {}, {}, []
+    history, rec_at, rotations, by_link, rotated, late = [], {}, {}, {}, [], set()
     for ln in lines:
         if '"audit_retention_set"' not in ln and '"audit_archive' not in ln:
             continue
@@ -628,6 +680,10 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
         elif rec.get("event") in ("audit_archive_removed", "audit_archive_deleted_early"):
             rm = rec.get("removed") if isinstance(rec.get("removed"), dict) else {}
             rec_at[(rec.get("target"), rm.get("last_hash"))] = number(rec.get("t"))
+            if rm.get("kept_after_note") is True:
+                late.add((rec.get("target"), rm.get("last_hash")))
+        elif rec.get("event") == KEPT_EVENT and isinstance(rec.get("kept"), dict):
+            late.add((rec.get("target"), rec["kept"].get("last_hash")))
     removals = []
     for i, n in enumerate(removed):
         key = (n.get("archive"), n.get("last_hash"))
@@ -653,7 +709,9 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
                        "records each removal in the same write that makes it)")
         if number(n.get("removed_at")) > at + 60:
             why.append(f"its note claims a removal time ({when(number(n.get('removed_at')))}) later than the removal was recorded ({when(at)})")
-        if recorded_setting and n.get("retention_days") is not None and number(n.get("retention_days")) < days:
+        # kept after its note, by an entry of the chain: the note's time and setting are those of the first try, and the
+        # removal entry's time and the setting then decide alone
+        if recorded_setting and key not in late and n.get("retention_days") is not None and number(n.get("retention_days")) < days:
             why.append(f"its note claims a retention of {n.get('retention_days')} days, the setting was {days} days")
         rot = rotations.get((n.get("archive"), n.get("last_hash"))) or by_link.get(n.get("last_hash")) \
             or rotations.get(n.get("archive"))
@@ -673,7 +731,7 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
         newest = number((rot or n).get("newest"), None)
         if newest is None:
             why.append("its note gives no newest entry")
-        elif newest > min(at, number(n.get("removed_at"), at)) - days * 86400 + 1:
+        elif newest > (at if key in late else min(at, number(n.get("removed_at"), at))) - days * 86400 + 1:
             why.append(f"its newest entry ({when(newest)}) was not yet {days} days old when it was removed")
         removals.append({"archive": n.get("archive"), "entries": n.get("entries"), "oldest": (rot or n).get("oldest"),
                          "newest": (rot or n).get("newest"), "removed_at": at, "retention_days": days,
@@ -709,7 +767,8 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
            "removals_pending": len(removed) - recorded, "removed_early": removed_early, "removal_gaps": gaps,
            "removals": removals, "retention_history": [{"t": t, "days": d} for t, d in history], "kept": len(lines), "removed_by_retention": gone, "chained": chained,
            "before_chain": before, "first": first_t, "last": last_t, "head": head, "head_entry": head_entry,
-           "head_file": head_file, "seal": dict(seal, state=seal_state) if seal else None, "archives": len(archives), "break": brk}
+           "head_file": head_file, "seal": dict(seal, state=seal_state) if seal else None, "archives": len(archives),
+           "noted_present": noted_present, "break": brk}
 
     out["checkpoints"] = check_checkpoints(checkpoints if checkpoints is not None else os.path.join(folder, "audit_checkpoints"),
                                            hashes, gone, lines, extra_keys)

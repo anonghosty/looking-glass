@@ -19,15 +19,18 @@ import importlib.util
 import json
 import os
 import re
+import sqlite3
 import stat
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 COPY_NAME = "web_settings.json"
 COPY_MAX_BYTES = 256 * 1024
 SHARED = "shared"
 LOCK_NAME = ".pipeline.lock"
+MAIL_RECORD = ".mail_state.sqlite"       # the pipeline's own, in its data folder; with shared/ only its backup reads it (mail_record)
 SHARED_MAX_BYTES = 64 * 1024 * 1024
 NOT_WRITTEN = ("The pipeline has not written its shared files yet (shared/ in its folder: the settings for the web "
                "app, its last run, the sender check); they appear after its next run (or run, in the pipeline's "
@@ -49,6 +52,12 @@ NEVER_RX = re.compile(r"PASS|SECRET|KEY|TOKEN|CREDENTIAL|PRIVATE|_USER$|^MONGO_U
 # the functions below: with a shared/ folder there (always so inside the units, and on every installation after the
 # pipeline's first run), ONLY shared/ is read; without one (a developer copy, a pipeline older than this release) the
 # pipeline's folder itself, as before. tests/check_pipeline_shared_reads.py holds every platform module to this.
+# One exception, by hand and in the daily backup's unit: the pipeline's own archive (backup_pipeline.py). Its mail record is
+# read here (mail_record); its .env and key files, which nothing here opens, in that module.
+
+
+class NotRead(Exception):
+    """A file of the pipeline that is not taken, with the reason."""
 
 
 def _dirs(base_dir):
@@ -214,7 +223,53 @@ def cert_fresh(state, now, env):
 def mail_state_path(pdir):
     """The sender check's results (SQLite): shared/mail_state.sqlite (a copy the pipeline makes after each run), else
     <data folder>/.mail_state.sqlite."""
-    return shared_path(pdir, "mail_state.sqlite") if shared_mode(pdir) else data_dir(pdir) / ".mail_state.sqlite"
+    return shared_path(pdir, "mail_state.sqlite") if shared_mode(pdir) else data_dir(pdir) / MAIL_RECORD
+
+
+def _own_record(folder):
+    """(the path, the size) of the mail record in the pipeline's data folder, None when there is none. NotRead: a link, or not
+    this account's."""
+    path = Path(folder) / MAIL_RECORD
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        raise NotRead("a link or not a file")
+    if st.st_uid != os.geteuid():
+        raise NotRead("another account's")
+    return path, st.st_size
+
+
+def mail_record(folder):
+    """The pipeline's own mail record as one consistent database (bytes), copied in memory while the pipeline may be writing. None
+    when there is none. For its backup: the copy in shared/ is without the messages and reports handled (shared_files.NOT_SHARED).
+    folder: the data folder as the pipeline's .env says it, for a restore comes before the first settings in shared/."""
+    own = _own_record(folder)
+    if own is None:
+        return None
+    source, copied = sqlite3.connect(f"file:{quote(str(own[0]))}?mode=ro", uri=True, timeout=30), sqlite3.connect(":memory:")
+    try:
+        source.backup(copied)
+        if copied.execute("PRAGMA quick_check").fetchone() != ("ok",):
+            raise NotRead("damaged")
+        return copied.serialize()
+    except sqlite3.Error as e:
+        raise NotRead(f"SQLite: {e}") from e
+    finally:
+        source.close()
+        copied.close()
+
+
+def mail_record_as_is(folder):
+    """The mail record's bytes as they lie there, damaged or not (a restore compares them before it replaces it), or None."""
+    own = _own_record(folder)
+    if own is None:
+        return None
+    data = _read_bytes(*own)
+    if data is None:
+        raise NotRead("cannot be read")
+    return data
 
 
 def held(pdir, ma=None):

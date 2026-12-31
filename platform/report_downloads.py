@@ -15,6 +15,7 @@ from analytics_api import _breakdown  # noqa: E402  (a top list with what it lea
 import analytics_api as _an  # noqa: E402  (the analysis kept per day and viewer, the day's host facts; svcwarm)
 import much_viewed  # noqa: E402  (how many different hosts a person was shown)
 import name_sources  # noqa: E402  (a card's title beside its badge)
+from schedule import awaited_words, figure, note_row  # noqa: E402  (a file made while the day's reports are awaited says so)
 import people as _people  # noqa: E402  (who made a download: full name and person code, never the sign-in name)
 
 
@@ -65,12 +66,19 @@ def _pdf_label():
 
 
 def _file_base(parts):
+    """A download's name: a part over 40 letters ends after a whole word."""
     import re as _re
-    return "looking-glass_" + ("_".join(_re.sub(r"[^\w.-]+", "-", str(p)).strip("-")[:40] for p in parts if p) or "report")
+
+    def short(p):
+        s = _re.sub(r"[^\w.-]+", "-", str(p)).strip("-")
+        cut = s[:41].rfind("-")
+        return s if len(s) <= 40 else s[:cut if cut > 20 else 40]
+    return "looking-glass_" + ("_".join(short(p) for p in parts if p) or "report")
 
 
-def _report_response(pdf, base, cols, prow):
-    """format=pdf: the PDF alone. Otherwise (default) a ZIP with the PDF and the complete list as CSV."""
+def _report_response(pdf, base, cols, prow, awaited=""):
+    """format=pdf: the PDF alone. Otherwise (default) a ZIP with the PDF and the complete list as CSV. awaited: the day,
+    while its reports are not in yet: the list's last row says so."""
     import io as _io, zipfile
     if _A.request.args.get("format") == "pdf":
         return _A.Response(pdf, mimetype="application/pdf",
@@ -81,12 +89,23 @@ def _report_response(pdf, base, cols, prow):
     w.writerow([lbl for _, lbl in cols])
     for r in prow:
         w.writerow([r.get(k, "") for k, _ in cols])
+    if awaited:
+        w.writerow(note_row(awaited, bool(prow), len(cols)))
     z = _io.BytesIO()
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{base}.pdf", pdf)
         zf.writestr(f"{base}.csv", "\ufeff" + buf.getvalue())
     return _A.Response(z.getvalue(), mimetype="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{base}.zip"', "Cache-Control": "no-store"})
+
+
+def _awaited_figures(I, pts, kpis):
+    """The points and key figures as printed while the day's reports are awaited: that is said first, a 0 is "–"."""
+    day = I.get("awaited")
+    if not day:
+        return pts, kpis
+    return ([awaited_words(day, bool(I.get("total")))] + (pts if I.get("total") else []),
+            [(figure(v, day), label.replace("day's 0 ", "day's ")) for v, label in kpis])
 
 
 def _short(x):
@@ -317,11 +336,12 @@ def api_insight_report_pdf():
     kpis = [(f"{I.get('total', 0):,}", "events in this selection"), (pct(I.get("share", 0), 1), f"of the day's {count(I.get('all_total', 0), 'event')}"),
             (f"{I.get('hosts', 0):,}", "source hosts"), (f"{I.get('reports', 0):,}", "reports"),
             (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports (whole day)"), (f"{I.get('multi_infected', 0):,}", "hosts with several infections (whole day)"),
-            (f"{I.get('regular_beacons', 0):,}", "hosts beaconing regularly"), (I.get("beacon_median_label") or "", "typical repeat interval"),
+            (f"{I.get('regular_beacons', 0):,}", "hosts beaconing regularly" + (" (these events)" if I.get("total", 0) < I.get("all_total", 0) else "")), (I.get("beacon_median_label") or "", "typical repeat interval"),
             (f"{I.get('c2_hosts', 0):,}", "C2 / sinkhole domains"), (f"{I.get('dst_ips', 0):,}", "destination IPs"),
             (f"{peak:02d}:00 UTC" if peak is not None else "", "peak hour"), (f"{len(rows):,}", "entries in this list")]
     if I.get("decoded_beacons") is not None:
         kpis.append((f"{I['decoded_beacons']:,}", "decoded beacons"))
+    pts, kpis = _awaited_figures(I, pts, kpis)
     B = I.get("breakdowns") or {}
     for r in B.get("src_city") or []:
         r["label"] = str(r.get("label") or "").title()
@@ -365,7 +385,7 @@ def api_insight_report_pdf():
     pdf = reports_pdf.build(spec)
     _A.AUTH["audit"].add("report_pdf", user=(getattr(_A.g, "user", None) or {}).get("user", ""), target=f"comms:{D.get('metric')}",
                       detail=f"{sel[:80]} · {len(rows)} rows")
-    return _A._report_response(pdf, base, cols, prow)
+    return _A._report_response(pdf, base, cols, prow, I.get("awaited") or "")
 
 
 @_R.route("/api/svc/report.pdf")
@@ -391,12 +411,13 @@ def api_svc_report_pdf():
         hours = [sum(v[i] for v in hb.values()) for i in range(24)]
     peak = I.get("peak_hour")
     B = I.get("breakdowns") or {}
+    here = " (these records)" if I.get("total", 0) < I.get("day_total", 0) else ""      # beside the figures of the whole day
     kpis = [(f"{I.get('total', 0):,}", "records in this selection"), (pct(I.get("share", 0), 1), f"of the day's {count(I.get('day_total', 0), 'record')}"),
-            (f"{I.get('hosts', 0):,}", "hosts"), (f"{I.get('vulnerable_hosts', 0):,}", "hosts with a concrete issue"),
+            (f"{I.get('hosts', 0):,}", "hosts"), (f"{I.get('vulnerable_hosts', 0):,}", "hosts with a concrete issue" + here),
             (f"{I.get('multi_issue_hosts', 0):,}", "hosts with several issues (whole day)"), (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports (whole day)"),
             (f"{I.get('critical', 0):,}", "critical records"), (f"{I.get('high', 0):,}", "high-severity records"),
             (f"{I.get('services', 0):,}", "services (reports)"), (f"{I.get('networks', 0):,}", "networks"),
-            (f"{I.get('issues', 0):,}", "different issues"), (f"{I.get('regions', 0):,}", "regions" + (" (without Unknown region)" if any(r.get("value") == "Unknown region" for r in B.get("region") or []) else ""))]
+            (f"{I.get('issues', 0):,}", "different issues" + here), (f"{I.get('regions', 0):,}", "regions" + (" (without Unknown region)" if any(r.get("value") == "Unknown region" for r in B.get("region") or []) else ""))]
     total = I.get("total", 0)
     titles = [("service", "Services (reports)"), ("family", "Report families"), ("issue", "Issues"), ("severity", "Severity"),
               ("network", "Networks"), ("region", "Regions"), ("city", "Cities"), ("port", "Ports"), ("tag", "Tags"),
@@ -438,7 +459,7 @@ def api_svc_report_pdf():
                           f"catalog): {', '.join(kev[:8])}"
                           # the rest named as a count, never cut off with "…" (2026-11-18)
                           + (f" and {len(kev) - 8} more, each explained under Issues explained" if len(kev) > 8 else "")
-                          + ". Hosts with these should be patched first.")
+                          + ". Patch these before the other issues.")
         crit = [i for i, x in enr.items() if (x.get("cvss") or {}).get("score") and x["cvss"]["score"] >= 9]
         if crit:
             pts.append(f"{len(crit)} CVE{'s' if len(crit) != 1 else ''} in this selection {'is' if len(crit) == 1 else 'are'} rated critical (CVSS 9 or more).")
@@ -460,6 +481,7 @@ def api_svc_report_pdf():
                         ", ".join(r.get("services") or []), f"{r.get('events', 0):,}", r.get("network"), r.get("device")] for r in top],
                       [0.11, 0.13, 0.22, 0.22, 0.06, 0.13, 0.13])
     cols, prow = _A._pdf_rows(D.get("columns") or [], rows, enr, issues=True, row_name=D.get("row_kind") == "issue")
+    pts, kpis = _awaited_figures(I, pts, kpis)
     sel = _A._pdf_label() or ("The whole day" if I.get("total") == I.get("day_total") else "A part of the day's records")
     base = _A._file_base([I.get("day"), sel, D.get("metric")])
     spec = {"platform_label": "Publicly accessible / vulnerable services", "title": D.get("title"), "selection": sel,
@@ -475,7 +497,7 @@ def api_svc_report_pdf():
     pdf = reports_pdf.build(spec)
     _A.AUTH["audit"].add("report_pdf", user=(getattr(_A.g, "user", None) or {}).get("user", ""), target=f"services:{D.get('metric')}",
                       detail=f"{sel[:80]} · {len(rows)} rows")
-    return _A._report_response(pdf, base, cols, prow)
+    return _A._report_response(pdf, base, cols, prow, I.get("awaited") or "")
 
 
 @_R.route("/api/insight")
@@ -494,6 +516,7 @@ def api_insight():
     key = _an._view_key("insight", day, demo, kind, value)
     out = dict(_an._VIEW.get(key, lambda: _insight_core(day, kind, value, demo, beacons=key[4])))
     out["as_of"] = _A.iso(rn)
+    out["awaited"] = _A.schedule.awaited(day.start)
     out["current_hour"] = max(0, min(23, int((rn.timestamp() - day.start.timestamp()) // 3600)))   # replay position marker only
     if not demo:                     # the "Abnormal issue count" label, for a viewer with the unmasked permission (P2)
         import host_table
@@ -680,7 +703,7 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
         if kind == "src_ip" and len(host_sources.get(host_ip, ())) > 1:
             insights.append(f"This host appears in {len(host_sources[host_ip])} different reports on the same day.")
         if intervals:
-            insights.append(f"Hosts seen at three or more different times typically repeat every {_A._fmt_dur(_A._median(intervals))} (median). "
+            insights.append(f"Hosts seen at three or more different times{' in these events' if n < len(sofar) else ''} typically repeat every {_A._fmt_dur(_A._median(intervals))} (median). "
                             f"{regular:,} of these {count(len(intervals), 'host')} {'repeats' if regular == 1 else 'repeat'} at a regular rhythm, which points to automated beaconing or scripted attacks.")
         if multi:
             insights.append(f"{multi:,} of these hosts {'shows' if multi == 1 else 'show'} more than one infection / category on the same day, which suggests several infections on one device or proxy software bundled with malware.")

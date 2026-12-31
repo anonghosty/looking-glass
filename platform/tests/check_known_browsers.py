@@ -260,7 +260,7 @@ print("4. What ends it")
 
 
 def by_admin(action, **more):
-    return post(sign_in(name=ADMIN)[0], f"/api/admin/users/{WHO}", {"action": action, **more}).status_code == 200
+    return post(sign_in(name=ADMIN)[0], "/api/admin/users/change", {"name": WHO, "action": action, **more}).status_code == 200
 
 
 def of_session():
@@ -277,7 +277,7 @@ ENDS = (("their own new password", lambda c: post(c, "/api/account/password", {"
         ("Disable", lambda _c: by_admin("revoke")), ("Disable and Restore", lambda _c: by_admin("revoke") and by_admin("restore")),
         ("Reset authenticator", lambda _c: by_admin("reset_mfa")), ("Delete", lambda _c: by_admin("delete")),
         ("End sessions", lambda _c: by_admin("kick")), ("one session ended by an administrator", lambda _c: of_session()),
-        ("passkeys reset by an administrator", lambda _c: post(sign_in(name=ADMIN)[0], f"/api/admin/users/{WHO}/passkeys/reset", {}).status_code == 200),
+        ("passkeys reset by an administrator", lambda _c: post(sign_in(name=ADMIN)[0], "/api/admin/users/passkeys/reset", {"name": WHO}).status_code == 200),
         ("a passkey removed", lambda c: post(c, "/api/passkeys/" + "a" * 16 + "/remove", {}).status_code == 200),
         ("Forget them all", lambda c: post(c, KB.ROUTE, {}).get_json() == {"ok": True, "browsers": 0}))
 for label, end in ENDS:

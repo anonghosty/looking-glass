@@ -171,23 +171,17 @@
   let back, box, body, st = null;
   function shell() {
     if (box) return;
-    back = el("div", "ig-back"); back.hidden = true;
-    box = el("section", "ig-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "igName");
-    const head = el("header", "ig-head");
-    const icon = el("div", "ig-icon"); icon.append(svg(ICON.intel, 20));
-    const titles = el("div", "ig-titles");
-    const eyebrow = el("div", "ig-eyebrow"); eyebrow.append(el("span", null, "Intel gathered"), el("span", "ig-dot", "·"), el("span", "ig-sec")); eyebrow.lastChild.id = "igSec";
-    const name = el("h2", "ig-name"); name.id = "igName";
+    back = el("div", "pop-back ig-back"); back.hidden = true;
+    box = el("section", "pop pop-w ig-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "igName");
+    const { head, name, x } = window.LGDialogs.head({ kind: "", title: "", id: "igName", icon: "search", close: "Close (Esc)" });
+    const eyebrow = head.querySelector(".m-kicker"); eyebrow.classList.add("ig-eyebrow"); eyebrow.append(el("span", null, "Intel gathered"), el("span", "ig-dot", "·"), el("span", "ig-sec")); eyebrow.lastChild.id = "igSec";
     const meta = el("div", "ig-meta"); meta.id = "igMeta";
-    titles.append(eyebrow, name, meta);
-    const tools = el("div", "ig-tools");
+    name.after(meta);
     const sw = el("label", "ig-search"); sw.append(svg(ICON.search, 14));
     const q = el("input"); q.id = "igQ"; q.type = "text"; q.spellcheck = false; q.placeholder = "Search values"; q.setAttribute("aria-label", "Search the values (press / )"); q.autocomplete = "off";
     sw.append(q, el("kbd", null, "/"));
-    const x = iconBtn(ICON.close, "Close (Esc)", close, "ig-close");
-    tools.append(sw, x);                           // values are listed by records, most first
-    head.append(icon, titles, tools);
-    body = el("div", "ig-body");
+    x.classList.add("ig-close"); x.addEventListener("click", close); x.before(sw);
+    body = el("div", "ig-body pop-body");
     box.append(head, body);
     back.addEventListener("click", close);
     q.addEventListener("input", () => { if (st) { st.q = q.value.trim().toLowerCase(); paint(); } });
@@ -210,7 +204,7 @@
     });
     document.body.append(back, box);
   }
-  function close() { back.hidden = true; box.hidden = true; document.documentElement.classList.remove("ig-open"); st = null; }
+  function close() { back.hidden = true; box.hidden = true; st = null; }
 
   // ---------------- "Looking Glass asks": one analysis box per match
   const KIND_OF = { 1: "Both platforms", 2: "Undefined name", 3: "Two names", 4: "Two reports", 5: "Beacon vs name" };
@@ -422,7 +416,7 @@
   // ---------------- across reports: which reports see the same devices, and which indicators turn up in several
   // what a pattern's devices carry (services_intel.carried): the CVEs, issues and infections on them, each with how
   // many of the pattern's devices; a name opens its Intel gathered. Names and counts only (the user, 2026-11-19)
-  function carriesLine(cr, devices) {
+  function carriesLine(cr, devices, awaited) {
     const box = el("div", "ig-carries");
     const groups = [["cves", "CVEs", "issues", "cve"], ["issues", "Issues", "issues", "iss"], ["infections", "Infections", "infections", "inf"]];
     let any = false;
@@ -442,7 +436,7 @@
       if (g.total > g.names.length) list.append(el("span", "ig-carries-more", `and ${fmt(g.total - g.names.length)} more`));
       row.append(list); box.append(row);
     }
-    if (!any) box.append(el("span", "ig-carries-none", "No CVE, issue or infection on these devices on the report day."));
+    if (!any) box.append(el("span", "ig-carries-none", window.LGLoader.none(awaited, "No CVE, issue or infection on these devices on the report day.")));
     return box;
   }
 
@@ -486,7 +480,7 @@
       if (st.q) c0.append(el("p", "ig-empty", `Nothing matches “${st.q}”.`));
       else if (d.section === "services") c0.append(el("p", "ig-empty", (a.multi_devices || 0)
         ? `${plural(a.multi_devices, "device")} of this report ${a.multi_devices === 1 ? "is" : "are"} in other services reports too, but no exact pattern is shared by ${d.min_hosts || 5} or more: smaller groups are not shown, to keep hosts unidentifiable.`
-        : "None of this report's devices is in another services report on the report day."));
+        : window.LGLoader.none(d.cross?.awaited, "None of this report's devices is in another services report on the report day.")));
       else if (a.multi_devices || 0) c0.append(el("p", "ig-empty", "No device in more than one report carried this pattern's set there."));
       else c0.append(noOverlap(st.d.reports.map((r) => r.report), named));
     }
@@ -521,7 +515,7 @@
         for (const p of x.parts) { const blk = el("div", `ig-xc-part${p.report === d.name ? " cur" : ""}`); const hd = el("div", "ig-xc-reps"); hd.append(numChip(rn(p.report), x.devices)); blk.append(hd, chipSet(p.items)); parts.append(blk); }
       }
       if (st.focus && !x.parts.some((p) => p.items.includes(st.focus))) li.classList.add("dim");
-      if (x.carries) parts.append(carriesLine(x.carries, x.devices));
+      if (x.carries) parts.append(carriesLine(x.carries, x.devices, d.cross?.awaited));
       const pat = x.parts.map((p) => `${rn(p.report)}: ${p.items.join(", ") || "-"}`).join(" | ");
       if (x.code) { const cr = el("div", "ig-code-row"); cr.append(codeChip(x.code, `${d.title || d.name} across ${pat}`), noteBtn(x.code, `Across ${pat}`)); parts.append(cr); }
       else parts.append(el("span", "ig-held", d.across?.held));
@@ -628,7 +622,7 @@
     t.append(el("i"), el("b", null, "Also in the network communications reports"),
       el("span", null, s.hosts ? `${plural(s.hosts, "device")} (${pct(s.share)} of this report's) are in the network communications reports too: an exposed service on a device that is already infected`
         : noDay ? "Not available: no day of the network communications reports is in memory"
-          : "None of this report's devices is in the network communications reports of the report day"));
+          : window.LGLoader.none(d.cross?.awaited, "None of this report's devices is in the network communications reports of the report day")));
     h.append(t); c.append(h);
     if (s.hosts && s.sets) {                       // which sinkhole reports these hosts are in, each host once
       const reps = el("div", "ig-set ig-sink-reps"); reps.append(el("span", "ig-sink-k", "In these reports"), seenIn(s.sets)); c.append(reps);
@@ -676,7 +670,7 @@
     const infs = svcSec ? [] : (x.infections || []).filter((i) => i.name.toLowerCase() !== me && qOk(i.name));
     const bi = svcSec ? el("div") : block(d.section === "issues" ? "Infections" : "Other infections", !infs.length ? "none"
       : d.section === "issues" ? `${plural(x.infections_hosts, "device")} in the network communications reports` : `${plural(infs.length, "other infection")} on these devices`, "inf");
-    if (!infs.length && !svcSec) bi.append(el("p", "ig-empty", d.section === "issues" ? "None of these hosts is in the network communications reports of the report day." : "The network communications reports name no other infection on these devices on the report day."));
+    if (!infs.length && !svcSec) bi.append(el("p", "ig-empty", window.LGLoader.none(x.awaited, d.section === "issues" ? "None of these hosts is in the network communications reports of the report day." : "The network communications reports name no other infection on these devices on the report day.")));
     for (const i of infs) {
       const row = el("div", `ig-every-r${st.focus && st.focus !== i.name ? " dim" : ""}`);
       const nm = el("button", "ig-where-name", i.name); nm.type = "button"; nm.title = `Intel gathered for ${i.name}`;
@@ -695,7 +689,7 @@
     // CVEs and issues (other than this one)
     const iss = (x.issues || []).filter((i) => i.name !== d.name && qOk(i.name));
     const bc = block("CVEs and issues", iss.length ? `${fmt(x.issues_total)} on these hosts` : "none", "cve");
-    if (!iss.length) bc.append(el("p", "ig-empty", "No CVE or other issue on these hosts in the services reports of the report day."));
+    if (!iss.length) bc.append(el("p", "ig-empty", window.LGLoader.none(x.awaited, "No CVE or other issue on these hosts in the services reports of the report day.")));
     else {
       // each CVE or issue with the services reports it was found in (what a researcher is about to send)
       const ul = el("div", "ig-every-iss"), openI = (st.open || {}).iss;
@@ -721,7 +715,7 @@
     // services, with their pattern combinations
     const svc = (x.services || []).filter((s) => s.report !== d.name && (qOk(s.title) || s.combinations.some((k) => k.items.some(qOk))));
     const bs = block(svcSec ? "Other services reports" : "Services", svc.length ? plural(svc.length, "report") : "none", "svc");
-    if (!svc.length) bs.append(el("p", "ig-empty", "None of these hosts is in the services reports of the report day."));
+    if (!svc.length) bs.append(el("p", "ig-empty", window.LGLoader.none(x.awaited, "None of these hosts is in the services reports of the report day.")));
     const open_ = (st.open || {}).every;
     // grouped by kind of report, each kind with its count and names: vulnerability, services, other categories
     const KORD = ["Vulnerability reports", "Services reports"];
@@ -763,7 +757,7 @@
       const more = el("button", "ig-more", `Show all ${svc.length} reports`); more.type = "button";
       more.addEventListener("click", () => { st.open = { ...(st.open || {}), every: true }; paint(); }); bs.append(more);
     }
-    c.append(el("p", "ig-foot", `On the report day (${(x.days || []).join(", ")}). A pattern value is shown only when 5 or more hosts share it; hosts are counted, never shown.`));
+    c.append(el("p", "ig-foot", `On the report day (${(x.days || []).join(", ")}). A pattern value is shown only when 5 or more hosts share it on the whole report day; the numbers here count this selection. Hosts are counted, never shown.`));
     return c;
   }
   // services: the report's overview (kb-services.js) and its pattern fields (kb-services-patterns.js) in the same window
@@ -899,7 +893,7 @@
     $("igName").textContent = name; $("igSec").textContent = SEC[section] || SEC.infections; $("igMeta").replaceChildren();
     $("igQ").value = q || "";                     // Explore (a match): the indicator searched for at once (2026-11-15)
     body.replaceChildren(el("div", "ig-loading lg-loading", "Gathering the indicators from the reports…"));   // the searching logo (loader.js)
-    back.hidden = false; box.hidden = false; document.documentElement.classList.add("ig-open");
+    back.hidden = false; box.hidden = false;
     let d; try { d = await get(`/api/intel?section=${encodeURIComponent(section || "infections")}&name=${encodeURIComponent(name)}`); }
     catch (e) { if (gen === openGen && !box.hidden) body.replaceChildren(el("p", "ig-empty", `Could not gather the intel: ${window.LGLoader.errorText(e)}`)); return; }
     if (gen !== openGen || box.hidden) return;
@@ -1201,7 +1195,7 @@
     shell();
     $("igName").textContent = o.title || code; $("igSec").textContent = SEC.pattern; $("igMeta").replaceChildren(); $("igQ").value = "";
     body.replaceChildren(el("div", "ig-loading lg-loading", "Gathering the pattern's issues and what comes with them…"));
-    back.hidden = false; box.hidden = false; document.documentElement.classList.add("ig-open");
+    back.hidden = false; box.hidden = false;
     const why = (e) => (window.LGLoader?.errorText ? window.LGLoader.errorText(e) : String(e?.message || e));
     let j, keys;
     try {
@@ -1329,7 +1323,7 @@
     $("igName").textContent = x.value; $("igSec").textContent = `Looking Glass asks · ${KIND_OF[x.priority] || "Match"}`;
     $("igMeta").replaceChildren(); $("igQ").value = "";
     body.replaceChildren(el("div", "ig-loading lg-loading", "Gathering the records that carry it…"));
-    back.hidden = false; box.hidden = false; document.documentElement.classList.add("ig-open");
+    back.hidden = false; box.hidden = false;
     let d; try { d = await get(`/api/intel/match?kind=${encodeURIComponent(x.kind)}&value=${encodeURIComponent(x.value)}`); }
     catch (e) { if (gen === openGen && !box.hidden) body.replaceChildren(el("p", "ig-empty", `Could not gather the match: ${window.LGLoader.errorText(e)}`)); return; }
     if (gen !== openGen || box.hidden) return;
@@ -1471,6 +1465,25 @@
       }
       if (cell.dataset.intelMode === "append") { cell.querySelector(".ig-seen-list")?.remove(); cell.append(list); }
       else cell.replaceChildren(list);
+    }
+  }
+
+  // the cards fill after the page has opened and grow. A browser that does not keep the reader's place by itself (Safari) would move what is read
+  // below them: put back before it is drawn, when the card began above the window and ended in its upper half.
+  // Only until the reader uses that card: what they open in it must not move the page
+  if (!PATTERNS_ONLY && !CSS.supports("overflow-anchor", "none")) {
+    const tall = new Map();
+    const grown = new ResizeObserver((seen) => {
+      for (const { target: card } of seen) {
+        const top = card.getBoundingClientRect().top, now = card.offsetHeight, was = tall.get(card);
+        if (now !== was && top < 0 && top + was < innerHeight / 2) window.scrollBy({ top: now - was, behavior: "instant" });
+        tall.set(card, now);
+      }
+    });
+    for (const card of document.querySelectorAll("main .st-card")) {
+      if (card.parentElement.closest(".st-card")) continue;
+      tall.set(card, card.offsetHeight); grown.observe(card);
+      for (const e of ["pointerdown", "keydown"]) card.addEventListener(e, () => grown.unobserve(card), { once: true, capture: true });
     }
   }
 

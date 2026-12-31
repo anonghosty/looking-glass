@@ -4,13 +4,17 @@
 draw the app's two fonts? On a machine without any font of its own it cannot: a word that waits for its font has no
 stand-in, Chromium gives the font up, every word is 0 px wide, and nothing is then too wide, cut or on two lines.
 Not a check itself. It closes the page it was given. blind = letters(browser.new_page()); ok(LETTERS, not blind, blind); with an async page, await it.
-And for every browser test: browser_tools, the start with a Python that has a browser."""
+And for every browser test: browser_tools, the start with a Python that has a browser; answered, a page that opened; Kept and Loose, for
+one that leaves requests of a page without an answer."""
 import base64
+import gc
 import glob
 import inspect
+import logging
 import os
 import sys
 
+SAID = "x-check-said"      # the header in which a test's own server says why it answered 500 (template_names.py)
 LETTERS = "the browser draws the app's two fonts (a word of each is wider than nothing)"
 FONTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "fonts")
 # the word stands on the page before its font is there, as on the app's pages: a font loaded first is drawn on any machine
@@ -36,6 +40,52 @@ def letters(page):
         return closed()
     page.close()
     return said
+
+
+def answered(r):
+    """What page.goto() brought. A server that answered 500 is said at once in its own words, not after the wait for what its page never draws."""
+    if r is not None and r.status >= 500:
+        raise RuntimeError(f"{r.url} answered {r.status}: {r.headers.get(SAID, 'the server said no more')}")
+    return r
+
+
+class Kept(list):
+    """The requests a check leaves without an answer on purpose: ctx.route(what, kept.hold). kept.close(ctx) ends these, and only these, before
+    the page closes: a page that closes over an open request makes Playwright print a traceback that looks like a fault."""
+    over = False
+
+    def hold(self, route):
+        if self.over:
+            route.abort()
+        else:
+            self.append(route)
+
+    def close(self, ctx):
+        self.over = True
+        while self:
+            self.pop().abort()
+        ctx.close()
+
+
+NOT_LOOSE = "nothing broke off beside the rows: Playwright printed no traceback of its own"
+
+
+class Loose(logging.Handler):
+    """What breaks off inside Playwright is only printed, by asyncio's own logger: printed here too, and kept for the row
+    ok(NOT_LOOSE, not loose.all(), loose.said), asked after the browser has ended."""
+
+    def __init__(self):
+        super().__init__()
+        self.said = []
+        logging.getLogger("asyncio").addHandler(self)
+
+    def emit(self, record):
+        self.said.append(f"{record.getMessage()[:160]} {record.exc_info[1]!r}" if record.exc_info else record.getMessage()[:200])
+        print(self.format(record), file=sys.stderr, flush=True)
+
+    def all(self):
+        gc.collect()      # a task left behind is said when it is cleared away
+        return self.said
 
 
 def browser_tools(script, **env):

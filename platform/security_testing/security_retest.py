@@ -500,12 +500,12 @@ def _past_notice(s, h, body):
     return s, h
 
 
-def login(name, pw, secret, op=None, code=None, nxt="/", remember=False):
+def login(name, pw, secret, op=None, code=None, remember=False):
     op, jar = (op, None) if op else client()
-    s1, h1, b1 = req(op, "/login", dict({"username": name, "password": pw, "next": nxt}, **({"remember": "1"} if remember else {})))
+    s1, h1, b1 = req(op, "/login", dict({"username": name, "password": pw}, **({"remember": "1"} if remember else {})))
     if PUBLIC and code is None and s1 == 200 and 'name="step" value="passkey"' in b1 and PK.get(name):
         cred = passkey_answer(op, PK[name][0])
-        s2, h2, b2 = req(op, "/login", {"step": "passkey", "credential": json.dumps(cred or {}), "next": nxt})
+        s2, h2, b2 = req(op, "/login", {"step": "passkey", "credential": json.dumps(cred or {})})
         s2, h2 = _past_notice(s2, h2, b2)
         if s2 == 302:
             signed_in(op, name, secret)
@@ -519,7 +519,7 @@ def login(name, pw, secret, op=None, code=None, nxt="/", remember=False):
             time.sleep(30 - time.time() % 30 + 0.5)          # (rechecked: a clock synced by NTP / WSL can step back)
             step = int(time.time() // 30)
         code = totp_at(secret, step)
-    s2, h2, b2 = req(op, "/login", {"step": "mfa", "code": code, "next": nxt})
+    s2, h2, b2 = req(op, "/login", {"step": "mfa", "code": code})
     s2, h2 = _past_notice(s2, h2, b2)
     if fresh and s2 == 302:
         LAST[name] = step
@@ -838,7 +838,7 @@ def end_selftest_sessions():
     404 for one that is gone. Returns how many."""
     n = 0
     for name in [a for a in users.all() if a.startswith(SELFTEST_PREFIX)]:
-        r = urllib.request.Request(f"{B}/api/admin/users/{name}", data=b'{"action": "kick"}', method="POST",
+        r = urllib.request.Request(f"{B}/api/admin/users/change", data=json.dumps({"name": name, "action": "kick"}).encode(), method="POST",
                                    headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(r, timeout=10) as answer:  # nosec B310  # this installation's own address (B)
             n += json.load(answer)["ended"]
@@ -882,16 +882,14 @@ try:
     _, (s, _), _ = login(ADMIN, "wrong-password-123", asec); ok("wrong password refused", s == 401, str(s))
     _, (s, _), _ = login("nobody-here", "x" * 14, asec); ok("unknown name refused the same way", s == 401, str(s))
     op, (s, loc), h = login(ADMIN, apw, asec, code="000000"); ok("right password + wrong code refused", s == 401, str(s))
-    op, (s, loc), h = login(ADMIN, apw, asec, nxt="//evil.example/x")
+    op, (s, loc), h = login(ADMIN, apw, asec)
     used = totp_at(asec, LAST.get(ADMIN, 0))
     ok("password + authenticator code -> logged in", s == 302, f"{s} {loc}")
-    # a hostile next= is dropped: the sign-in lands on this site's own start (every role's Overview since 2026-11-14)
-    # since 2026-11-19 through /welcome (the dive after signing in), which then opens next= on this site only
-    ok("redirect after login stays on this site (no open redirect)", loc in ("/", B + "/", "/overview", B + "/overview",
-       "/welcome?next=/overview", B + "/welcome?next=/overview", "/welcome?next=/", B + "/welcome?next=/"), loc)
+    # through /welcome (the dive after signing in), whose address names no page
+    ok("redirect after login stays on this site (no open redirect)", loc in ("/welcome", B + "/welcome"), loc)
     for hostile in ("//evil.example/x", "https://evil.example/", "/\\evil.example"):
         sw, _, bw = req(op, "/welcome?next=" + urllib.parse.quote(hostile, safe=""))
-        ok(f"/welcome refuses next={hostile} (opens the Overview)", sw == 200 and 'data-next="/"' in bw and "evil" not in bw, str(sw))   # "/" is the Overview (2026-12-02)
+        ok(f"/welcome reads no next= in its address ({hostile})", sw == 200 and 'data-place=""' in bw and "evil" not in bw, str(sw))
     cookie = h.get("Set-Cookie", "")
     ok("session cookie HttpOnly, SameSite=Strict, Path=/", "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Path=/" in cookie, cookie.split(";")[0][:20] + "…")
     if TLS:
@@ -907,22 +905,22 @@ try:
         ok("public installation: the first sign-in registered the account's two passkeys", len(PK.get(ADMIN, [])) == 2
            and _passkey_store().count(ADMIN) == 2, str(_passkey_store().count(ADMIN)))
         pop_, _ = client()
-        s, _, b_ = req(pop_, "/login", {"username": ADMIN, "password": apw, "next": "/"})
+        s, _, b_ = req(pop_, "/login", {"username": ADMIN, "password": apw})
         ok("public installation: after the password, the passkey step (no code is asked)",
            s == 200 and 'name="step" value="passkey"' in b_ and 'name="step" value="mfa"' not in b_, str(s))
         cred = passkey_answer(pop_, PK[ADMIN][0])
-        s, _, _ = req(pop_, "/login", {"step": "passkey", "credential": json.dumps(cred or {}), "next": "/"})
+        s, _, _ = req(pop_, "/login", {"step": "passkey", "credential": json.dumps(cred or {})})
         ok("password + passkey -> logged in", s == 302, str(s))
         rop_, _ = client()
-        req(rop_, "/login", {"username": ADMIN, "password": apw, "next": "/"})
+        req(rop_, "/login", {"username": ADMIN, "password": apw})
         passkey_answer(rop_, PK[ADMIN][1])                       # a new challenge for this sign-in
-        s, _, _ = req(rop_, "/login", {"step": "passkey", "credential": json.dumps(cred or {}), "next": "/"})
+        s, _, _ = req(rop_, "/login", {"step": "passkey", "credential": json.dumps(cred or {})})
         ok("a passkey answer cannot be used twice (replay)", s == 401, str(s))
         fop_, _ = client()
-        req(fop_, "/login", {"username": ADMIN, "password": apw, "next": "/"})
-        s, _, _ = req(fop_, "/login", {"step": "passkey", "credential": json.dumps(passkey_answer(fop_, SoftKey()) or {}), "next": "/"})
+        req(fop_, "/login", {"username": ADMIN, "password": apw})
+        s, _, _ = req(fop_, "/login", {"step": "passkey", "credential": json.dumps(passkey_answer(fop_, SoftKey()) or {})})
         ok("a passkey that is not this account's is refused", s == 401, str(s))
-        s, _, b_ = req(fop_, "/login", {"step": "mfa", "code": totp_at(asec, int(time.time() // 30)), "next": "/"})
+        s, _, b_ = req(fop_, "/login", {"step": "mfa", "code": totp_at(asec, int(time.time() // 30))})
         ok("public installation: the authenticator code cannot stand in for the passkey", s != 302, str(s))
     lock_user = "lg-selftest-lock"
     for i in range(5):
@@ -1097,11 +1095,11 @@ try:
         ok("…its last page is the usual one, and no account is made",
            s == 200 and "waiting for approval" in done_dup and not users.get("lg-selftest-dup"), str(s))
     aop2, (s, _), _ = login(ADMIN, apw, asec); at = csrf(aop2)
-    s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "approve", "role": "external"}), {"Content-Type": "application/json"}, "POST")
+    s, _, _ = req(aop2, "/api/admin/users/change", json.dumps({"name": "lg-selftest-new", "action": "approve", "role": "external"}), {"Content-Type": "application/json"}, "POST")
     ok("admin action without CSRF token refused", s == 403, str(s))
     vop2, _, _ = login(VIEWER, vpw, vsec)
     s, _, _ = req(vop2, "/api/admin/users", None); ok("viewer cannot list users (403)", s == 403, str(s))
-    s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "approve", "role": "external"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, _ = req(aop2, "/api/admin/users/change", json.dumps({"name": "lg-selftest-new", "action": "approve", "role": "external"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("admin approves the account as external", s == 200, str(s))
     time.sleep(0.5)
     nop, (s, _), _ = login("lg-selftest-new", npw, nsec); ok("approved account logs in", s == 302, str(s))
@@ -1117,7 +1115,7 @@ try:
     _, _, home = req(nop, "/network-communications"); _, _, svc_page = req(nop, "/publicly-accessible-services")
     ok("external: pages carry no demo controls (data-masked)", 'data-masked="1"' in home and 'data-masked="1"' in svc_page)
     ok("external: the server tells the map that masking is enforced", json.loads(req(nop, "/api/clock")[2]).get("demo_forced") is True)
-    s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "role", "role": "analyst"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, _ = req(aop2, "/api/admin/users/change", json.dumps({"name": "lg-selftest-new", "action": "role", "role": "analyst"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("admin changes the role to analyst", s == 200, str(s))
     s, _, _ = req(nop, "/api/clock"); ok("role change ends the account's sessions", s == 401, str(s))
     nop, (s, _), _ = login("lg-selftest-new", npw, nsec)
@@ -1141,7 +1139,7 @@ try:
     ok("sessions list shows user, address, location and browser", mine and mine[0]["ip"] == "127.0.0.1" and mine[0]["location"] == "This computer" and mine[0]["browser"] == UA)
     s, _, _ = req(aop2, f"/api/admin/sessions/{mine[0]['id']}/end" if mine else "/api/admin/sessions/0000000000000000/end", b"{}", {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("admin kicks the session", s == 200 and req(nop, "/api/clock")[0] == 401, str(s))
-    s, _, b_ = req(aop2, f"/api/admin/users/{ADMIN}", json.dumps({"action": "revoke"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, b_ = req(aop2, "/api/admin/users/change", json.dumps({"name": ADMIN, "action": "revoke"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("an admin cannot revoke their own account", s == 400, str(s))
     rl = json.loads(req(aop2, "/api/admin/roles")[2])["roles"]
     s, _, _ = kept_post(aop2, "/api/admin/roles", lambda now: json.dumps({"roles": {k: v for k, v in now.items() if k != "analyst"}}), {"Content-Type": "application/json", "X-CSRF-Token": at}, aop2)
@@ -1154,14 +1152,15 @@ try:
     s, _, _ = kept_post(aop2, "/api/admin/roles", lambda now: json.dumps({"roles": _roles_back(rl, now)}), {"Content-Type": "application/json", "X-CSRF-Token": at}, aop2)
     _TAKEBACK["ok"] = s == 200
     ok("...and takes the role back (the roles as they were)", s == 200, str(s))
-    s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "revoke"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, _ = req(aop2, "/api/admin/users/change", json.dumps({"name": "lg-selftest-new", "action": "revoke"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     _, (s2, _), _ = login("lg-selftest-new", npw, nsec)
     ok("revoked account cannot log in", s == 200 and s2 == 403, f"{s} {s2}")
-    au = json.loads(req(aop2, "/api/admin/audit?limit=300&q=lg-selftest-new&selftests=1")[2])["rows"]
+    au = json.loads(req(aop2, "/api/admin/audit?limit=300&selftests=1", json.dumps({"q": "lg-selftest-new"}),
+                        {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")[2])["rows"]
     evs = {r["event"] for r in au}
     ok("audit log has registration, approval, logins, role change, kick, revocation", {"registered", "user_approve", "login", "user_role", "kicked", "user_revoke"} <= evs, ", ".join(sorted(evs)))
     ok("audit entries carry address, location and browser", au and au[0]["ip"] == "127.0.0.1" and au[0]["location"] == "This computer" and au[0]["ua"])
-    s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "delete"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, _ = req(aop2, "/api/admin/users/change", json.dumps({"name": "lg-selftest-new", "action": "delete"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("admin deletes the account", s == 200 and not users.get("lg-selftest-new"), str(s))
 
     # Add a person (invites.py, the user 2026-11-19): a one-time sign-up link; the person sets their own password and
@@ -1188,10 +1187,11 @@ try:
     plain2, _ = client()
     s, _, pg_ = req(plain2, "/register?invite=" + urllib.parse.quote(tokv, safe=""))
     ok("the link works once: opened again, it says it no longer works", s == 403 and "no longer works" in pg_, str(s))
-    au = json.loads(req(aop2, "/api/admin/audit?limit=300&q=lg-selftest-inv&selftests=1")[2])["rows"]
+    au = json.loads(req(aop2, "/api/admin/audit?limit=300&selftests=1", json.dumps({"q": "lg-selftest-inv"}),
+                        {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")[2])["rows"]
     ok("the link's use is in the audit log, never the link", "invite_used" in {r["event"] for r in au}
        and tokv not in json.dumps(au), ", ".join(sorted({r["event"] for r in au})))
-    req(aop2, "/api/admin/users/lg-selftest-inv", json.dumps({"action": "delete"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    req(aop2, "/api/admin/users/change", json.dumps({"name": "lg-selftest-inv", "action": "delete"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("the invited test account is removed again", not users.get("lg-selftest-inv"))
 
     print("\nAttempts left and forgotten password")
@@ -1217,7 +1217,7 @@ try:
     ok("reset with authenticator code + recovery code works", s == 302 and "notice=" in h.get("Location", ""), str(s))
     ok("…and ends the account's existing sessions", req(vsess, "/api/clock")[0] == 401)
     _, (s, _), _ = login(VIEWER, newpw, vsec); ok("the new password works", s == 302, str(s))
-    s, _, _ = req(aop2, f"/api/admin/users/{VIEWER}", json.dumps({"action": "allow_reset"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, _ = req(aop2, "/api/admin/users/change", json.dumps({"name": VIEWER, "action": "allow_reset"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("admin allows a reset for 24 hours", s == 200, str(s))
     newpw2 = strong()
     s, _, _ = req(fop, "/forgot", {"mode": "self", "username": VIEWER, "code": fresh_code(VIEWER, vsec), "password": newpw2, "password2": newpw2})
@@ -1248,23 +1248,12 @@ try:
     # the probes of the 2026-11-17 security tests (Nuclei, ZAP signed out and in, an AI pentest with the claude-red
     # skills), kept so every release meets them again (the user, 2026-11-17)
     print("\nProbes from the 2026-11-17 security tests")
-    # a new installation has no administrator yet: its sign-in page then offers only "Let's get started", and the set-up
-    # form (with the one-time setup code) is on /register alone (anti-fingerprinting C, 2026-12-08; _login_card.html)
-    first_run = 'name="setup_code"' in req(anon, "/register")[2]
     for trick in ("/\t/evil.example", "/\n/evil.example", "/\\evil.example", "/\\/evil.example", " //evil.example",
                   "https://evil.example", "javascript:alert(1)", "\\\\evil.example"):
         _, _, lp_ = req(anon, "/login?next=" + urllib.parse.quote(trick, safe=""))
-        nv = re.search(r'name="next" value="([^"]*)"', lp_)
-        if not nv and first_run:
-            # no administrator yet (a new installation): the page offers the first administrator's set-up, not a sign-in
-            # form. What is checked there, never skipped (2026-11-26): the foreign target is nowhere on the page, in no
-            # spelling (raw, quoted, HTML-escaped), so nothing on it can send anyone there
-            forms = {trick, urllib.parse.quote(trick, safe=""), html_mod.escape(trick), "evil.example"}
-            leak = sorted(f for f in forms if f.strip() and f.strip() in lp_)
-            ok(f"first run: the set-up page carries no foreign next= ({trick!r})", not leak, ", ".join(leak))
-            continue
-        ok(f"sign-in keeps no foreign next= ({trick!r})", bool(nv) and not re.match(r"^\s*(/[\\/\t\r\n]|[\\/]{2}|\w+:)", nv.group(1) if nv else "x"),
-           nv.group(1) if nv else "no next field")
+        forms = {trick, urllib.parse.quote(trick, safe=""), html_mod.escape(trick), "evil.example", 'name="next"'}
+        leak = sorted(f for f in forms if f.strip() and f.strip() in lp_)
+        ok(f"the sign-in page carries nothing of a next= in its address ({trick!r})", not leak, ", ".join(leak))
     s, _, _ = req(anon, "/login", {"username": "x", "password": "y"}, {"Origin": "https://evil.example"})
     ok("sign-in posted from another site -> 403", s == 403, str(s))
     s, _, _ = req(anon, "/logout", b"", {"Origin": "https://evil.example"}, "POST")

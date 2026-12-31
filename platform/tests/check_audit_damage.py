@@ -11,7 +11,7 @@
    recorded, and the log is whole now with a past event, said for good. A changed last line stays a change for good, and
    an older signed checkpoint of a lost entry is never verified. The exit code: 0, 3 or 1.
 4. A stop while an archive is made: no entry twice, no half archive. An archive that cannot be read counts as changed, and
-   the proof package's CSV says that it is left out.
+   the proof package's CSV says that it is left out. An archive past its retention goes only once its note is on the disk.
 5. The update queue is emptied only after the log is on the disk.
 Made-up logs in a temporary folder; no database, no network.
 Run: ./tests/check_audit_damage.py"""
@@ -37,6 +37,7 @@ import audit_proof as AP  # noqa: E402
 import audit_queue as Q  # noqa: E402
 import audit_verifier as AV  # noqa: E402
 import auth  # noqa: E402
+import system_alerts  # noqa: E402
 
 checks, fails = 0, []
 ROOT = tempfile.mkdtemp(prefix="lg-audit-damage-")
@@ -309,6 +310,137 @@ def rotated(days):
     return good and r["head_file"] == "matches" and n == r["entries"], (seen(r), n, left)
 
 
+def from_before(d, seal=True):
+    """Six entries from before the chain, sealed, the older three gone with the retention, then three chained ones."""
+    c = AC.Chain(os.path.join(d, "audit.log"))
+    old, kept = ([dict(rec(f"{name}{i}", days)) for i in range(3)] for name, days in (("old", 500), ("kept", 0)))
+    write(c.path, "".join(json.dumps(x) + "\n" for x in old).encode())
+    c.retention_days = 10**5
+    c.rotate()
+    write(c.path, "".join(json.dumps(x) + "\n" for x in kept).encode())
+    write(c.head_path, json.dumps({"head": AV.sha(json.dumps(kept[-1])), "entries": 6}).encode())
+    c = again(c, "linked")
+    if seal:
+        s = c.seal()
+        c.append(dict(rec("sealed"), event="audit_sealed", detail=f"{s['entries']} entries written before the chain sealed · SHA-256 {s['sha256']}"))
+    c.record_retention_setting()
+    c.prune()
+    c.append(rec("today"))
+    return c
+
+
+def second_line_out(c):
+    lines = raw(c).splitlines(True)
+    write(c.path, b"".join(lines[:1] + lines[2:]))
+
+
+def started(c):
+    c = AC.Chain(c.path)
+    c.record_retention_setting()
+    return c
+
+
+def out_and_number_right():
+    """twice_in() with the right number in audit.head, so nothing is put right; then one of the entries from before the chain
+    is taken out."""
+    _c, d = fresh(0)
+    c = from_before(d)
+    twice_in(c)
+    head_says(json.loads(raw_head(c))["entries"] - 1)(c)
+    c = started(c)
+    first = AV.check(d)
+    second_line_out(c)
+    out = [AV.check(d)]
+    c = started(c)
+    c.append(rec("later"))
+    out.append(AV.check(d))
+    return first["break"] is None and len(first["damaged"]) == 1 and all(AV.word(r) == "BROKEN" for r in out) and not corrections(c), (
+        seen(first), [seen(r) for r in out], corrections(c))
+
+
+def out_and_head_to_fit(left):
+    """One of the entries from before the chain taken out, audit.head written to fit. left False: nothing is taken out."""
+    _c, d = fresh(0)
+    c = from_before(d)
+    first = AV.check(d)
+    if left:
+        second_line_out(c)
+        head_says(first["head_entry"] - 1)(c)
+    r = AV.check(d)
+    return (first["break"] is None and first["seal"]["state"] == "partly removed by the retention"
+            and AV.word(r) == ("BROKEN" if left else AV.word(first)) and (not left or r["seal"]["state"] == "changed")), (seen(first), seen(r))
+
+
+def unsealed_and_doubled():
+    """Entries from before the chain that no seal counted, and an older version's number: nothing shows that none is missing."""
+    _c, d = fresh(0)
+    c = from_before(d, seal=False)
+    twice_in(c)
+    r = AV.check(d)
+    return AV.word(r) == "BROKEN", seen(r)
+
+
+def damaged_first_line():
+    """Every entry from before the chain is gone with the retention, and the first line kept is a damaged one."""
+    c, d = fresh(0)
+    write(c.path, "".join(json.dumps(rec(f"old{i}", 500)) + "\n" for i in range(3)).encode())
+    c = again(c)
+    c.append(rec("linked", 500))
+    s = c.seal()
+    c.append(dict(rec("sealed", 500), event="audit_sealed", detail=f"{s['entries']} entries written before the chain sealed · SHA-256 {s['sha256']}"))
+    c.retention_days = 10**5
+    c.rotate()
+    write(c.path, b"\0" * 102 + b"\n")
+    c = AC.Chain(c.path)
+    c.append(rec("next"))
+    c.prune()
+    c.append(rec("last"))
+    r = AV.check(d)
+    return r["break"] is None and len(r["damaged"]) == 1 and r["seal"] is not None and r["before_chain"] == 0, (seen(r), r["seal"])
+
+
+def stopped_between():
+    """The next stop cuts a line; the service is stopped again between the entry about it and the one about the number. The
+    number is right from there on, so one more than that is changed."""
+    c, d = fresh()
+    twice_in(c)
+    cut_line(AC.Chain(c.path))
+    c = AC.Chain(c.path)
+    real = c._write
+
+    def stop(r):
+        if r["event"] == AV.COUNT_EVENT:
+            raise InterruptedError
+        return real(r)
+    c._write = stop
+    try:
+        c.append(rec("never written"))
+    except InterruptedError:
+        pass
+    c = started(c)
+    c.append(rec("next"))
+    whole = AV.check(d)
+    head_says(json.loads(raw_head(c))["entries"] + 1)(c)
+    r = AV.check(d)
+    return damaged_only(whole, 7, 10) and AV.word(r) == "BROKEN", (seen(whole), seen(r))
+
+
+def stopped_behind():
+    """Stopped after the entry about the number, before audit.head: the next start does not write that entry again."""
+    c, d = fresh()
+    c.record_retention_setting()                   # so the start below writes one entry only
+    twice_in(c)
+    head = raw_head(c)
+    c = started(c)
+    told = len(corrections(c))
+    write(c.head_path, head.encode())
+    c = started(c)
+    c.append(rec("next"))
+    r = AV.check(d)
+    return (told == len(corrections(c)) == 1 and r["break"] is None and len(r["damaged"]) == 1
+            and json.loads(raw_head(c))["entries"] == r["entries"]), (told, corrections(c), seen(r))
+
+
 def old_entry_taken_out(double):
     """Entries from before the chain, sealed, the older ones gone with the retention; then (double) twice_in() and the start
     that puts the number right. One of the kept entries from before the chain is taken out: changed, also after the next
@@ -354,6 +486,13 @@ row("…archived: still damaged only, the number fits", lambda: rotated(0))
 row("…archived and gone with the retention: whole, the number fits", lambda: rotated(500))
 row("an entry from before the chain taken out: changed", lambda: old_entry_taken_out(False))
 row("…also beside a line with two entries whose number was put right", lambda: old_entry_taken_out(True))
+row("…also where the number was right all along, so that no entry says it", out_and_number_right)
+row("…also with audit.head written to fit", lambda: out_and_head_to_fit(True))
+row("…nothing taken out: no change is told", lambda: out_and_head_to_fit(False))
+row("…no seal, and a line with two entries: the number is not excused", unsealed_and_doubled)
+row("the entries from before the chain gone with the retention, the first line kept damaged: no change is told", damaged_first_line)
+row("stopped between the two entries about such a line: from the first one on, one too high is changed", stopped_between)
+row("stopped after the entry about the number, before audit.head: it is written once", stopped_behind)
 row("a line cut off in its text with the next entry behind it was counted once: audit.head one too high is changed",
     lambda: twice_changed(lambda c: None, piece='{"t": 1, "event": "log'))
 row("…but its last entry removed: changed", lambda: twice_changed(one_less))
@@ -791,6 +930,371 @@ row("a stop while the archive is written: the log whole, nobody reads the piece,
 row("a stop between the archive and the file's removal: no entry twice, one archive, whole", stopped_in_rotation)
 row("a disk full while an archive is made: no half archive, the log as it was", half_archive)
 row("an archive of rubbish: counts as changed; the CSV, the README and the MANIFEST say it is left out", rubbish_archive)
+
+
+
+def aged():
+    """An archive past its retention, still there, and one entry of today after it: (the audit log, its folder, the archive)."""
+    c, d = fresh(days=500)
+    a = auth.Audit(c.path)
+    a.chain.retention_days, a.chain.rotate_bytes = 10**5, 1
+    a.add("logout", user="lg-test-rotated", ip="", ua="")
+    a.chain.retention_days = 400
+    return a, d, a.chain.archives()[0]
+
+
+def noted_first():
+    a, d, old = aged()
+    notes, synced, seen_ = os.path.join(a.chain.dir, "removed.jsonl"), [], []
+    real_sync, real_remove = os.fsync, os.remove
+
+    def sync(fd):
+        st = os.fstat(fd)
+        synced.append((st.st_ino, st.st_size))
+        return real_sync(fd)
+
+    def remove(p):
+        if p == old:
+            with open(notes, "rb") as fh:
+                st, named = os.fstat(fh.fileno()), os.path.basename(old).encode() in fh.read()
+            at = synced.index((st.st_ino, st.st_size)) if (st.st_ino, st.st_size) in synced else None
+            seen_.append((named, at is not None and os.stat(a.chain.dir).st_ino in [i for i, _ in synced[at + 1:]]))
+        return real_remove(p)
+    os.fsync, os.remove = sync, remove
+    try:
+        a.add("logout", user="lg-test-next", ip="", ua="")
+    finally:
+        os.fsync, os.remove = real_sync, real_remove
+    r = AV.check(d)
+    return seen_ == [(True, True)] and not os.path.exists(old) and r["break"] is None, (seen_, seen(r))
+
+
+def note_refused(what):
+    """The system does not put the note (or, what "folder", its name) on the disk; then it does again."""
+    a, d, old = aged()
+    notes, real = os.path.join(a.chain.dir, "removed.jsonl"), os.fsync
+
+    def no(fd):
+        name = os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))
+        noted = os.path.exists(notes) and os.path.getsize(notes) > 0
+        if name.startswith("removed.jsonl") if what == "file" else name == "audit_archive" and noted:
+            raise OSError(5, "Input/output error")
+        return real(fd)
+    os.fsync = no
+    try:
+        a.add("logout", user="lg-test-asked", ip="", ua="")
+    finally:
+        os.fsync = real
+    there, said, r = os.path.exists(old), dict(a.failing or {}), AV.check(d)
+    a.chain.rotate_bytes = 10**9
+    a.add("logout", user="lg-test-next", ip="", ua="")
+    told = [x["detail"] for x in a.records() if x["event"] == "audit_write_failed"]
+    a.chain.rotate_bytes = 1
+    a.add("logout", user="lg-test-later", ip="", ua="")
+    s = AV.check(d)
+    system_alerts.note_audit_write(None)
+    return (there and not a.chain.removed()[1:] and said.get("uncertain") and r["break"] is None and r["removed_by_retention"] == 0
+            and len(told) == 1 and "the note of an old archive, which is kept" in told[0] and '"lg-test-asked"' in "".join(a.chain.lines())
+            and not os.path.exists(old) and s["break"] is None and s["removed_by_retention"] == 6), (there, said, seen(r), told, seen(s))
+
+
+def noted_and_still_there():
+    """Stopped after the note, before the archive went: the next start removes it, and nothing is counted twice."""
+    a, d, old = aged()
+    with open(old, "rb") as fh:
+        data = fh.read()
+    a.add("logout", user="lg-test-next", ip="", ua="")
+    gone = not os.path.exists(old)
+    write(old, data)
+    c = AC.Chain(a.path)
+    c.record_retention_setting()
+    c.append(rec("later"))
+    r = AV.check(d)
+    return gone and not os.path.exists(old) and len(c.removed()) == 1 and r["break"] is None and not r["damaged"], (gone, c.removed(), seen(r))
+
+
+class Stopped(BaseException):
+    """The service is stopped here: nothing after it runs."""
+
+
+def stopped_after_the_note(spoil=None):
+    """The note is on the disk, the archive still there. spoil(lines): the archive's lines as they are found then."""
+    a, d, old = aged()
+    real = os.remove
+
+    def remove(p):
+        if p == old:
+            raise Stopped
+        return real(p)
+    os.remove = remove
+    try:
+        a.add("logout", user="lg-test-next", ip="", ua="")
+    except Stopped:
+        pass
+    finally:
+        os.remove = real
+    if spoil:
+        with AC.gzip.open(old) as fh:
+            lines = fh.read().splitlines(True)
+        with AC.gzip.open(old, "wb") as fh:
+            fh.write(b"".join(spoil(lines)))
+    return a.path, d, old
+
+
+def start_with(path, days, *users):
+    c = AC.Chain(path)
+    c.retention_days = days
+    c.record_retention_setting()
+    for u in users:
+        c.append(rec(u))
+    return c
+
+
+def kept_longer(days_later):
+    """The retention is longer at the next start: the archive stays, by name and counted once, also after another start; with
+    a shorter one again it goes, covered by the same note."""
+    path, d, old = stopped_after_the_note()
+    out = [AV.check(d)]
+    for user in ("later", "again"):
+        c = start_with(path, 800, user)
+        out.append(AV.check(d))
+    kept = [x for x in c.lines() if '"audit_archive_kept"' in x]
+    good = (os.path.exists(old) and len(kept) == 1 and not c.removed()
+            and all(r["break"] is None and not r["damaged"] and r["removed_by_retention"] == 0 and r["noted_present"]["archive"] == os.path.basename(old)
+                    and r["noted_present"]["state"] == "noted as removed, still present and whole" and r["entries"] == r["kept"] for r in out)
+            and out[-1]["entries"] == json.loads(raw_head(c))["entries"])
+    c = start_with(path, days_later)
+    out.append(AV.check(d))
+    c.append(rec("last"))
+    r = AV.check(d)
+    out.append(r)
+    with open(os.path.join(c.dir, "removed.jsonl"), encoding="utf-8") as fh:
+        notes = fh.read().splitlines()
+    went = [json.loads(x) for x in c.lines() if '"audit_archive_removed"' in x]
+    return (good and not os.path.exists(old) and len(notes) == 1 and len(went) == 1 and not went[0]["removed"]["early"]
+            and all(x["break"] is None and x["noted_present"] is None and x["removed_by_retention"] == 6 for x in out[-2:])
+            ), ([seen(x) for x in out], [x.get("noted_present") for x in out], notes, len(kept), went)
+
+
+def longer_but_old_enough():
+    """The retention is longer at the next start, and the archive is older than that too: it goes then."""
+    path, d, old = stopped_after_the_note()
+    c = start_with(path, 450, "later")
+    r = AV.check(d)
+    return not os.path.exists(old) and r["break"] is None and r["noted_present"] is None and len(c.removed()) == 1, seen(r)
+
+
+def kept_entry_for(other, early):
+    """The chain has a kept entry for the noted archive with `other` in its place, and the archive goes under a longer
+    retention than its note claims: only the entry with its own name and its own last link excuses the note."""
+    path, d, old = stopped_after_the_note()
+    c = AC.Chain(path)
+    note = c._notes()[-1]
+    c.retention_days, c._said = 800, note                  # _said: the service adds no kept entry of its own
+    c.append(AC.kept_record({**note, **other}, 800))
+    stayed = os.path.exists(old)
+    c.retention_days = 450
+    c.append(rec("later"))
+    r = AV.check(d)
+    went = [json.loads(x) for x in c.lines() if '"removed": {' in x]
+    kept = sum('"audit_archive_kept"' in x for x in c.lines())
+    return (stayed and not os.path.exists(old) and kept == 1 and [x["removed"]["early"] for x in went] == [early]
+            and [x["early"] for x in r["removals"]] == [early] and (AV.word(r) == "BROKEN") is early
+            and ("claims a retention of 400 days" in r["removals"][0]["why"]) is early), (seen(r), kept, went, r["removals"])
+
+
+def kept_then_gone_too_young():
+    """A kept archive goes, not by the service, while the retention in the chain still asks for it: removed early, before
+    and after the next start has recorded it."""
+    path, d, old = stopped_after_the_note()
+    c = start_with(path, 800, "later")
+    kept = sum('"audit_archive_kept"' in x for x in c.lines())
+    os.remove(old)
+    out = [AV.check(d)]
+    c = start_with(path, 800, "next")
+    out.append(AV.check(d))
+    events = [json.loads(x)["event"] for x in c.lines() if '"removed": {' in x]
+    return (kept == 1 and events == ["audit_archive_deleted_early"]
+            and all(AV.word(r) == "BROKEN" and r["removed_early"] == [os.path.basename(old)]
+                    and "was not yet 800 days old" in r["removals"][0]["why"] for r in out)), ([seen(r) for r in out], events, out[-1]["removals"])
+
+
+def noted_not_whole(spoil, days):
+    """The archive is there and not as it was: a break before and after the start, and it is neither removed nor noted again."""
+    path, d, old = stopped_after_the_note(spoil)
+    out = [AV.check(d)]
+    c = start_with(path, days, "later")
+    c.rotate_bytes = 1
+    c.append(rec("rotated"))
+    out.append(AV.check(d))
+    with open(os.path.join(c.dir, "removed.jsonl"), encoding="utf-8") as fh:
+        notes = fh.read().splitlines()
+    return os.path.exists(old) and len(notes) == 1 and all(AV.word(r) == "BROKEN" and r.get("noted_present") is None for r in out), ([seen(r) for r in out], notes)
+
+
+def removals_of(c):
+    """The chain's entries about archives that went."""
+    return [json.loads(x) for x in c.lines() if '"removed": {' in x]
+
+
+def stopped_before_the_count(days):
+    """Stopped between the removal's entry and removed.recorded; the next start, a minute later, has a retention of `days`."""
+    a, d, old = aged()
+
+    def stop(_n):
+        raise Stopped
+    a.chain._set_recorded_count = stop
+    try:
+        a.add("logout", user="lg-test-next", ip="", ua="")
+    except Stopped:
+        pass
+    first, count = AV.check(d), os.path.exists(os.path.join(a.chain.dir, "removed.recorded"))
+    real = time.time
+    time.time = lambda: real() + 60
+    try:
+        c = start_with(a.path, days, "later", "last")
+        r = AV.check(d)
+    finally:
+        time.time = real
+    went = removals_of(c)
+    return (not os.path.exists(old) and not count and first["break"] is None and first["removals_pending"] == 1
+            and [x["event"] for x in went] == ["audit_archive_removed"] and r["break"] is None and not r["removed_early"]
+            and (r["removals_recorded"], r["removals_pending"]) == (1, 0)), (count, seen(first), [x["event"] for x in went], seen(r))
+
+
+def recorded_then_back():
+    """Its removal is recorded, then the archive is there again and stays for a longer retention: when it goes, that is
+    recorded too."""
+    a, d, old = aged()
+    with open(old, "rb") as fh:
+        data = fh.read()
+    a.add("logout", user="lg-test-next", ip="", ua="")
+    once = len(removals_of(a.chain))
+    write(old, data)
+    start_with(a.path, 800, "later")
+    stayed = os.path.exists(old)
+    c = start_with(a.path, 450, "last")
+    went, r = removals_of(c), AV.check(d)
+    return (once == 1 and stayed and not os.path.exists(old) and len(went) == 2 and went[1]["removed"].get("kept_after_note") is True
+            and r["break"] is None), (once, stayed, went, seen(r))
+
+
+def two_aged():
+    """Two archives past their retention and one entry of today: (the log, its folder, the older archive, the newer)."""
+    c, d = fresh(days=500)
+    c.retention_days, c.rotate_bytes = 10**5, 1
+    c.append(rec("second", 490))
+    c.append(rec("today"))
+    c.retention_days = 400
+    c.record_retention_setting()
+    return (c, d, *c.archives())
+
+
+def power_cut(folder_kept):
+    """The power goes right after the second of two archives went in one run. What the disk was not told comes back: the
+    removals since the folder was last put on it. folder_kept False, planted: the folder never is."""
+    c, d, older, newer = two_aged()
+    real_sync, real_remove, back, folder = os.fsync, os.remove, {}, os.stat(c.dir).st_ino
+
+    def sync(fd):
+        if folder_kept and os.fstat(fd).st_ino == folder:
+            back.clear()
+        return real_sync(fd)
+
+    def remove(p):
+        if p in (older, newer):
+            with open(p, "rb") as fh:
+                back[p] = fh.read()
+        real_remove(p)
+        if p == newer:
+            raise Stopped
+    os.fsync, os.remove = sync, remove
+    try:
+        c.append(rec("next"))
+    except Stopped:
+        pass
+    finally:
+        os.fsync, os.remove = real_sync, real_remove
+    for p, data in back.items():
+        write(p, data)
+    return c, d, older, newer, sorted(back)
+
+
+def only_the_newest_back():
+    c, d, older, newer, back = power_cut(True)
+    first = AV.check(d)
+    c = start_with(c.path, 400, "later")
+    r = AV.check(d)
+    return (back == [newer] and first["break"] is None and (first["noted_present"] or {}).get("archive") == os.path.basename(newer)
+            and not os.path.exists(older) and not os.path.exists(newer) and r["break"] is None and len(removals_of(c)) == 2), (back, seen(first), seen(r))
+
+
+def with_clock(fn, *back):
+    """fn() with the clock that names the archives held in one second; back: seconds it is behind, one for each archive, the
+    last for all after it."""
+    real, now, left = time.gmtime, int(time.time()), list(back)
+
+    def named(t=None):
+        if t is not None:
+            return real(t)
+        return real(now - (left.pop(0) if len(left) > 1 else left[0]))
+    time.gmtime = named
+    try:
+        return fn()
+    finally:
+        time.gmtime = real
+
+
+def names_in_order():
+    """Six entries, five of them with an archive before them: the newest archive's name is always the last one."""
+    c, d = fresh()
+    c.rotate_bytes, newest = 1, []
+    for n in range(5):
+        there = set(c.archives())
+        c.append(rec(f"next{n}"))
+        newest.append([p for p in c.archives() if p not in there] == c.archives()[-1:])
+    r = AV.check(d)
+    return all(newest) and r["break"] is None and r["archives"] == 5, (newest, [os.path.basename(p) for p in c.archives()], seen(r))
+
+
+def older_back():
+    """Never noted a second time, so the log is whole again once that archive is taken out."""
+    c, d, older, newer, back = power_cut(False)
+    out = [AV.check(d)]
+    c = start_with(c.path, 400, "later")
+    c.rotate_bytes = 1
+    c.append(rec("rotated"))
+    out.append(AV.check(d))
+    there, notes = (os.path.exists(older), os.path.exists(newer)), [n["archive"] for n in c._notes()]
+    if there[0]:
+        os.remove(older)
+    r = AV.check(d)
+    return (back == [older, newer] and there == (True, False) and notes == [os.path.basename(p) for p in (older, newer)]
+            and all(AV.word(x) == "BROKEN" and f"archive {notes[0]} is noted as removed and is there again" in x["break"]["what"] for x in out)
+            and r["break"] is None), (back, there, notes, [seen(x) for x in out], seen(r))
+
+
+row("an archive past its retention: its note is on the disk, and the folder after it, before the archive goes", noted_first)
+for days_ in (400, 800):
+    row(f"a stop between the removal's entry and its count, then a retention of {days_} days: one entry, in order", lambda n=days_: stopped_before_the_count(n))
+row("a removed archive there again, kept for a longer retention: when it goes, that is recorded too", recorded_then_back)
+row("two archives go in one run, then the power: only the newer can come back, and the next start finishes it", only_the_newest_back)
+row("…planted, both come back: the older stays, a break that names it, never noted twice; taken out, the log is whole", lambda: with_clock(older_back, 0))
+row("the clock is set back a day, then right again: each new archive's name still comes last, the log is whole", lambda: with_clock(names_in_order, 0, 0, 86400, 86400, 0))
+row("the system refuses the note: the archive stays, the log is whole, it is said like other failures; later it goes", lambda: note_refused("file"))
+row("…also when it refuses the folder", lambda: note_refused("folder"))
+row("a stop between the note and the archive's removal: the next start finishes it, whole", noted_and_still_there)
+row("…the retention longer at that start: noted as removed, still present and whole; later the same note covers it", lambda: kept_longer(450))
+row("…longer, but the archive is older still: it goes at that start", longer_but_old_enough)
+for what_, other_, early_ in (("its own name and last link: the removal is in order", {}, False),
+                              ("another archive's name: removed early", {"archive": "audit-20200101-000000.log.gz"}, True),
+                              ("another archive's last link: removed early", {"last_hash": "1" * 64}, True),
+                              ("another archive: removed early", {"archive": "audit-20200101-000000.log.gz", "last_hash": "1" * 64}, True)):
+    row(f"…a kept entry with {what_}", lambda o=other_, e=early_: kept_entry_for(o, e))
+row("…kept, then gone while too young by the retention in the chain: removed early", kept_then_gone_too_young)
+for what_, spoil_ in (("its last entry gone", lambda x: x[:-1]), ("an entry inside changed", lambda x: [*x[:2], x[2].replace(b"made up", b"changed"), *x[3:]])):
+    for days_ in (400, 800):
+        row(f"…{what_}, a retention of {days_} days: a break, and the archive stays", lambda s=spoil_, n=days_: noted_not_whole(s, n))
 
 print("5. The update queue")
 

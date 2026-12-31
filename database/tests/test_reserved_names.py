@@ -83,6 +83,15 @@ bad = sorted(n for n in names if report_names.valid(n)) + sorted(f"{x}<report>" 
 ok(f"{len(names)} names and {len(prefixes)} prefixes: none of them can be a report name", not bad, ", ".join(bad[:10]))
 ok("the quarterly purge's non-report collections are report_names' own list (plus MongoDB's system.)",
    set(quarterly_purge.NOT_REPORTS) - {"system."} == set(report_names.RESERVED), str(quarterly_purge.NOT_REPORTS))
+# the lists that leave out what is no report, wherever collections are counted (2026-12-29: three lacked lg_). services.py's
+# registry needs no lg_: it takes only collections with an "ip" field
+lists = {}
+for p in [*files, *(PLAT / "tools").glob("*.py"), HERE / "bin" / "shadowserver"]:
+    for found in re.findall(r"""startswith\(\(([^()]*["']files_["'][^()]*)\)\)""", p.read_text(encoding="utf-8", errors="replace")):
+        lists.setdefault(p.name, []).append(found)
+short = sorted(n for n, found in lists.items() if n != "services.py" and any("lg_" not in x for x in found))
+ok(f"every list of collections that are no report names lg_ too ({len(lists)} files)",
+   not short and {"shadowserver", "analyze_services.py"} <= set(lists), ", ".join(short) or str(sorted(lists)))
 
 print("Stored file names")
 S = sp.safe_filename

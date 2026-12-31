@@ -8,7 +8,7 @@ _shadowserver() {
   cmd="${COMP_WORDS[1]-}"
 
   if [[ $COMP_CWORD -eq 1 ]]; then
-    COMPREPLY=($(compgen -W "run check status logs schedule deploy help man version" -- "$cur"))
+    COMPREPLY=($(compgen -W "run check status special-copies logs schedule deploy help man version" -- "$cur"))
     return
   fi
   case "$prev" in
@@ -18,6 +18,7 @@ _shadowserver() {
   esac
   case "$cmd" in
     run|-*)  COMPREPLY=($(compgen -W "--stage --days --workers --quiet --verbose --check --env-file --help --man" -- "$cur")) ;;
+    special-copies) COMPREPLY=($(compgen -W "--remove --undo --help" -- "$cur")) ;;
     logs|log) COMPREPLY=($(compgen -W "-f --follow" -- "$cur")) ;;
     schedule|cron) COMPREPLY=($(compgen -W "show off --help 06:00 06:30 07:00" -- "$cur")) ;;
     deploy)  COMPREPLY=($(compgen -W "--schedule --unschedule --remove-container --help" -- "$cur")) ;;

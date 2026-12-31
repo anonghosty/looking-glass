@@ -76,7 +76,7 @@ def const(name):
 print(f"The Executive page's lists ({os.path.basename(js_path)}, {os.path.basename(ld_path)})")
 ok("window.LGShare is found", bool(lm))
 ok("window.LGLoader's later() is found", bool(later))
-pieces = "".join(const(n) for n in ("pct", "cutNote", "RANK_N", "rankRows", "rankTotal")) + "".join(fn(n) for n in ("bars", "ranking", "regionTree", "hero"))
+pieces = "".join(const(n) for n in ("pct", "waits", "cutNote", "RANK_N", "rankRows", "rankTotal")) + "".join(fn(n) for n in ("bars", "ranking", "regionTree", "hero"))
 
 HARNESS = r"""
 globalThis.window = {};

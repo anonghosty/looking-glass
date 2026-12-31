@@ -14,9 +14,10 @@ that stopped with nothing put back). What is proved, by running it:
   5. ACCESS_MODE is read as Looking Glass reads it: "public  # a comment" is public; an unknown value is local.
 
 The machine: a copy of the script whose /etc and /usr/share paths point into a temporary folder, a made-up platform
-folder (its .env, service file, certificate, security.py and service_unit.py), and stand-ins on PATH for id, systemctl,
+folder (its .env, service file, certificate, modules and service_unit.py), and stand-ins on PATH for id, systemctl,
 runuser, ss, curl, caddy, nft, getent, install, chown, dpkg-query, apt-config and apt-get that record what they are
 asked. Nothing outside the temporary folder is read or written. Run: .venv/bin/python tests/check_caddy_adopt_run.py"""
+import glob
 import os
 import re
 import shutil
@@ -50,7 +51,8 @@ STUBS = {
     "systemctl": r'''echo "systemctl $*" >> "$T/calls.log"
 case "$1" in
   show) u="${@: -1}"; u="${u%.service}"; f="$T/etc/systemd/system/$u.service"
-        case "$*" in *ExecStart*) [ -f "$f" ] && sed -n 's/^ExecStart=/{ path=x ; argv[]=/p' "$f" | sed 's/$/ ; }/' ;;
+        case "$*" in *LoadState*) [ -f "$f" ] && echo loaded || echo not-found ;;
+                     *ExecStart*) [ -f "$f" ] && sed -n 's/^ExecStart=\([^ ]*\)/{ path=\1 ; argv[]=\1/p' "$f" | sed 's/$/ ; }/' ;;
                      *WorkingDirectory*) [ -f "$f" ] && sed -n 's/^WorkingDirectory=//p' "$f" ;;
                      *MainPID*) echo 1 ;; esac; exit 0 ;;
   list-units|list-unit-files) for f in "$T"/etc/systemd/system/*.service; do [ -f "$f" ] && echo "$(basename "$f") loaded active running x"; done; exit 0 ;;
@@ -61,8 +63,8 @@ esac''',
     # below then leaves the user as it is)
     "runuser": r'''echo "runuser $*" >> "$T/calls.log"; while [ "$1" != "--" ]; do shift; done; shift; export LG_STUB_AS_OWNER=1; exec "$@"''',
     "ss": "exit 0",
-    "curl": r'''echo "curl $*" >> "$T/calls.log"; exit 0''',
-    "caddy": r'''case "$1" in version) echo "v2.11.9 test" ;; esac; exit 0''',
+    "curl": r'''echo "curl $*" >> "$T/calls.log"; case "$*" in *http_code*) printf %s "${CURL_SAYS:-200}" ;; esac; exit 0''',
+    "caddy": r'''case "$1" in version) echo "${CADDY_SAYS-v2.11.9 test}" ;; esac; exit 0''',
     "nft": r'''echo "nft $*" >> "$T/calls.log"; exit 0''',
     "getent": "exit 0",
     "chown": "exit 0",
@@ -104,8 +106,9 @@ def machine(env_lines, cert=None, ca=False, svc="lgx"):
     T = tempfile.mkdtemp(prefix="lg-adopt-bind-b")
     P = os.path.join(T, "platform")
     os.makedirs(os.path.join(P, "deploy")); os.makedirs(os.path.join(P, "data"))
-    for f in ("security.py",):
-        shutil.copy(os.path.join(PF, f), P)
+    # every module, as an installation has them: one alone was found only through the folder the checks are started in
+    for f in glob.glob(os.path.join(PF, "*.py")):
+        shutil.copy(f, P)
     for f in ("service_unit.py", "looking-glass.service.template"):
         shutil.copy(os.path.join(PF, "deploy", f), os.path.join(P, "deploy"))
     # the platform's whole virtual environment, not its python alone: a python linked by itself into a folder without
@@ -157,9 +160,9 @@ def machine(env_lines, cert=None, ca=False, svc="lgx"):
     return T, P, script, unit
 
 
-def adopt(T, P, script, **extra):
+def adopt(T, P, script, cwd=None, **extra):
     env = {**os.environ, "PATH": os.path.join(T, "stub") + ":" + os.environ.get("PATH", ""), "T": T, **extra}
-    r = subprocess.run(["bash", script, "adopt", "--yes", "--project", P], capture_output=True, text=True, env=env, timeout=120)
+    r = subprocess.run(["bash", script, "adopt", "--yes", "--project", P], capture_output=True, text=True, env=env, cwd=cwd or T, timeout=120)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -227,6 +230,35 @@ def main():
         ok("…it is kept with the copies, not deleted", any(os.path.isfile(os.path.join(dp, "cert.pem")) and "made-certificate" in dp
                                                             for dp, _, _ in os.walk(os.path.join(P, "backups"))))
         ok("…service file and .env as before", read(unit) == unit0 and read(os.path.join(P, ".env")) == env0)
+
+        T, P, s, unit = machine(["ACCESS_MODE=private"], cert="DNS:lg.example")
+        cleanup.append(T)
+        env0, unit0 = read(os.path.join(P, ".env")), read(unit)
+        rc, out = adopt(T, P, s, CADDY_SAYS="v2.8.4 h1:x")
+        ok("a Caddy too old: refused with both versions before anything: no copy, no restart, service file and .env as before",
+           rc != 0 and "(2.8.4) is too old: Looking Glass needs 2.9.0 or newer" in out and read(unit) == unit0 and read(os.path.join(P, ".env")) == env0
+           and not os.path.exists(os.path.join(P, "backups")) and "restart" not in (read(os.path.join(T, "calls.log")) or ""), out[-500:])
+
+        print("4b. Started in a folder with modules of its own, and a module that is missing")
+        T, P, s, unit = machine(["ACCESS_MODE=private"], cert="DNS:lg.example")
+        cleanup.append(T)
+        start, mark = os.path.join(T, "start"), os.path.join(T, "loaded")
+        os.makedirs(start)
+        for n in ("json", "flask", "dotenv", "security", "audit_chain"):
+            with open(os.path.join(start, f"{n}.py"), "w") as f:
+                f.write(f"open({mark!r}, 'a').write(__file__ + chr(10))\nraise ImportError('made up')\n")
+        rc, out = adopt(T, P, s, cwd=start)
+        ok("none of its modules is loaded, and adopt is done", rc == 0 and "DONE" in out and not os.path.exists(mark), (read(mark), out[-500:]))
+        ok("…its entry is in the audit log", '"caddy_adopted"' in (read(os.path.join(P, "data", "audit.log")) or "") and "note: could not write" not in out, out[-500:])
+        for module, done, words in (("audit_chain", True, "note: could not write the audit log entry: ModuleNotFoundError: No module named 'audit_chain'"),
+                                    ("security", False, "nothing changed. It said: ModuleNotFoundError: No module named 'security'")):
+            T, P, s, unit = machine(["ACCESS_MODE=private"], cert="DNS:lg.example")
+            cleanup.append(T)
+            os.remove(os.path.join(P, f"{module}.py"))
+            unit0 = read(unit)
+            rc, out = adopt(T, P, s)
+            ok(f"without {module}.py: {'done all the same' if done else 'refused, nothing changed'}, and Python's reason is said in one line",
+               (rc == 0) == done and words in out and "Traceback" not in out and (done or read(unit) == unit0), out[-500:])
 
         print("5. ACCESS_MODE as Looking Glass reads it")
         T, P, s, unit = machine(["ACCESS_MODE=public   # the internet"], cert="DNS:lg.example")

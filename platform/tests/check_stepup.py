@@ -17,6 +17,9 @@
   time, ends the person's sessions, and cannot be done on oneself
 - lifting a sign-in lock works from an address that is itself locked, with a code or a passkey, for a signed-in
   administrator and that one asked request only; the account's own locks still refuse; audited, and the bell rings
+- the whole way from there: a browser the account knows signs in, LG Activity opens with its scripts and lists while the log cannot
+  be read, and both locks of the address are lifted, the sign-in's first and then the visitor's; so too with the location data
+  switched off, or on and its files missing
 - a request the page says a script's click started (X-LG-Scripted): refused, uses nothing up, one audit entry a minute;
   without the word every rule as before; no press of a button by our own pages starts a high-value request
 - external accounts reach their own passkey page and nothing more
@@ -64,7 +67,10 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 import address_jail  # noqa: E402
 import app as A  # noqa: E402
 import auth  # noqa: E402
+import location_switch  # noqa: E402
 import lock_lift_watch  # noqa: E402
+import offline_networks  # noqa: E402
+import offline_regions  # noqa: E402
 import passkeys  # noqa: E402
 import stepup  # noqa: E402
 import system_alerts  # noqa: E402
@@ -126,18 +132,19 @@ STEP = {n: int(time.time() // 30) - 1 for n in SECRET}   # the next authenticato
 
 
 def code(name):
-    """A fresh authenticator code. Only the steps around now are accepted, each once: when they are used up, the
-    account's 'last used' is cleared in the temporary store (this check runs many confirmations within 30 seconds)."""
+    """A fresh authenticator code. Only the steps around now are accepted, each once and none before the last one used: when they
+    are used up, or a later one was used, the account's 'last used' is cleared in the temporary store (this check runs many
+    confirmations within 30 seconds)."""
     now_c = int(time.time() // 30)
-    if STEP[name] > now_c + 1:
-        with users.lock:
-            users._load()
+    oldest = int((time.time() + 3) // 30) - 1             # not one that stops being accepted before it is sent
+    s = oldest if STEP[name] > now_c + 1 else max(STEP[name], oldest)
+    with users.lock:
+        users._load()
+        last = users.data["users"][name].get("totp_last")
+        if last is not None and last >= s:
             users.data["users"][name]["totp_last"] = None
             users.save()
-        STEP[name] = now_c - 1
-    # the clock may have moved into the next 30-second step meanwhile: never a step older than the oldest accepted
-    s = STEP[name] = max(STEP[name], now_c - 1)
-    STEP[name] += 1
+    STEP[name] = s + 1
     return auth.totp_at(SECRET[name], s)
 
 
@@ -176,12 +183,12 @@ for methods, rx, test, kind, every in stepup._RULES:
     ok(f"rule {kind} {rx.pattern} matches a real route", bool(hit), rx.pattern)
 NAMED = [("GET", "/api/svc/hosts.csv", "export"), ("GET", "/api/combos/search/x/download", "export"),
          ("GET", "/api/intelligence/export.csv", "export"), ("GET", "/api/advisory/x/export", "export"),
-         ("POST", "/api/audit/trace", "trace"), ("POST", "/api/admin/users/x", "accounts"), ("POST", "/api/admin/roles", "accounts"),
+         ("POST", "/api/audit/trace", "trace"), ("POST", "/api/admin/users/change", "accounts"), ("POST", "/api/admin/roles", "accounts"),
          ("POST", "/api/admin/invites", "accounts"), ("POST", "/api/admin/invites/x/revoke", "accounts"),
          ("POST", "/api/settings", "settings"), ("POST", "/api/admin/config", "settings"), ("POST", "/api/admin/quarterly/purge", "purge"),
          ("POST", "/api/advisory/x/generate", "advisory"), ("POST", "/api/advisory/x/send", "advisory"),
-         ("POST", "/api/admin/users/x/passkeys/reset", "accounts"), ("POST", "/api/passkeys/x/remove", "passkeys"),
-         ("POST", "/api/passkeys", "passkeys")]
+         ("POST", "/api/admin/users/passkeys/reset", "accounts"), ("POST", "/api/passkeys/x/remove", "passkeys"),
+         ("POST", "/api/passkeys", "passkeys"), ("POST", "/api/admin/keys/save", "sourcekey"), ("POST", "/api/admin/keys/remove", "sourcekey")]
 for m, p, kind in NAMED:
     with A.app.test_request_context(p, method=m):
         ok(f"{m} {p} is high-value ({kind})", (stepup.rule_for(m, p) or ("",))[0] == kind, stepup.rule_for(m, p))
@@ -195,8 +202,8 @@ with A.app.test_request_context("/api/svc/stats"):
     ok("ordinary viewing never asks", stepup.rule_for("GET", "/api/svc/stats") is None)
 every = {k for _, _, _, k, e in stepup.RULES if e}
 ok("every time: accounts, roles, sign-up links, connectors, passkeys, one's own password, the sign-in check, updating Looking Glass, "
-   "the mail server's expired certificate, the decoy names, the pipeline's API key, the password policy, the quarterly purge",
-   every == {"accounts", "apikey", "connector", "decoys", "mailcert", "names", "passkeys", "password", "policy", "purge", "signin", "update"}, every)
+   "the mail server's expired certificate, the decoy names, the pipeline's API key, the outside sources' keys, the password policy, the quarterly purge, a change made at the server, a damaged line of the audit log",
+   every == {"accounts", "apikey", "auditknown", "connector", "decoys", "incident", "mailcert", "names", "passkeys", "password", "policy", "purge", "signin", "sourcekey", "update"}, every)
 # a query string never turns an every-time action into a window action (review 2026-12-15, B15-1: POST ...?all=1 was
 # taken by the complete-list rule above the every-time rules): every every-time rule, on every real route it covers,
 # with all=1, reveal=1 and as=pdf added, still gives its own kind, every time
@@ -226,7 +233,7 @@ with A.app.test_request_context("/api/svc/hosts.csv", method="HEAD"):
 with A.app.test_request_context("/api/svc/drill?all=1", method="HEAD"):
     ok("HEAD on a ?all=1 list is asked like GET", stepup.rule_for("HEAD", "/api/svc/drill") == ("export", False),
        stepup.rule_for("HEAD", "/api/svc/drill"))
-for p in ("/api/admin/roles", "/api/admin/users/x", "/api/connectors/x/tlp"):
+for p in ("/api/admin/roles", "/api/admin/users/change", "/api/connectors/x/tlp"):
     with A.app.test_request_context(p, method="HEAD"):
         ok(f"HEAD on the every-time POST path {p} changes nothing (no rule, as GET)",
            stepup.rule_for("HEAD", p) == stepup.rule_for("GET", p), (stepup.rule_for("HEAD", p), stepup.rule_for("GET", p)))
@@ -369,9 +376,11 @@ ok("the word is read in one place (stepup.py) and sent from one (loader.js), and
    readers == ["security_testing/security_retest.py", "static/js/loader.js", "stepup.py"], readers)
 # every place a page of ours presses a button or link by itself: (file, what it presses) -> what that does. A new one is
 # red here until it is seen that it starts no high-value request (stepup.py RULES): call the function instead
-PRESSES = {("advisory.js", "b"): "a saved draft's choice", ("app.js", '$("btnReset")'): "clears the filters", ("app.js", "li"): "a list's choice, by key",
+PRESSES = {("activity-profile-kit.js", "main"): "a row of a table does what its own first button does: it opens a view",
+           ("advisory.js", "b"): "a saved draft's choice", ("app.js", '$("btnReset")'): "clears the filters", ("app.js", "li"): "a list's choice, by key",
            ("app.js", "tile"): "opens a figure's list", ("app.js", """document.querySelector('[data-tab="filters"]')"""): "opens a tab",
-           ("config-page.js", "a"): "follows a link", ("dialog-focus.js", "btn"): "closes a window", ("dialog-focus.js", "closeButton(top)?"): "closes a window",
+           ("config-page.js", "a"): "follows a link", ("config-page.js", "back"): "goes back (page-back.js)",
+           ("dialog-focus.js", "btn"): "closes a window", ("dialog-focus.js", "closeButton(top)?"): "closes a window",
            ("kb-services.js", "(/^CVE-/i.test(name) ? all : def || need)?"): "opens a list", ("kb-services.js", """document.querySelector(".ig-modal .ig-close")?"""): "closes a window",
            ("loader.js", "a"): "saves a file already fetched", ("net-editor.js", "idb"): "Identify networks", ("net-editor.js", "save"): "saves a network, by Enter",
            ("net-editor.js", '$("netTypeAdd")'): "adds a type, by Enter", ("org-patterns.js", "b"): "opens a code's window",
@@ -416,7 +425,7 @@ def says_locked(r, ip):
     """The refusal says the ADDRESS is locked, its real time, and who can lift that."""
     said = (r.get_json(silent=True) or {}).get("error", "")
     return ("this address" in said and f"in {address_jail.words(throttle.wait_minutes(ip))}." in said and "administrator" in said
-            and "Admin > Locked sign-ins" in said and "wrong code" not in said)
+            and "LG Activity > Access locks" in said and "wrong code" not in said)
 
 
 def confirm(post, value, **more):
@@ -635,6 +644,132 @@ lock_lift_watch.prune(tmp)
 ok("...nothing old: the file is not written", os.stat(path).st_mtime_ns == kept.st_mtime_ns and os.stat(path).st_ino == kept.st_ino)
 with open(auth.__file__, encoding="utf-8") as fh:
     ok("...and the sessions' clean-up does it", "lock_lift_watch.prune(data_dir)" in fh.read().split("def prune_loop", 1)[1][:400])
+throttle.fail.clear()
+throttle.tally.clear()
+
+# ---------------- 3c. the whole way, from the sign-in to the lifted locks, at an address locked both ways
+print("== from a locked address to the lifted lock, through the pages")
+memory, log = A.FEATURES["visitor_memory"]["memory"], A.FEATURES["visitors"]["visitors"]
+memory.path, memory.locks = os.path.join(tmp, "visitor_memory.json"), os.path.join(tmp, "visitor_locks.txt")
+
+
+def here_as(c):
+    """This browser at the locked address: a function that asks as it does."""
+    def go(path, body=None, form=None, **head):
+        return c.open(path, method="GET" if body is None and form is None else "POST", json=body, data=form, environ_base={"REMOTE_ADDR": HERE},
+                      headers={"User-Agent": UA, **head})
+    return go
+
+
+def signs_in(go):
+    """Name and password, then the code: the last answer's status."""
+    r = go("/login", form={"username": ADMIN2, "password": PW})
+    return go("/login", form={"step": "mfa", "code": code(ADMIN2)}).status_code if r.status_code == 200 else r.status_code
+
+
+def visitor_locked():
+    return memory.locked(memory.read()["by"][HERE], time.time())
+
+
+def lock_visitor():
+    """By hand: the rules lock no address of this computer, nor one somebody signed in from (tests/check_visitor_memory.py)."""
+    memory._write({"upto": 0, "exceptions": [], "by": {HERE: {"last": time.time(), "ip": HERE, "signs": {"dead": {"n": 1, "what": []}}, "state": "good", "until": 0,
+                                                           "step": 1, "why": ["dead"], "spared": ""}}}, time.time())
+
+
+def log_unread(*_a):
+    raise OSError("made up: the log cannot be read")
+
+
+# of two codes sent at once the later one may be the one that was used: the next code of this check is taken all the same
+STEP[ADMIN2] = int(time.time() // 30)
+set_person(totp_last=STEP[ADMIN2] + 1)
+ok("this check's own codes: one is taken after a later one was used", auth.totp_check(SECRET[ADMIN2], code(ADMIN2), used()) is not None, used())
+
+mine = A.app.test_client()
+first = signs_in(here_as(mine))
+ok("before any lock: signed in, so this browser is known to the account", first in (302, 303) and mine.get_cookie("lg_session") is not None, first)
+mine.delete_cookie("lg_session")
+lock_address(HERE)
+lock_visitor()
+new = A.app.test_client()
+st = here_as(new)("/login").status_code, signs_in(here_as(new))
+ok("locked as a sign-in and as a visitor: a browser the account does not know gets no form and is not signed in", st[0] == 429 and st[1] == 429
+   and new.get_cookie("lg_session") is None, st)
+go = here_as(mine)
+st = go("/login").status_code, signs_in(go)
+ok("...the known browser signs in there", st[0] == 200 and st[1] in (302, 303) and mine.get_cookie("lg_session") is not None and throttle.address_locked(HERE), st)
+read, log.read = log.read, log_unread
+try:
+    r = go("/activity")
+    page = r.get_data(as_text=True)
+    ok("LG Activity opens there, with the locks", r.status_code == 200 and all(f'id="{t}"' in page for t in ("locksTable", "visLockTable")), r.status_code)
+    files = sorted({f.split("?")[0] for f in re.findall(r'(?:src|href)="(/static/[^"]+)"', page)} | {f"/static/js/{f}" for f in ("dialog-focus.js", "lg-stepup.js", "hand-click.js")})
+    bad = [f for f in files if go(f).status_code != 200]
+    ok(f"...with all its {len(files)} files, and those loader.js adds for the fresh check", len(files) > 30 and not bad, bad)
+    lists = {p: go(p) for p in ("/api/me", "/api/admin/lockouts", "/api/admin/tried-names", "/api/admin/decoys", "/api/audit/visitors/memory")}
+    ok("...and every list before Unlock, while the log cannot be read", all(r.status_code == 200 for r in lists.values()), {p: r.status_code for p, r in lists.items()})
+    ok("...both locks stand in them", HERE in [r["ip"] for r in lists["/api/admin/lockouts"].get_json()["locked"]]
+       and [r["key"] for r in lists["/api/audit/visitors/memory"].get_json()["rows"] if r["state"] == "good"] == [HERE])
+    token = {"X-CSRF-Token": re.search(r'name="csrf-token" content="([^"]+)"', page)[1]}
+    r = go("/api/audit/visitors/locks", {"page": 0}, **token)
+    ok("...and the list of the locked visitors, read without a fresh check, has this one", r.status_code == 200 and [x["key"] for x in r.get_json()["rows"]] == [HERE], r.status_code)
+    VISITOR = "/api/admin/visitors/unlock"
+    a, j = asked(go(VISITOR, {"keys": [HERE]}, **token))
+    ok("a page's Unlock is asked for the same fresh check", a and j.get("kind") == "settings" and visitor_locked(), j)
+    a, j = asked(go(VISITOR, {"key": HERE}, **token))
+    r = go("/api/stepup/code", {"code": code(ADMIN2), "method": "POST", "path": VISITOR}, **token)
+    ok("the visitor's lock first: its fresh check waits for the sign-in lock, and says where that is lifted", a and j.get("kind") == "settings" and says_locked(r, HERE)
+       and visitor_locked(), (j, r.status_code))
+    a, j = asked(go(UNLOCK, {"ip": HERE}, **token))
+    grant = (go(f"{j.get('confirm')}/code", {"code": code(ADMIN2)}, **token).get_json(silent=True) or {}).get("grant", "")
+    r = go(UNLOCK, {"ip": HERE}, **token, **{"X-LG-Stepup": grant})
+    ok("the sign-in lock: asked, confirmed at its own place, lifted; the visitor's stays", a and grant and r.status_code == 200 and not throttle.address_locked(HERE)
+       and visitor_locked(), (j, r.status_code))
+    r = go("/api/stepup/code", {"code": code(ADMIN2), "method": "POST", "path": VISITOR}, **token)
+    done = go(VISITOR, {"keys": [HERE]}, **token)
+    ok("...then the visitor's: confirmed and lifted, and off the list the door reads", r.status_code == 200 and done.status_code == 200 and not visitor_locked()
+       and HERE not in open(memory.locks, encoding="ascii").read(), (r.status_code, done.status_code))
+finally:
+    log.read = read
+ok("anybody gets the sign-in form there again", here_as(A.app.test_client())("/login").status_code == 200)
+
+
+def way_back():
+    """Locked both ways again, then from the sign-in to both locks lifted: the step that did not work, "" when all did."""
+    throttle.fail.clear()
+    throttle.tally.clear()
+    mine.delete_cookie("lg_session")
+    lock_address(HERE)
+    lock_visitor()
+    if signs_in(go) not in (302, 303):
+        return "the sign-in"
+    r = go("/activity")
+    if r.status_code != 200 or any(go(p).status_code != 200 for p in lists):
+        return "the page or one of its lists"
+    token = {"X-CSRF-Token": re.search(r'name="csrf-token" content="([^"]+)"', r.get_data(as_text=True))[1]}
+    go(UNLOCK, {"ip": HERE}, **token)
+    grant = (go(CONFIRM + "/code", {"code": code(ADMIN2)}, **token).get_json(silent=True) or {}).get("grant", "")
+    if go(UNLOCK, {"ip": HERE}, **token, **{"X-LG-Stepup": grant}).status_code != 200 or throttle.address_locked(HERE):
+        return "the sign-in lock"
+    go("/api/stepup/code", {"code": code(ADMIN2), "method": "POST", "path": VISITOR}, **token)
+    return "the visitor's lock" if go(VISITOR, {"key": HERE}, **token).status_code != 200 or visitor_locked() else ""
+
+
+for setting in (*location_switch.NAMES, "LG_OFFLINE_NAMES_DIR"):
+    os.environ.pop(setting, None)
+DATA = os.path.join(PLAT, "data")                          # the copy's own (lg_inproc.platform_copy), never this installation's
+for name in (offline_networks.FILE, *(s.file for s in offline_regions.FILES)):
+    if os.path.exists(os.path.join(DATA, name)):
+        os.remove(os.path.join(DATA, name))
+for what, on, state in (("switched off", False, "off"), ("switched on, its files missing", True, "missing")):
+    with open(os.path.join(DATA, location_switch.FILE), "w", encoding="utf-8") as fh:
+        json.dump({"on": on}, fh)
+    location_switch.forget()
+    offline_networks._OURS._next = 0.0                     # the files are looked at again now, not in a minute
+    offline_regions._ours.cache_clear()
+    now, stuck = offline_networks.status()["state"], way_back()
+    ok(f"the location data {what}: the same way back, to both locks lifted", now == state and not stuck, (now, stuck))
 throttle.fail.clear()
 throttle.tally.clear()
 
@@ -865,32 +1000,32 @@ ok("…the step test tells the two apart: the passkey page above is not the code
 print("== an administrator's passkey reset")
 os.environ["ACCESS_MODE"] = "local"
 os.environ.pop("SIGNIN_CHECK", None)
-r = call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {})
+r = call(ad, ad_csrf, "POST", "/api/admin/users/passkeys/reset", {"name": OTHER})
 a, j = asked(r)
 ok("resetting someone's passkeys asks every time", a and j.get("every_time"), j)
 g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST",
-                                                   "path": f"/api/admin/users/{OTHER}/passkeys/reset"}).get_json() or {}
+                                                   "path": "/api/admin/users/passkeys/reset"}).get_json() or {}
 n_sessions = sum(1 for v in sessions.s.values() if v["user"] == OTHER)
-r = call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
+r = call(ad, ad_csrf, "POST", "/api/admin/users/passkeys/reset", {"name": OTHER}, {"X-LG-Stepup": g.get("grant", "")})
 ok("…done: every passkey removed, the person's sessions ended, audited",
    r.status_code == 200 and store.count(OTHER) == 0 and n_sessions > 0
    and not any(v["user"] == OTHER for v in sessions.s.values()) and any(e == "passkeys_reset" for e, _ in AUDIT), (r.status_code, r.get_json(silent=True)))
-call(ad, ad_csrf, "POST", f"/api/admin/users/{ADMIN}/passkeys/reset", {})      # asked first, as in the page
+call(ad, ad_csrf, "POST", "/api/admin/users/passkeys/reset", {"name": ADMIN})      # asked first, as in the page
 g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST",
-                                                   "path": f"/api/admin/users/{ADMIN}/passkeys/reset"}).get_json() or {}
-r = call(ad, ad_csrf, "POST", f"/api/admin/users/{ADMIN}/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
+                                                   "path": "/api/admin/users/passkeys/reset"}).get_json() or {}
+r = call(ad, ad_csrf, "POST", "/api/admin/users/passkeys/reset", {"name": ADMIN}, {"X-LG-Stepup": g.get("grant", "")})
 ok("…never on oneself", r.status_code == 400, r.status_code)
-r = call(an, an_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {})
+r = call(an, an_csrf, "POST", "/api/admin/users/passkeys/reset", {"name": OTHER})
 ok("…and only by an administrator", r.status_code == 403, r.status_code)
 # a passkeys file that cannot be read is never saved over: everybody's passkeys would be gone
 for what, content in (("damaged", b'{"users": {"someone": [{"id": "x"'), ("no passkeys file", b'{"users": []}')):
     with open(store.path, "wb") as fh:
         fh.write(content)
-    call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {})      # asked first, as in the page
+    call(ad, ad_csrf, "POST", "/api/admin/users/passkeys/reset", {"name": OTHER})      # asked first, as in the page
     g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST",
-                                                       "path": f"/api/admin/users/{OTHER}/passkeys/reset"}).get_json() or {}
+                                                       "path": "/api/admin/users/passkeys/reset"}).get_json() or {}
     AUDIT.clear()
-    r = call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
+    r = call(ad, ad_csrf, "POST", "/api/admin/users/passkeys/reset", {"name": OTHER}, {"X-LG-Stepup": g.get("grant", "")})
     with open(store.path, "rb") as fh:
         left = fh.read()
     ok(f"the passkeys file {what}: the reset answers 400 in plain words, the file is as it was, no entry says it was done",

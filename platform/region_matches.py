@@ -28,6 +28,7 @@ import unicodedata
 
 from flask import g, jsonify, request
 import filesig  # noqa: E402
+import region_outlines
 
 COUNTRY = "__country__"
 SUFFIXES = (" REGION", " PROVINCE", " STATE", " GOVERNORATE", " COUNTY", " DISTRICT", " PREFECTURE", " DEPARTMENT",
@@ -163,8 +164,9 @@ def map_region_names(adm1_dir, cc):
     return hit[1]
 
 
-def resolver(file, chosen=None, country_names=()):
-    """name -> map key, "__country__" or None, for one country's map file plus the administrator's choices."""
+def resolver(file, chosen=None, country_names=(), same=None):
+    """name -> map key, "__country__" or None, for one country's map file plus the administrator's choices.
+    same: that country's pairs of names (region_outlines.same_names), asked last: only for a name that all else leaves open."""
     chosen = {norm(k): v for k, v in (chosen or {}).items()}
     regions = (file or {}).get("regions") or {}
     if (file or {}).get("whole"):
@@ -182,18 +184,19 @@ def resolver(file, chosen=None, country_names=()):
                 if f:
                     loose.setdefault(f, key)
     cn = {norm(c) for c in country_names if c}
+    pairs = {flat(k): v for k, v in (same or {}).items()}
 
     def find(name):
         n = norm(name)
         if not n:
             return COUNTRY
-        if n in chosen:
-            return chosen[n]
+        if n in chosen:                         # a key the map no longer has: the region that has it as an alias now
+            return exact.get(chosen[n], chosen[n])
         if n in exact:                          # a region named like the country is that region
             return exact[n]
         if n in cn:
             return COUNTRY
-        return loose.get(flat(name))
+        return loose.get(flat(name)) or pairs.get(flat(name))
     return find
 
 
@@ -251,13 +254,13 @@ def install(app, ctx):
         f = map_file(cc)
         names = [info.get("country", "")] + list(info.get("names") or [])
         chosen = M.of(cc)
-        auto = resolver(f, {}, names)
+        same = region_outlines.same_names(cc, ctx["adm1_dir"]) if f else {}
+        auto, mine = resolver(f, {}, names, same), resolver(f, chosen, names, same)
         rows = []
         for raw, n in sorted((ctx["region_raw"]() or {}).items(), key=lambda kv: -kv[1]):
             up = norm(raw)
             if up in {norm(k) for k in chosen}:
-                tgt = next(v for k, v in chosen.items() if norm(k) == up)
-                rows.append({"name": raw, "records": n, "status": "chosen", "target": tgt})
+                rows.append({"name": raw, "records": n, "status": "chosen", "target": mine(raw)})
                 continue
             hit = auto(raw)
             if hit == COUNTRY:

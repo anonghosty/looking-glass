@@ -19,10 +19,14 @@ one older copy and deleted the rest.
 
 Every value is in .env, so each CSIRT sets the retention its own audits and laws require.
 """
+import contextlib
+import errno
 import glob
 import gzip
 import json
 import os
+import re
+import stat
 import time
 import audit_verifier
 import backup_fresh
@@ -37,6 +41,29 @@ def _rec(line):
     """A line as an entry: the dict, or {} for a line that is not one (not JSON, or JSON that is not an object such as
     5, "x" or [1]: audit 2026-11-27, those crashed the start, every sign-in and the rotation). The check reports them."""
     return audit_verifier.entry(line) or {}
+
+
+def _sync(path, folder=False):
+    """Have the system put this file, or a folder's names, on the disk now. One that is not there (archived meanwhile) is
+    left out, and so is a folder on a file system that cannot do it."""
+    try:
+        fd = os.open(path, os.O_RDONLY | (os.O_DIRECTORY if folder else os.O_NOFOLLOW))
+    except FileNotFoundError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError as e:
+        if not folder or e.errno != errno.EINVAL:
+            raise
+    finally:
+        os.close(fd)
+
+
+def _for_the_sender(fd, folder):
+    """A new file of the log is its owner's alone. Only where the evidence feed is set up (deploy/evidence_feed.sh gives the folder the
+    set-group bit) may its account, which the file then has as group, read it too."""
+    if os.stat(folder or ".").st_mode & stat.S_ISGID:
+        os.fchmod(fd, 0o640)
 
 
 class Entries(list):
@@ -63,6 +90,7 @@ def _utc(t):
 
 RETENTION_EVENT = "audit_retention_set"
 ARCHIVED_EVENT = "audit_archived"
+ARCHIVE_NAME = re.compile(r"audit-\d{8}-\d{6}(?:_\d+)*\.log\.gz")      # as rotate() gives it
 
 
 def archived_record(name, lines):
@@ -105,19 +133,21 @@ def disagrees(note, rot):
 _f = audit_verifier.number
 
 
-def judge_removal(note, removed_at, retention_days, setting_recorded=True, rotation=None):
+def judge_removal(note, removed_at, retention_days, setting_recorded=True, rotation=None, late=False):
     """Why a removal was not allowed ("" when it was). The note is written next to the log by whoever removed the
     archive, so the two values that decide are NOT taken from it (external review, 2026-11-12: a note claiming a
     0-day retention, or a removal 401 days in the future, passed):
       removed_at      the time of the chain entry Looking Glass wrote for the removal (or now, if not recorded yet);
       retention_days  the retention setting in force then, as recorded in the chain (or the configured one).
     An archive may only go once its newest entry is older than that retention. A note that claims a later removal
-    time or a shorter retention than the chain shows is a forged note."""
+    time or a shorter retention than the chain shows is a forged note.
+      late            the chain says that the archive stayed after its note (kept_record): the note's time and setting are
+                      those of the first try, so removed_at and retention_days decide alone."""
     why = []
     if _f(note.get("removed_at")) > removed_at + 60:
         why.append(f"its note claims a removal time ({_utc(_f(note.get('removed_at')))}) later than the removal was recorded "
                    f"({_utc(removed_at)})")
-    if setting_recorded and note.get("retention_days") is not None and _f(note.get("retention_days")) < retention_days:
+    if setting_recorded and not late and note.get("retention_days") is not None and _f(note.get("retention_days")) < retention_days:
         why.append(f"its note claims a retention of {note.get('retention_days')} days, the setting was {int(retention_days)} days")
     # the archive's own dates: from the rotation entry recorded when it was archived, when there is one (the note
     # must agree with it); only archives made before rotations were recorded fall back to the note
@@ -128,7 +158,7 @@ def judge_removal(note, removed_at, retention_days, setting_recorded=True, rotat
     newest = _f((rotation or {}).get("newest"), None) if rotation else _f(note.get("newest"), None)
     if newest is None:
         why.append("its note gives no newest entry")
-    elif newest > min(removed_at, _f(note.get("removed_at"), removed_at)) - retention_days * 86400 + 1:
+    elif newest > (removed_at if late else min(removed_at, _f(note.get("removed_at"), removed_at))) - retention_days * 86400 + 1:
         why.append(f"its newest entry ({_utc(newest)}) was not yet {int(retention_days)} days old when it was removed")
     return "; ".join(why)
 
@@ -156,13 +186,36 @@ def setting_at(history, t, fallback):
     return fallback if days is None else days
 
 
-def removal_record(note, retention_days, now=None, rotation=None):
+def kept_record(note, retention_days):
+    """The chain entry for an archive that was noted as removed and is still there and whole: it stays for now."""
+    return {"t": round(time.time(), 3), "event": audit_verifier.KEPT_EVENT, "user": "Looking Glass", "target": note["archive"],
+            "detail": f"{audit_verifier.NOTED_PRESENT}: {note.get('entries')} entries up to {_utc(note.get('newest'))}, the retention is "
+                      f"{int(retention_days)} days now · last link {note['last_hash']}",
+            "kept": {"entries": note.get("entries"), "last_hash": note["last_hash"]}, "ip": "", "location": "", "ua": ""}
+
+
+def was_kept(note, lines):
+    """Whether the chain says that this note's archive stayed after the note (kept_record)."""
+    recs = (_rec(ln) for ln in lines if f'"{audit_verifier.KEPT_EVENT}"' in ln)
+    return any(r.get("event") == audit_verifier.KEPT_EVENT and r.get("target") == note.get("archive")
+               and (r.get("kept") or {}).get("last_hash") == note.get("last_hash") for r in recs)
+
+
+def was_recorded(note, lines):
+    """Whether the chain already has the removal of this note's archive, and nothing after it that says that it stayed."""
+    recs = (_rec(ln) for ln in lines if '"audit_archive_' in ln)
+    said = [r.get("event") for r in recs if r.get("target") == note.get("archive")
+            and (r.get("removed") or r.get("kept") or {}).get("last_hash") == note.get("last_hash")]
+    return bool(said) and said[-1] in REMOVAL_EVENTS
+
+
+def removal_record(note, retention_days, now=None, rotation=None, late=False):
     """The chain entry for an archive the retention removed (its note in removed.jsonl): which archive, how many
     entries, its last link and newest time. Recorded in the chain itself, so the removal cannot be hidden or changed
     later; the notes file alone could be. Judged with the time of this entry and the retention setting in force,
     never the note's own claims; a removal that was not allowed is recorded as an alert instead."""
     now = now or time.time()
-    why = judge_removal(note, now, retention_days, True, rotation)
+    why = judge_removal(note, now, retention_days, True, rotation, late)
     early = bool(why)
     head = (f"removed BEFORE its retention ended: {why}" if early else f"removed by the retention of {int(retention_days)} days")
     return {"t": round(now, 3), "event": REMOVAL_EVENTS[1 if early else 0], "user": "Looking Glass",
@@ -170,7 +223,8 @@ def removal_record(note, retention_days, now=None, rotation=None):
             "detail": f"{note.get('entries')} entries up to {_utc(note.get('newest'))} {head} · last link {note.get('last_hash')}",
             "removed": {"entries": note.get("entries"), "last_hash": note.get("last_hash"), "oldest": note.get("oldest"),
                         "newest": note.get("newest"), "removed_at": note.get("removed_at"),
-                        "retention_days": note.get("retention_days"), "retention_in_force": int(retention_days), "early": early},
+                        "retention_days": note.get("retention_days"), "retention_in_force": int(retention_days), "early": early,
+                        **({"kept_after_note": True} if late else {})},
             "ip": "", "location": "", "ua": ""}
 
 
@@ -279,6 +333,8 @@ class Chain:
         self._cache = {}                      # archive name -> (mtime, lines), the newest AUDIT_CACHE_ARCHIVES (_keep)
         self.cache_archives = int(_env_num("AUDIT_CACHE_ARCHIVES", 60))
         self._end, self._cut = None, False    # the log's last line and whether it lacks its line end (_settle)
+        self.kept = None                      # why an archive past its retention is still there (_noted; Audit.add says it)
+        self._there, self._said = (None, None), None      # what _still_there and _finish_removal found last
         self.told = None                      # the last entry about a log that did not end as it should (Audit.add: the bell)
         self._adopt_old_copy()
         self.last, self.count = self._load_head()
@@ -388,19 +444,24 @@ class Chain:
     def _gzip(self, src, dst, counter=True):
         """Compress src into a new archive and remove src. An archive is never replaced: names have one-second
         resolution, so two rotations in the same second (external review, 2026-11-12) used to overwrite the first
-        one and lose its entries. A taken name gets a counter (audit-<time>_02.log.gz: '_' sorts after '.', so the
-        archives stay in order). It gets its name only when it is whole, so no reader and no stop meets half an archive.
+        one and lose its entries. A taken name gets a counter (audit-<time>_02.log.gz: '_' sorts after '.'), and so does one
+        that would sort before the newest archive (a counter free again, a clock set back): the log is read in the order of
+        the names. It gets its name only when it is whole, so no reader and no stop meets half an archive.
         Returns the archive's path."""
-        base, n = dst[:-len(".log.gz")], 1
-        while os.path.lexists(dst):
+        last = max((p for p in self.archives() if counter and ARCHIVE_NAME.fullmatch(os.path.basename(p))), default="")
+        base, n = max(dst, last)[:len(dst) - len(".log.gz")], 1
+        while os.path.lexists(dst) or dst < last:
             if not counter:                   # adopting audit.log.1: someone else did it already
                 raise FileExistsError(dst)
             n += 1
+            if n > 99:                        # "_100" would sort before "_99"
+                base, n = dst[:-len(".log.gz")], 2
             dst = f"{base}_{n:02d}.log.gz"
         part = f"{dst}.{os.getpid()}.part"
         fd = os.open(part, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as raw:
+                _for_the_sender(raw.fileno(), self.dir)
                 with open(src, "rb") as fi, gzip.GzipFile(fileobj=raw, mode="wb") as fo:
                     fo.write(fi.read())
                 raw.flush()
@@ -409,6 +470,7 @@ class Chain:
         except OSError:
             os.remove(part)
             raise
+        _sync(self.dir, folder=True)          # the archive's name too
         os.remove(src)
         return dst
 
@@ -478,7 +540,7 @@ class Chain:
         kept = self.lines()
         n = len(kept) + self._gone()                         # the number of the last line
         read = saved
-        saved = audit_verifier.counted_once(read, kept, n - len(kept))
+        saved = audit_verifier.counted_once(read, kept, n - len(kept), self.removed())
         was, once = (read or {}).get("entries"), (saved or {}).get("entries")
         if saved is None and not kept and not self._gone() and not self.archives():
             self.count = n                                   # a new log: no entry yet, so no audit.head either
@@ -492,7 +554,7 @@ class Chain:
             self._write_missing_rotation()
             self._write(self._found_entry(line, n, before, saved, torn, was))
         # else only the line end was missing
-        if saved != read:
+        if saved != read and _rec(line).get("event") != audit_verifier.COUNT_EVENT:      # stopped right after that entry: said already
             self._write(self._count_entry(was, once))
 
     @staticmethod
@@ -535,13 +597,12 @@ class Chain:
 
     def to_disk(self):
         """Have the system put the log on the disk now: the newest archive, the file, audit.head and their folders."""
-        for p in [*self.archives()[-1:], self.dir, self.path, self.head_path, os.path.dirname(self.path) or "."]:
-            if os.path.exists(p):
-                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+        for p in self.archives()[-1:]:
+            _sync(p)
+        _sync(self.dir, folder=True)
+        _sync(self.path)
+        _sync(self.head_path)
+        _sync(os.path.dirname(self.path) or ".", folder=True)
 
     def append(self, rec):
         """Add one record (a dict) as a chained line, under a lock shared by every process; returns the line.
@@ -551,6 +612,8 @@ class Chain:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             self._settle()
+            self._write_missing_rotation()
+            self._finish_removal()
             if os.path.exists(self.path) and os.path.getsize(self.path) > self.rotate_bytes:
                 rotated = self.rotate()
                 if rotated:                   # the first entry of the new file: what was archived (external review)
@@ -566,7 +629,8 @@ class Chain:
                 if not hist or hist[-1][1] != self.retention_days:
                     self._write(self._retention_entry(hist))
                 for note in notes[done:]:
-                    self._write(removal_record(note, self.retention_days, rotation=rots.get(note.get("archive"))))
+                    if not was_recorded(note, kept):      # stopped before the count was: one entry for one removal
+                        self._write(removal_record(note, self.retention_days, rotation=rots.get(note.get("archive")), late=was_kept(note, kept)))
                 self._set_recorded_count(len(notes))
             return self._write(rec)
         finally:
@@ -583,9 +647,10 @@ class Chain:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             self._settle()
             self._write_missing_rotation()
+            self._finish_removal()
             kept = self.lines()
             now = {"head": self._link(self._end), "entries": self.count}
-            once = audit_verifier.counted_once(now, kept, self._gone())
+            once = audit_verifier.counted_once(now, kept, self._gone(), self.removed())
             if once != now:                   # an older version's number: put right once, and an entry says so
                 self.count = once["entries"]
                 self._write(self._count_entry(now["entries"], self.count))
@@ -631,6 +696,8 @@ class Chain:
         was, size = (self.last, self.count), None
         try:
             size = os.fstat(fd).st_size
+            if not size:
+                _for_the_sender(fd, os.path.dirname(self.path))
             with os.fdopen(fd, "a", encoding="utf-8", closefd=False) as f:
                 f.write(line + "\n")
             self.last, self.count = sha(line), self.count + 1
@@ -651,7 +718,7 @@ class Chain:
             os.close(fd)
         return line
 
-    # how many retention notes (removed.jsonl, append-only) are already recorded in the chain: only to know which are
+    # how many retention notes (removed.jsonl, only added to) are already recorded in the chain: only to know which are
     # new. The check does not trust it: verify() looks for a chain entry for every note.
     def _recorded_count(self):
         try:
@@ -666,6 +733,7 @@ class Chain:
         fd = os.open(tmp, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(str(n))
+        _sync(tmp)      # empty after a power cut it would read as 0, and old removals would be recorded again
         os.replace(tmp, os.path.join(self.dir, "removed.recorded"))
 
     def _write_head(self):
@@ -685,6 +753,7 @@ class Chain:
         lines = self._lines_of(self.path)
         dst = (self.archives() or [""])[-1]
         if dst and lines and self._archived(dst) == lines:    # stopped between making the archive and removing the file
+            _sync(self.dir, folder=True)
             os.remove(self.path)
         else:
             dst = self._gzip(self.path, os.path.join(self.dir, f"audit-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}.log.gz"))
@@ -692,7 +761,11 @@ class Chain:
         return archived_record(os.path.basename(dst), lines) if lines else None
 
     def prune(self, now=None):
-        """Delete archives whose newest entry is older than the retention; note each one's last hash first."""
+        """Delete archives whose newest entry is older than the retention; note each one's last hash first. An archive goes
+        only once its note is on the disk; until then it stays, and so do the newer ones. The folder is put on the disk
+        with each note, so an archive's removal is there before the next one goes: a power cut can bring back only the
+        newest (_finish_removal). An older one that is there again was put back: it stays, never noted twice, and the check
+        reports it."""
         now = now or time.time()
         cut = now - self.retention_days * 86400
         for p in self.archives():
@@ -705,15 +778,92 @@ class Chain:
                 oldest = _rec(lines[0]).get("t") if lines else None
                 note = {"archive": os.path.basename(p), "entries": len(lines), "last_hash": sha(lines[-1]) if lines else ZERO,
                         "oldest": oldest, "newest": newest, "removed_at": round(now, 3), "retention_days": self.retention_days}
-                fd = os.open(os.path.join(self.dir, "removed.jsonl"), os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_APPEND, 0o600)
-                with os.fdopen(fd, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(note) + "\n")
+                if any((n["archive"], n["last_hash"]) == (note["archive"], note["last_hash"]) for n in self._notes()[:-1]):
+                    continue
+                if not self._noted(note):
+                    return
                 os.remove(p)
                 self._cache.pop(p, None)
 
-    def removed(self):
-        """The retention notes; a line that is not a note is skipped here (the check reports it as a break)."""
+    def _noted(self, note):
+        """Whether this note is on the disk, written if it is not there yet. If the system refuses, the notes stay as they
+        were (self.kept: why). An archive that is not as its own note says is kept too: the check reports it."""
+        path = os.path.join(self.dir, "removed.jsonl")
+        there = [n["archive"] for n in self._notes()[-1:]] == [note["archive"]]
+        if there and not self._still_there():
+            return False
+        before = None                         # the notes as they were, once read
+        try:
+            if there:                         # stopped before the archive went (_finish_removal)
+                _sync(path)
+            else:
+                before = self._notes_there(path)
+                end = b"\n" if before and not before.endswith(b"\n") else b""
+                self._write_notes(path, before + end + json.dumps(note).encode() + b"\n")
+            _sync(self.dir, folder=True)
+        except OSError as e:
+            self.kept = e
+            if before is not None:
+                with contextlib.suppress(OSError):
+                    self._write_notes(path, before, force=False)
+            return False
+        return True
+
+    @staticmethod
+    def _notes_there(path):
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return b""
+
+    @staticmethod
+    def _write_notes(path, data, force=True):
+        """The retention notes in one step: a stop leaves the old ones or the new ones, never a piece."""
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            if force:
+                os.fsync(fd)
+        os.replace(tmp, path)
+
+    def _finish_removal(self):
+        """An archive that is still there although its note is: the service was stopped before it went. It goes now, if it is
+        old enough. When the retention is longer than its note says, an entry says first that it was still there, so the
+        same note covers it whenever it goes (the caller holds the lock, behind _settle)."""
+        if not self._still_there():
+            return
+        note = self._notes()[-1]
+        due = _f(note.get("newest")) < time.time() - self.retention_days * 86400
+        if (not due or self.retention_days > _f(note.get("retention_days"))) and self._said != note:
+            if not was_kept(note, self.lines()):
+                self._write(kept_record(note, self.retention_days))
+                self._set_recorded_count(min(self._recorded_count(), len(self.removed())))      # recorded when it goes
+            self._said = note
+        if due:
+            self.prune()
+
+    def _still_there(self):
+        """The newest note's archive, when it is there and whole (audit_verifier.still_there); read once while neither changes."""
+        notes = self._notes()[-1:]
+        path = os.path.join(self.dir, os.path.basename(notes[0]["archive"])) if notes else ""
+        if not os.path.isfile(path):
+            return None
+        key = (notes[0], filesig.sig(path))
+        if self._there[0] != key:
+            self._there = (key, audit_verifier.still_there(self.archives(), notes, self._archived))
+        return self._there[1]
+
+    def _notes(self):
         return audit_verifier._notes(os.path.join(self.dir, "removed.jsonl"))[0]
+
+    def removed(self):
+        """The retention notes of the archives that are gone; a line that is not a note is skipped here (the check reports it
+        as a break)."""
+        notes = self._notes()
+        return notes[:-1] if self._still_there() else notes
 
     # ------------------------------------------------------------------ the seal of entries written before the chain
     @property
@@ -797,7 +947,7 @@ class Chain:
                 "retention_history": r["retention_history"], "entries": r["kept"], "chained": r["chained"],
                 "before_chain": r["before_chain"], "first": r["first"], "last": r["last"], "break": r["break"],
                 "head": r["head"], "head_entry": r["head_entry"], "removed_entries": r["removed_by_retention"],
-                "checkpoints": r.get("checkpoints"), "warnings": r.get("warnings") or [],
+                "noted_present": r["noted_present"], "checkpoints": r.get("checkpoints"), "warnings": r.get("warnings") or [],
                 "head_file": r["head_file"] != "missing", "archives": r["archives"],
                 "removed_archives": len(self.removed()), "retention_days": self.retention_days,
                 "rotate_mb": round(self.rotate_bytes / 1_000_000, 1)}

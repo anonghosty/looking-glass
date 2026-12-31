@@ -2,10 +2,85 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-30
+
+### After updating
+- **Caddy in front:** version 2.9.0 or later is needed. Run `sudo deploy/caddy_front.sh update` once: it updates Caddy, whose log then holds what LG Activity and the stricter locks below need ([what it holds](docs/OPERATIONS.md#the-https-certificate)).
+- **Wall screens:** sign in with **Stay signed in**. A page left open no longer keeps you signed in by itself; pressing, typing and scrolling do.
+
+### Added
+- [LG Activity](docs/USER_GUIDE.md#lg-activity), for administrators and the auditor: who visited this Looking Glass, what they asked for and what became of it. Attack stories are followed as cases. Locked sign-ins, decoy names and Visitors moved there; old links lead to it. The auditor does not read there whether a visitor is a constituent, or in your Shadowserver reports.
+- LG Activity names how each host behaved, with the signs behind it, and shows which hosts are linked, also with earlier visitors: for 180 days, without their addresses.
+- LG Activity says in a host's window when another host opened the sign-in page this one was sent to: a clue, not proof.
+- LG Activity keeps what followed the "?" of a request for a page that does not exist for 7 days, without what is named like a password or a key.
+- LG Activity, External sources (optional, off at first): what Shodan InternetDB, AbuseIPDB, GreyNoise and MaxMind GeoLite know about an attacking host. Set your AS numbers or address ranges first: they tell which addresses are your constituency's and are not sent.
+- LG Activity, activity reports: attacking hosts are reported to other CSIRTs (PDF and log lines), confirmed by an analyst and approved by management.
+- LG Activity, Access locks: search the locked visitors and unlock several at once. The auditor sees the list too.
+- [Incident assessment](docs/USER_GUIDE.md#incident-assessment-administrators), for administrators: seven questions after a break-in, answered from this server's own records, with a timeline, PDF and CSV. It says what cannot be known from this server.
+- Too many requests from one address are slowed down, for everybody alike. In LG Activity an administrator can switch on an automatic lock, and alerts of attack stories in the bell.
+- [The door](docs/CONFIGURATION.md#the-door), optional: closes the website to the visitors on the list of locks.
+- [A second computer](docs/AFTER_A_BREAK_IN.md), optional: it keeps a copy of the audit log, the web requests and the encrypted backups. What arrived there before a break-in stays as it was.
+- Location data (optional): the estimated network, country and region of an address, from lists on your own server. The installer asks once; after an update, enable it in Settings → General.
+- **Settings → Keys:** the keys of Mapbox, Malpedia, NVD, GreyNoise, AbuseIPDB and MaxMind, tested with their source, stored encrypted and used without a restart. A key in `.env` still wins.
+- Audit portal, Integrity and evidence: damaged lines of the audit log are listed, and an administrator can have one recorded as known by this server. The log stays not verified. `manage/restore_check.sh` says it too, and compares the log with a checkpoint kept elsewhere (`--checkpoint`).
+- A **Back** button returns to the page before as you left it, without search text or a chosen host. Older browsers do not show it.
+- Every page has the **Glossary** in its header, with a search. With Peace of mind on too.
+- Region maps zoom and move.
+- The daily backup also saves the pipeline's settings, key files and mail record, encrypted; `manage/restore_pipeline.sh` puts them back.
+- `shadowserver special-copies` lists Special Reports stored under two names and can remove the second copy when both are the same.
+- `QUARANTINE_RECORD_DAYS`: how long the record of a quarantined e-mail is kept (for good unless set).
+
+### Changed
+- The page you asked for no longer stands in the sign-in page's web address.
+- Visitors who behave like scanners are locked by stricter rules.
+- Sign-ins, changes to accounts, roles and settings, and exports are on the disk in the audit log before they are answered.
+- A visitor's address, an account's name, and what you search for in the audit log no longer stand in a web address.
+- Text you have not saved stays readable when the session ends.
+- A phone or tablet switched to "Desktop site" stays signed in where its browser's maker publishes the exact name it then sends.
+- Every pop-up window has one design and fits phones.
+- PDFs: long names break after a sign, not inside a word; in the audit evidence each SHA-256 has its own line; service reports speak of issues, not infections; without your own logo an advisory shows the Looking Glass mark. The quarterly report says how many decisions are asked and how many wait.
+- Region maps: names corrected in several countries, and more spellings find their region. A city drawn inside its neighbour, or sharing its name, is one region with it (such as Budapest).
+- Installing again unattended goes on when only the date of the mail server's certificate is wrong; no e-mail is read until it is renewed.
+- The update's log names new settings that your `.env` does not have, from the next update on.
+- Code check: an editor's temporary copy of `.env` is named, with what to do.
+- The check for secrets left in the pipeline's folder knows more kinds of keys.
+
+### Fixed
+- From midnight UTC until a day's reports came in, pages said the day had none, and the Executive portal, its PDF and its CSV files compared it with the week before and could say "Went quiet". These now say that the reports are still awaited.
+- Executive portal and management's review: when only part of the day's records was looked at, the first sentence could say that none of the hosts has a concrete issue, for hosts with an issue in the day's other records. Both numbers are said now, and a line under the figures of a selection says what they count, in the PDFs too.
+- Analysis of a selection: hosts with issues and repeat intervals say that only the selection's own records count, and how many of its hosts have an issue elsewhere in the day.
+- Services: records without an address no longer count as one more host with issues, with multiple issues or in several reports, and the filters for the last two leave them out.
+- Findings: "Send the reply" no longer touches the field above it. Admin: the audit permission names LG Activity.
+- Argentina's map: Entre Ríos was missing and shown as Buenos Aires, and La Rioja was misspelt.
+- Executive portal: the line under the regions map, "show the whole country", could not be pressed with the pointer.
+- A page with entries that are not saved: if you chose to stay, the logo stayed over it.
+- In a window with tabs, the Tab key could leave the window.
+- "New here?", the offer of a page's tour, no longer covers the bar with "Apply settings".
+- With an old Caddy, a renewed certificate could stay unused. It goes through now, and setup and the bell name the old Caddy.
+- A search sent to an organisation holds that organisation's own records only, also of a device two organisations report.
+- Visitors: after a restored backup, the list of locks is written again from the memory.
+- Shadowserver's scanners stay off that list also while the name service gives no answer.
+- An OPTIONS request is answered at once.
+- Settings: a number that is none no longer stops the start (its default is used, and the log names it); `CONNECTOR_BACKFILL_DAYS` in `.env` counts.
+- The weekly refresh of the name lists runs every week, also after installing again without the malware name lists. Map, Malpedia and NVD keys left empty then stay.
+- A backup is compared with the newest of its own kind.
+- Restore checks: an encrypted backup that does not open is no longer called lost or its key wrong. The tool's own words are shown, and the guide restores age and GnuPG backups in one way. GnuPG on Ubuntu 26.04 can refuse the right key ("Bad secret key"): a key of the usual kind without a passphrase is now handed to it in its own form, without the import that fails; other keys are tried again, and each try is counted.
+- Backups: a post-quantum key of age is not supported yet. The installer and the set-up of a second computer say so; a backup that this system's age cannot seal to such a key names the cause.
+- The bell says when e-mails could not be noted as waiting for room on the disk.
+- The spike notice tries again a minute after a failed count, not at every page.
+- Looking Glass's own collections are no longer counted as reports in the quarterly administrator CSV and `shadowserver status`.
+- The audit log records each removed archive once, also after a stop in between, and its check names an archive that is there again.
+- A server clock set back while the audit log starts a new archive no longer makes the log read as broken; nothing was lost.
+- The names Looking Glass uses for itself can no longer be registered.
+- Connectors: a day is taken back at the target only when it was really removed here.
+- Activity reports stay when the list of findings cannot be read.
+- A damaged file in `data/` is kept beside the new one, and the bell says so.
+- Small ones: a long drop-down on a phone stays open above the keyboard; a window that asks for your password stays until its answer is there; Locked visitors says when its list could not be read again after a change; one rounding difference between the Executive and the analysis report.
+
 ## 2026-12-28
 
 ### Added
-- Audit portal, Visitors: what is remembered about visitors that behave like scanners, with the reason, and who is on the list of locks. Admin → Locked sign-ins: Unlock, and exceptions for addresses that may scan. Scanners of Shadowserver are never put on it. Files of other systems have their own column.
+- Audit portal, Visitors: what is remembered about visitors that behave like scanners, with the reason, and who is on the list of locks. Admin → Locked sign-ins: Unlock, and exceptions for addresses that may scan. A scanner of Shadowserver, known by its name, is not put on it. Files of other systems have their own column.
 
 ## 2026-12-27
 
@@ -110,7 +185,7 @@ Everyone: update now, to exactly this version (v2026.12.26). It has security fix
 - Python 3.13 is accepted, not tested. The upgrade from Ubuntu 24.04 to 26.04 was tested on a test machine, by the guide's steps.
 - Pillow stays at 13.0.0: the version that fixes CVE-2026-137940 is not out yet. Looking Glass does not use the part concerned.
 - Held e-mails: a small record of each stays for good; the files of one deleted from the mailbox are gone. Getting files back: not tried against a real Microsoft 365 mailbox.
-- The first insight of a selection can take up to 0.03 s longer; the complete-list PDF is about 1.5 s faster.
+- The complete-list PDF is about 1.5 s faster.
 
 ## 2026-12-23
 

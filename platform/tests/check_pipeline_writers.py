@@ -170,6 +170,18 @@ SH_SED_I = re.compile(r"\bsed\s+(?:-[A-Za-z]*i|--in-place)")
 SH_TAR_X = re.compile(r"\btar\s+-?[a-zA-Z]*x")
 
 
+def substituted(code):
+    """What stands inside each $( ... ) of a line, single-quoted text taken out: it is run, also between double quotes."""
+    out = []
+    for m in re.finditer(r"\$\((?!\()", code):
+        depth, end = 1, m.end()
+        while end < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[end], 0)
+            end += 1
+        out.append(code[m.end():end - (not depth)])
+    return out
+
+
 def sh_writers(rel, text):
     """[(function, text)] of every writer in a shell file (comments and here-documents left out)."""
     out, func, heredoc = [], "<top>", None
@@ -189,9 +201,10 @@ def sh_writers(rel, text):
             func = fm.group(1)
         code = re.sub(r"(^|\s)#.*$", "", line)                   # a trailing comment
         quoted = re.sub(r"'[^']*'", "''", code)                  # single-quoted text is not a command
-        dq = re.sub(r'"(?:[^"\\]|\\.)*"', '""', quoted)          # nor double-quoted text (a redirection in an echo)
-        if (SH_CMD_RX.search(dq) or SH_REDIR_RX.search(dq.replace("<<", "")) or SH_SED_I.search(dq)
-                or SH_TAR_X.search(dq)):
+        # nor double-quoted text (a redirection in an echo), but for a $( ... ) in it
+        parts = [re.sub(r'"(?:[^"\\]|\\.)*"', '""', part) for part in [quoted, *substituted(quoted)]]
+        if any(SH_CMD_RX.search(dq) or SH_REDIR_RX.search(dq.replace("<<", "")) or SH_SED_I.search(dq)
+               or SH_TAR_X.search(dq) for dq in parts):
             out.append((func, " ".join(code.split())[:300]))
         if line == "}":
             func = "<top>"
@@ -231,6 +244,7 @@ ELSEWHERE = {("database/shared_files.py", "_platforms"): "finds them", ("databas
              ("database/shadowserver_pipeline.py", "mongo_tls_rules"): ASKS + "; a text",
              ("database/shadowserver_pipeline.py", "run_problems"): "a text",
              ("database/safe_libraries.py", "main"): "the name of a part", ("database/worker_settings.py", "cli"): "a text",
+             ("database/special_copies.py", "<module>"): "a text (LEFT_OUT: which backup does not hold its saves)",
              ("database/store_mongo_admin.sh", "for d in ../platform"): "says which one it leaves as it is"}
 LOADS = {("database/shared_files.py", "_load"): "what it is given", ("database/shared_files.py", "<module>"): "its own trusted_place.py",
          ("database/shared_files.py", "code_check"): ASKS,
@@ -454,6 +468,12 @@ def main(argv):
     extra = [(rel, w, s) for w, s in sh_writers(rel, text + '\ncp .env "notes/env-$(date +%F)"\n')]
     ok("a new cp in the pipeline's run.sh is a writer not on the list", any(k not in listed and "cp .env" in k[2] for k in extra),
        [k for k in extra if k not in listed])
+    inside = ['x="$(date 2>>"$LOG")"', 'if [[ "$(curl -w \'%{http_code}\' "$U" 2>> "$LOG" || true)" = 200 ]]; then', 'say "kept: $(cp a b)"']
+    ok("…and a writer inside a $( ... ) between double quotes", all(len(sh_writers(rel, line)) == 1 for line in inside),
+       [line for line in inside if len(sh_writers(rel, line)) != 1])
+    reads = ['x="$(awk \'NR > 3\' "$LOG")"', 'x="$(date 2>/dev/null)"', 'x="$(date 2>&1)"', 'say "a > b $(date)"', 'n="$((2 > 1))"']
+    ok("…but not one that only reads there", not any(sh_writers(rel, line) for line in reads),
+       [line for line in reads if sh_writers(rel, line)])
     print("5. Every change of a mode in the pipeline's folder is on a named list (MODES), so none is made in shared/ from elsewhere")
     changes, source = set(), {}
     for rel, kind in files:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 [Unit]
-Description=Looking Glass daily backup: the platform folder and the report database, encrypted (manage/backup.sh)
+Description=Looking Glass daily backup: the platform folder, the report database and the pipeline's settings, encrypted (manage/backup.sh)
 After=network-online.target
 Wants=network-online.target
 # the backup folder's mount (a second disk, a network share) is there before the run, or the run waits for it
@@ -24,7 +24,7 @@ ExecCondition=@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PRO
 # the administrators' bell); the leading "-": the run goes on whatever the check finds
 ExecStartPre=-@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/sandbox_selfcheck.py run --kind backup
 # --prune: only the daily run deletes older archives (a run by hand never does)
-ExecStart=/bin/bash @PROJECT@/manage/backup.sh --with-db --prune
+ExecStart=/bin/bash @PROJECT@/manage/backup.sh --with-db --with-pipeline --prune
 # job_schedule.py BACKUP_MAX_MIN (60) less the timer's 20 minutes of delay: done by 05:40, before working hours; a run
 # still busy then is stopped, its partial file removed, and the bell says "backup stopped: timeout" (manage/backup.sh)
 TimeoutStartSec=40min
@@ -63,5 +63,6 @@ ProtectHostname=true
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 InaccessiblePaths=-/run/user -/run/dbus -/var/run/dbus
-# the database pipeline's folder: nothing of it but shared/ (deploy/service_unit.py, as for the web service)
+# the database pipeline's folder: nothing of it but shared/ and, read-only, each file of its own archive by its name
+# (deploy/service_unit.py _pipeline_backup_lines; with two accounts none of them)
 @PIPELINE_SECRETS@

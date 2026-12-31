@@ -208,6 +208,7 @@ def _finder():
     if _ST["find"] is not None and now - _ST["checked"] < 1:
         return _ST["find"]
     import region_matches as RM
+    import region_outlines
     try:
         cc = str((_CFG["country"] or (lambda: ""))() or "").upper()
     except Exception:                                # noqa: BLE001
@@ -238,7 +239,8 @@ def _finder():
             names = [n for n in ((_CFG["names"] or (lambda c: []))(cc) or []) if n]
         except Exception:                            # noqa: BLE001
             names = []
-        _ST.update(sig=sig, find=RM.resolver(file, chosen, names), regions=(file or {}).get("regions") or {}, memo={}, cc=cc)
+        _ST.update(sig=sig, find=RM.resolver(file, chosen, names, region_outlines.same_names(cc, _CFG["adm1"]) if file else {}),
+                   regions=(file or {}).get("regions") or {}, memo={}, cc=cc)
         return _ST["find"]
 
 

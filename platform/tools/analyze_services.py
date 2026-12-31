@@ -44,7 +44,7 @@ db = client[os.environ["MONGO_DB"]]
 
 rows, field_cols, examples, total = [], Counter(), {}, 0
 for name in sorted(db.list_collection_names()):
-    if name.startswith(("files_", "discovered_fields_")):
+    if name.startswith(("files_", "discovered_fields_", "system.", "lg_")):
         continue
     c = db[name]
     docs = list(c.find().sort("_id", -1).limit(20))

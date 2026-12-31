@@ -29,14 +29,17 @@ WRAPPERS = {
     ("deploy/update_run.py", "audit"): (0, "event"),
     ("manage/fetch_offline_names.py", "audit_event"): (1, "event"),
     ("dbsc.py", "note"): (0, "event"),
+    ("visitor_reports.py", "note"): (0, "event"),
     ("data_access.py", "audit_add"): (0, "event"),
+    ("activity.py", "note"): (0, "event_name"),
+    ("activity_switches.py", "note"): (0, "event"),
     ("*", "check_own_password"): (1, "failed_event"),
     ("deploy/stale_files.py", "audit_from_tool"): (2, "entries"),     # [(event, target, detail), ...]
 }
 # where an event is a wrapper's parameter passed straight on (checked at the wrapper's calls)
-PASS_ON = {("manage/manage_users.py", "audit"), ("manage/fetch_offline_names.py", "audit_event"), ("dbsc.py", "note"),
+PASS_ON = {("manage/manage_users.py", "audit"), ("manage/fetch_offline_names.py", "audit_event"), ("dbsc.py", "note"), ("visitor_reports.py", "note"),
            ("password_policy.py", "check_own_password"), ("app.py", "<lambda>"), ("deploy/stale_files.py", "audit_from_tool"),
-           ("deploy/update_run.py", "audit"), ("data_access.py", "__init__")}
+           ("deploy/update_run.py", "audit"), ("data_access.py", "__init__"), ("activity.py", "note"), ("activity_switches.py", "note")}
 # (file, expression as written): (every name it can take, the file that spells the choices, the choices as spelled
 # there): the choices must stay exactly these, so a new one cannot come in unlabelled
 DECLARED = {
@@ -49,6 +52,12 @@ DECLARED = {
     ("deploy/update_run.py", "{'done': 'update_done', 'failed': 'update_failed', 'rolled_back': 'update_rolled_back', "
                              "'checked': 'update_checked'}.get(state, 'update_' + state)"): (
         ["update_done", "update_failed", "update_rolled_back", "update_checked"], "deploy/update_run.py", None),
+    ("activity.py", "visitors.VIEW_EVENT"): (["visitors_viewed"], "visitors.py", 'VIEW_EVENT = "visitors_viewed"'),
+    ("activity_cases.py", "EVENTS[body['do']]"): (
+        ["activity_case_taken", "activity_case_closed", "activity_case_opened"], "activity_cases.py",
+        'EVENTS = {"take": "activity_case_taken", "close": "activity_case_closed", "open": "activity_case_opened", "again": '),
+    ("activity_cases.py", "EVENTS['again']"): (["activity_case_again"], "activity_cases.py", '"again": "activity_case_again",'),
+    ("activity_cases.py", "EVENTS['purge']"): (["activity_cases_purged"], "activity_cases.py", '"purge": "activity_cases_purged"}'),
 }
 
 checks, fails = 0, []

@@ -5,7 +5,8 @@ stand-in for the browser's DOM, and read back the text they draw. Not a check it
 
   page_src(name)          the page file (the held copy $LG_HELD_DIR/<name>.new when there is one, else static/js)
   extract(src, names)     those top-level definitions of the page's IIFE (2-space indent): functions and consts
-  run(js)                 node runs DOM_JS + LGSHARE_JS + js; returns (stdout parsed as JSON, raw output)
+  run(js)                 node runs DOM_JS + LGSHARE_JS + js; returns (stdout parsed as JSON, raw output). A script that opens
+                          a window gets the platform's own head, show and leave too (lgdialogs_js)
 """
 import glob
 import json
@@ -80,6 +81,18 @@ def lgshare_js():
     return "{\n" + m.group(0) + "}\n" if m else ""
 
 
+def none_js():
+    """loader.js's own none(), what a page says where a list is empty; a loader from before it: the page's words."""
+    m = re.search(r"^    none\(awaited, words.*?^    \},\n", page_src("loader.js"), re.M | re.S)
+    return "window.LGLoader.none = ({\n" + m.group(0) + "}).none;\n" if m else "window.LGLoader.none = (_day, words) => words;\n"
+
+
+def lgdialogs_js():
+    """dialog-focus.js's own part that builds, shows and closes a window, in a block of its own; a window then closes at once."""
+    m = re.search(r"^  // ---- the window itself.*?^  const windows = \{[^\n]*\n", page_src("dialog-focus.js"), re.M | re.S)
+    return "{\n" + m.group(0) + "  window.LGDialogs = { open: () => [], sync() {}, ...windows, wait: 0 };\n}\n" if m else ""
+
+
 DOM_JS = r"""
 const textNode = (s) => { const n = new N("#text"); n._text = String(s); return n; };
 class N {
@@ -140,7 +153,7 @@ const document = { scripts: [], body: new N("body"), documentElement: new N("htm
   querySelector: (s) => document.body.querySelector(s), querySelectorAll: (s) => document.body.querySelectorAll(s), addEventListener() {} };
 const window = globalThis; window.document = document; window.addEventListener = () => {}; window.innerWidth = 1200; window.innerHeight = 800;
 window.matchMedia = () => ({ matches: false, addEventListener() {} });
-window.LGLoader = { ready() {}, errorText: (e) => String(e), wait: (p) => p, busy() {}, saveBlob() {}, foot() {},
+window.LGLoader = { closeIcon: () => new N("svg"), ready() {}, errorText: (e) => String(e), wait: (p) => p, busy() {}, saveBlob() {}, foot() {},
   later: (p, say) => { p.catch(say ? (e) => say(String(e)) : keep); }, untilIn: (ask) => ask() };
 const location = { search: "", hash: "", href: "http://localhost/", pathname: "/" };
 const history = { replaceState() {}, pushState() {} };
@@ -163,9 +176,11 @@ const lines = (n) => { const out = []; const walk = (x) => { const own = x.child
 
 
 def run(js, data=None, timeout=60):
-    """node runs the stand-in DOM, LGShare and js; `data` arrives as JSON in process.argv[1]. The last line printed is
+    """node runs the stand-in DOM, LGShare, a window's parts where js has one, and js; `data` arrives as JSON in process.argv[1]. The last line printed is
     read as JSON: (that, every line printed)."""
-    r = subprocess.run([NODE, "-e", DOM_JS + lgshare_js() + js, json.dumps(data)], capture_output=True, text=True, timeout=timeout)
+    # read from standard input: a whole page's scripts are longer than one argument may be; "-" is taken out, so argv is as with -e
+    whole = "process.argv.splice(1, 1);\n" + DOM_JS + none_js() + lgshare_js() + (lgdialogs_js() if "LGDialogs" in js else "") + js
+    r = subprocess.run([NODE, "-", json.dumps(data)], input=whole, capture_output=True, text=True, timeout=timeout)
     try:
         return json.loads(r.stdout.strip().splitlines()[-1]), r.stdout + r.stderr
     except (ValueError, IndexError):

@@ -81,6 +81,27 @@ ok("nothing new since (only its own entry): no second checkpoint", signer.make(a
 audit.add("login_ok", user="later", detail="signed in")
 ck2 = signer.make(audit)
 ok("a new entry: a new checkpoint", ck2 and ck2["entry"] > ck["entry"])
+steps, real_sync, real_sign = [], os.fsync, signer.sign
+
+
+def told_sync(fd):
+    steps.append(os.path.basename(os.readlink(f"/proc/self/fd/{fd}")))
+    return real_sync(fd)
+
+
+def told_sign(path, *a):
+    steps.append("signed")
+    return real_sign(path, *a)
+
+
+os.fsync, signer.sign = told_sync, told_sign
+r = signer.make(audit, force=True)
+os.fsync, signer.sign = real_sync, real_sign
+ok("the log and audit.head are on the disk before a checkpoint is signed", "signed" in steps
+   and {"audit.log", "audit.head"} <= set(steps[:steps.index("signed")]), str(steps))
+for name in (r["file"], r["file"] + ".sig"):            # the rows below count two checkpoints
+    os.remove(os.path.join(signer.dir, name))
+    os.remove(os.path.join(copy, name))
 r = audit_verifier.check(data)
 ok("the verifier: chain whole, both checkpoints at their entry, signatures valid",
    r["ok"] and r["checkpoints"]["matched"] == 2 and r["checkpoints"]["signatures"] == {"valid": 2}, json.dumps(r["checkpoints"]))
@@ -201,6 +222,84 @@ out = os.path.join(tmp, "pkg"); z.extractall(out)
 res = subprocess.run([sys.executable, os.path.join(out, "verify_audit_log.py"), out], capture_output=True, text=True)
 ok("the package's own verifier: RESULT verified, checkpoints found at their entry",
    res.returncode == 0 and "checkpoints" in res.stdout and "RESULT: verified" in res.stdout, res.stdout[-400:])
+
+print("A damaged line recorded as known (audit_known.py): the server's side")
+import audit_known  # noqa: E402
+import flask  # noqa: E402
+home, PIECE = os.path.join(tmp, "known"), '{"t": 1, "event": "logo'
+CLERK, CHIEF = f"lg-test-{os.getpid()}-clerk", f"lg-test-{os.getpid()}-chief"
+os.makedirs(home)
+log = Audit(home)
+for _ in range(3):
+    log.add("logout", user=CLERK)
+
+
+def cut_off():
+    """A line cut off, and the next entry after a restart."""
+    with open(log.chain.path, "a", encoding="utf-8") as fh:
+        fh.write(PIECE)
+    log.chain = audit_chain.Chain(log.chain.path)
+    log.add("logout", user=CLERK)
+
+
+cut_off()
+me, may, keys = {"user": CHIEF, "perms": {"settings"}}, {"fresh": True, "csrf_ok": True}, ac.Signer(home)
+site = flask.Flask("check")
+site.before_request(lambda: setattr(flask.g, "user", me))
+audit_known.install(site, {"audit": log, "has_perm": lambda p: p in me["perms"], "fresh": lambda: may["fresh"], "csrf_ok": lambda: may["csrf_ok"],
+                           "old_session": lambda: "Sign in again.", "signer": lambda: keys, "people": type("People", (), {"name": lambda _self, user: {CHIEF: "Robin Example"}.get(user, "")})()})
+
+
+def press(body, **other):
+    """(status, answer, how many entries say "known" now), with something about the person or the request changed."""
+    old = dict(me), dict(may)
+    for k, v in other.items():
+        (may if k in may else me)[k] = v
+    r = site.test_client().post("/api/admin/audit/known", json=body)
+    me.clear(); me.update(old[0]); may.update(old[1])
+    return r.status_code, r.get_json(silent=True) or {}, sum('"audit_damage_known"' in x for x in log.chain.lines())
+
+
+LINE = {"entry": 4, "sha256": audit_verifier.sha(PIECE)}
+for label, other in (("without the permission", {"perms": {"audit"}}), ("with the automation key", {"automation": True}), ("without the form's token", {"csrf_ok": False})):
+    got = press(LINE, **other)
+    ok(f"{label}: refused, nothing recorded", (got[0], got[2]) == (403, 0), got)
+got = press(LINE, fresh=False)
+ok("an old sign-in: asked to sign in again, nothing recorded", got[0] == 403 and got[1].get("reauth") is True and got[2] == 0, got)
+for label, body in (("a line that is whole", {"entry": 3, "sha256": audit_verifier.sha(log.chain.lines()[2])}), ("another SHA-256 than the line has now", dict(LINE, sha256="1" * 64)),
+                    ("no SHA-256", {"entry": 4}), ("no object", [4])):
+    got = press(body)
+    ok(f"{label}: refused, nothing recorded", (got[0], got[2]) == (409, 0), got)
+log.add = lambda *a, **k: None                      # the log cannot be written: auth.Audit counts it and goes on
+got = press(LINE)
+del log.add
+ok("the entry could not be written: said, never taken for done", got[0] == 503 and got[2] == 0 and not got[1].get("ok"), got)
+got = press(LINE)
+entry = next((json.loads(x) for x in log.chain.lines() if '"audit_damage_known"' in x), {})
+r = audit_verifier.check(home)
+ok("the damaged line: one entry under the account, with what the server read", got[0] == 200 and got[2] == 1 and (entry.get("user"), entry.get("target")) == (CHIEF, "entry 4")
+   and entry.get("detail", "").startswith(f"SHA-256 {LINE['sha256']}"), (got, entry))
+with open(keys.pub, encoding="utf-8") as fh:
+    found = audit_known.since(home, r, fh.read())
+ok("...the answer says when, and by whom in the person's name, never the sign-in name", got[1].get("at") == entry["t"] and got[1].get("by") == "Robin Example" and CHIEF not in json.dumps(got[1]), got)
+ok("...a signed checkpoint at once, which covers it", (got[1].get("checkpoint") or {}).get("signed") is True and found == (entry["t"], False), (got, found))
+ok("...and for the verifier the log stays damaged", audit_verifier.word(r) == "damaged" and not r["ok"], audit_verifier.told(r))
+got = press(LINE)
+ok("once more: refused, still one entry", (got[0], got[2]) == (409, 1), got)
+cut_off()
+second = audit_known.read(home, audit_verifier.check(home)["damaged"], 0)[0][1]
+keys.make = lambda *a, **k: (_ for _ in ()).throw(OSError("made up"))
+got = press({k: second[k] for k in LINE})
+del keys.make
+ok("a second line is recorded on its own; no checkpoint could be made: said", got[0] == 200 and got[1].get("entry") == second["entry"] and got[1].get("checkpoint", "") is None and got[2] == 2, got)
+cut_off()
+third = audit_known.read(home, audit_verifier.check(home)["damaged"], 0)[0][2]
+with open(log.chain.path, "rb") as fh:
+    held = fh.read()
+with open(log.chain.path, "wb") as fh:
+    fh.write(held.replace(f'"{CLERK}"'.encode(), b'"lg-test-eve"', 1))
+got = press({k: third[k] for k in LINE})
+ok("a log that is broken: refused, nothing recorded", got[0] == 409 and "broken" in got[1].get("error", "") and got[2] == 2, got)
 
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))

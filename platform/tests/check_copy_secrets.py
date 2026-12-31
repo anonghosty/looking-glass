@@ -50,6 +50,8 @@ NOT_PLATFORM = {
     ("tests/_system_units.py", "src"): "the Python environment (LG_PROBE_VENV or sys.prefix) for the probe's copy",
     ("tests/check_audit_checkpoint.py", "signer.dir"): "a made-up signer's folder made by the check",
     ("tests/check_auditor_portal.py", "sd"): "the check's own made-up audit folder, copied to damage it",
+    ("tests/check_backup_scripts.py", "os.path.join(proj, 'manage')"): "four backup scripts the check copied there by name",
+    ("tests/check_backup_scripts.py", "inst"): "the check's own made-up installation: those scripts and the platform's *.py, no .env, no data/",
     ("tests/check_code_integrity.py", "rel_dir"): "a release the check builds in its temporary folder",
     ("tests/check_code_links.py", "os.path.join(plat, 'templates')"): "templates/ only",
     ("tests/check_compiled_python.py", "os.path.join(PLAT, 'deploy')"): "deploy/ only",

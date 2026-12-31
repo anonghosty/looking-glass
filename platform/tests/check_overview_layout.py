@@ -57,14 +57,14 @@ VIEW = {r for r in ROLES if "view" in A.AUTH["roles"].perms(r)}
 # 'view', the map page's Overview for the others; measured by this check's negative run): the destinations of its cards
 CARDS = {
     "admin": {"/network-communications", "/publicly-accessible-services", "/management", "/definitions", "/combinations",
-              "/unusual", "/intelligence", "/advisory", "/findings", "/settings", "/security", "/admin", "/audit", "/account"},
+              "/unusual", "/intelligence", "/advisory", "/findings", "/settings", "/security", "/admin", "/activity", "/incident", "/audit", "/account"},
     "analyst": {"/network-communications", "/publicly-accessible-services", "/combinations", "/unusual", "/intelligence",
                 "/findings", "/account"},
     "external": {"/network-communications", "/publicly-accessible-services", "/intelligence", "/account"},
     "researcher": {"/definitions", "/findings", "/account"},
     "management": {"/management", "/findings", "/account"},
     "advisor": {"/advisory", "/findings", "/account"},
-    "auditor": {"/audit", "/account"},
+    "auditor": {"/activity", "/audit", "/account"},
 }
 DAY = ["introStats", "introTimeline", "introReports", "introSvcReports", "introSpecialCard", "introGlossary", "introScope"]
 MAP = re.compile(r"mapbox-gl|deck\.gl|id=\"map\"|<section class=\"intro\"")

@@ -142,9 +142,10 @@ def install(app, ctx):
         return check_own_password(ctx, "password_policy_refused", "wrong password")
 
     def view():
+        import auth      # here: it imports this module
         p = policy.get()
         when = lambda t: time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t)) if t else ""
-        accounts = [u for n, u in users.all().items() if u.get("status") == "active" and not n.startswith("lg-selftest-")]
+        accounts = [u for n, u in users.all().items() if u.get("status") == "active" and not n.startswith(auth.TEST_PREFIX)]
         due = sum(1 for u in accounts if policy.expired(u)[0])
         return {"enabled": p["enabled"], "days": p["days"], "since": when(p["enforced_at"]), "forced": when(p["forced_at"]),
                 "by": shown_name(users, p["by"]), "accounts": len(accounts), "due": due,

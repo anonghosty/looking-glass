@@ -379,7 +379,7 @@ def install(app, ctx):
         ma = pipeline_link.mail_auth(d)
         mode_now = ma.mode(env) if ma else "off"
         lo, hi = fr.isoformat(), (to + timedelta(days=1)).isoformat()
-        api_rows, type_rows = [], []
+        api_rows, type_rows, gone = [], [], []
         db = pipeline_link.mail_state_path(d)       # shared/mail_state.sqlite (the pipeline's copy)
         expect = expected_domain(env)              # MAIL_AUTH_DOMAIN as the pipeline reads it, the one value used below
         every = read_rows(db, lo, hi)
@@ -399,6 +399,9 @@ def install(app, ctx):
                 # marked baseline, the others arrived for the first time later
                 if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_types'").fetchone():
                     type_rows = [dict(r) for r in con.execute("SELECT name, first_seen, baseline FROM report_types ORDER BY first_seen DESC")]
+                # quarantined e-mail whose record was removed (mail_auth.forget_held): how many per month, nothing else is left
+                if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_auth_past'").fetchone():
+                    gone = [dict(r) for r in con.execute("SELECT month, SUM(count) AS count FROM mail_auth_past GROUP BY month ORDER BY month DESC")]
             finally:
                 con.close()
         c = Counter(r["result"] for r in rows)
@@ -473,7 +476,7 @@ def install(app, ctx):
                        meaning=MEANING, per_day=days,
                        keys=[{"signer": s, "selector": sel, "alg": a, "bits": b, "reports": k} for (s, sel, a, b), k in keys.most_common()],
                        odd=odd, changes=changes[-100:][::-1], standards=standards(rows, mode_now, len(theirs), expect, not_ours["quarantined"], ma=ma),
-                       not_ours=not_ours, quarantined=n_quarantined, resigned=resigned_out,
+                       not_ours=not_ours, quarantined=n_quarantined, records_removed=gone, resigned=resigned_out,
                        # the newest 300 reports that did not pass and the newest 100 changes, with how many there are
                        totals={"odd": odd_total, "changes": len(changes)},
                        log_unread=getattr(log, "unread", ""))

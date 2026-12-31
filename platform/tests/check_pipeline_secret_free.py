@@ -6,7 +6,8 @@ by database/web_settings.py without passwords, keys or accounts), never from the
 unit can keep .env out of its reach. In-process, on small Flask apps and a throwaway pipeline folder only:
 1. static rule over every platform .py (tests aside): no line opens a .env with the pipeline's folder (open,
    dotenv_values, load_dotenv, read_text, Path(...)) other than through pipeline_link.read_env, which never opens it;
-   pipeline_settings.py and sender_audit.py do not call read_env at all
+   pipeline_settings.py and sender_audit.py do not call read_env at all. One named exception, ENV_NAMED: the three lines
+   of deploy/service_unit.py for the pipeline's own backup, exactly these and once each
 2. the copy written by the pipeline's own web_settings.py holds none of the made-up secrets of the throwaway .env
 3. every value Settings → Workers, the held-back reports, the 7-day sender view, the Audit portal's Sender check and
    its CSV show comes from the copy (the copy and .env disagree on purpose), no answer holds a secret, and not one
@@ -52,24 +53,60 @@ OPENERS = re.compile(r"\bopen\(|dotenv_values\(|load_dotenv\(|read_text\(|read_b
 # opens it; each should call pipeline_link.settings(pdir) instead. The list may only shrink (it is empty now): a
 # new one fails here.
 REDIRECTED = set()
-bad, via_read_env, scanned = [], set(), 0
+# The one exception: the pipeline's own backup holds its .env and the files that it names, and shared/ does not say which (a
+# restore comes before shared/ is there). Run by hand, by the installation of the units and by the daily backup's own unit, and only
+# when .env belongs to the account the backup runs as; the web service and the workers have .env hidden (InaccessiblePaths=).
+# Each line, once: its reason
+ENV_NAMED = {
+    'fd = os.open(os.path.join(pdir, ".env"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)':
+        "pipeline_backup_files: read, for the names of the key files (FILE_KEYS) and DATA_DIR; no value is shown or written",
+    'return ([(".env", os.path.join(pdir, ".env")), *((f"secrets/{n}", os.path.join(pdir, "secrets", n)) for n in sorted(secrets)),':
+        "pipeline_backup_files: its own place in the list of the archive's files; not opened here",
+    'st = os.lstat(os.path.join(pdir, ".env"))': "_pipeline_backup_lines: whose it is and whether it is hidden; not opened"}
+
+
+def names_env(rel, text):
+    """([(line, its code)] that name a .env with the pipeline's folder, does it hand one to pipeline_link.read_env)."""
+    out, handed = [], False
+    for n, ln in enumerate(text.split("\n"), 1):
+        code = ln.split("#", 1)[0]
+        if not re.search(r"""["']\.env["']""", code):
+            continue
+        through = "pipeline_link.read_env(" in code
+        if PIPE_NAMES.search(code) and (OPENERS.search(code) or not through and rel != "pipeline_link.py"):
+            out.append((n, code.strip()))
+        elif through:
+            handed = True
+    return out, handed
+
+
+UNIT = "deploy/service_unit.py"
+bad, unit_lines, via_read_env, scanned = [], [], set(), 0
 for p in sorted(BASE.rglob("*.py")):
     rel = p.relative_to(BASE).as_posix()
     if rel.startswith(("tests/", ".venv/", "backups/")) or "/site-packages/" in rel:
         continue
     scanned += 1
-    for n, ln in enumerate(p.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
-        code = ln.split("#", 1)[0]
-        if not re.search(r"""["']\.env["']""", code):
-            continue
-        if PIPE_NAMES.search(code) and "pipeline_link.read_env(" not in code and rel != "pipeline_link.py":
-            bad.append(f"{rel}:{n}")
-        elif OPENERS.search(code) and PIPE_NAMES.search(code):
-            bad.append(f"{rel}:{n}")
-        elif "pipeline_link.read_env(" in code:
-            via_read_env.add(rel)
+    text = p.read_text(encoding="utf-8", errors="replace")
+    named, handed = names_env(rel, text)
+    if rel == UNIT:
+        unit_lines = named
+    else:
+        bad += [f"{rel}:{n}" for n, _code in named]
+    if handed:
+        via_read_env.add(rel)
+    if "pipeline_backup_files(" in text and rel not in (UNIT, "backup_pipeline.py"):
+        bad.append(f"{rel}: pipeline_backup_files")
 ok(f"no line in the platform's {scanned} .py files opens a .env with the pipeline's folder (only pipeline_link.read_env, which never opens it)",
    scanned > 50 and not bad, ", ".join(bad[:12]))
+ok("…but the three lines of the pipeline's own backup in deploy/service_unit.py, each once (ENV_NAMED)",
+   sorted(code for _n, code in unit_lines) == sorted(ENV_NAMED), ", ".join(f"{UNIT}:{n}" for n, _code in unit_lines))
+unit_text = (BASE / UNIT).read_text(encoding="utf-8")
+for what, planted in (("another way", 'def new(pdir):\n    with open(os.path.join(pdir, ".env"), encoding="utf-8") as f:\n        return f.read()\n'),
+                      ("the same line again", "def new(pdir):\n    " + next(iter(ENV_NAMED)) + "\n    return fd\n")):
+    ok(f"…a further read planted there is found: {what}",
+       sorted(code for _n, code in names_env(UNIT, f"{unit_text}\n\n{planted}")[0]) != sorted(ENV_NAMED))
+ok("…and one planted in another module", names_env("new.py", 'x = open(os.path.join(pdir, ".env")).read()\n')[0] != [])
 ok("…and no file passes the pipeline's .env to read_env (the code uses pipeline_link.settings)",
    via_read_env <= REDIRECTED, ", ".join(sorted(via_read_env - REDIRECTED)))
 for mod in ("net_drift.py", "system_alerts.py", "task_monitor.py", "tools/resource_check.py"):

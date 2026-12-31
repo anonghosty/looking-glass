@@ -30,6 +30,8 @@ from collections import Counter
 
 from flask import jsonify, request
 
+from schedule import never_awaited
+
 MAX_LISTED = 5000           # the busiest blocks; a search on the page looks through these
 MAX_NETWORK = 20000         # one network's blocks ("Some address blocks" in the Constituent column)
 CHOSEN_FILE = "constituency_blocks.json"   # beside settings.json: {range: AS number it was chosen under}
@@ -282,6 +284,12 @@ def install(app, ctx):
     """ctx: has_perm, days() -> the loaded days of both platforms for the replay day, company(asn), settings, day(),
     all_days() (optional) -> every day both platforms hold in memory (a saved range's network when yesterday has none)."""
     hp = ctx["has_perm"]
+    awaited = ctx.get("awaited") or never_awaited
+
+    def dated():
+        """The day these records are of; "awaited" while its reports are not in yet."""
+        day = ctx["day"]()
+        return {"day": day, "awaited": awaited(day)}
 
     def all_days():
         try:
@@ -311,12 +319,12 @@ def install(app, ctx):
             if not asn.isdigit() or len(asn) > 10:
                 return jsonify(error="An AS number is digits only."), 400
             rows, total = of_network(ctx["days"](), asn)
-            return jsonify(asn=asn, blocks=rows, total=total, shown=len(rows), day=ctx["day"]())
+            return jsonify(asn=asn, blocks=rows, total=total, shown=len(rows), **dated())
         if request.args.get("summary"):           # blocks per network, and the network of each saved range
             st = ctx["settings"]
             chosen = load_chosen(chosen_path(st)) if getattr(st, "path", None) else {}
             counts, owners, info = summary(ctx["days"](), getattr(st, "nets", None) or [], all_days(), chosen)
-            return jsonify(counts=counts, owners=owners, info=info, day=ctx["day"]())
+            return jsonify(counts=counts, owners=owners, info=info, **dated())
         if "add" in request.args:                 # the open row's "Add a block": checked here as well as on the page
             asn = request.args.get("for", "").strip()
             if not asn.isdigit() or len(asn) > 10:
@@ -324,14 +332,14 @@ def install(app, ctx):
             rng, info = check_add(request.args.get("add", ""), asn, ctx["days"](), all_days(), ctx["company"])
             if rng is None:
                 return jsonify(error=info), 400
-            return jsonify(range=rng, info=info, day=ctx["day"]())
+            return jsonify(range=rng, info=info, **dated())
         if "check" in request.args:               # Other address ranges' Add: the range written the standard way
             rng, err = clean_range(request.args.get("check", ""))
             if rng is None:
                 return jsonify(error=err), 400
             return jsonify(range=rng)
         rows, total = listing(ctx["days"](), ctx["company"], covered)
-        return jsonify(blocks=rows, total=total, shown=len(rows), day=ctx["day"]())
+        return jsonify(blocks=rows, total=total, shown=len(rows), **dated())
 
     return {"listing": listing, "covered": covered, "of_network": of_network, "summary": summary, "check_add": check_add,
             "clean_range": clean_range}

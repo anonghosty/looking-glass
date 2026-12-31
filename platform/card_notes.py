@@ -132,7 +132,7 @@ def api_malpedia():
     field = _A.request.args.get("field", "infection")
     value = _A.request.args.get("value", "")
     if not _A.malpedia.enabled and field not in ("infection", "tag"):     # names still get the researchers' definitions
-        return _A.jsonify(error="Malpedia lookups are not set up (MALPEDIA_TOKEN in .env)."), 503
+        return _A.jsonify(error="Malpedia lookups are not set up: an administrator adds the token in Settings, Keys."), 503
     if field not in _A.MALPEDIA_FIELDS:
         return _A.jsonify(error=f"field must be one of {', '.join(_A.MALPEDIA_FIELDS)}"), 400
     try:

@@ -3,8 +3,9 @@
 """Is the backup fresh? The administrators' bell and the Task monitor's Backups rows (manage/backup.sh writes the status
 files; the service never looks at the backup folder).
 
-Two results, each on its own: the platform (data/update/backup_status.json, or an older data/backup_status.json, the
-newer) and the report database (data/update/db_backup_status.json, made by the daily timer, backup.sh --with-db).
+Three results, each on its own: the platform (data/update/backup_status.json, or an older data/backup_status.json, the
+newer), the report database (data/update/db_backup_status.json, made by the daily timer, backup.sh --with-db) and the
+pipeline's settings (data/update/pipeline_backup_status.json, --with-pipeline).
 A problem when:
   the last run failed or is not set up (its why is shown);
   the last good backup is older than BACKUP_STALE_HOURS (default 26);
@@ -12,9 +13,13 @@ A problem when:
   the status cannot be read;
   the daily timer (deploy/backup_timer.sh; <LG_SERVICE>-backup.timer) is installed but there is no status yet;
   the backup is complete but its checksum is not signed ("signed": false).
-Without the timer and without a status nothing is said (a backup made by hand is the administrator's own plan).
+Without the timer and without a status nothing is said (a backup made by hand is the administrator's own plan). Of the
+pipeline's settings nothing is said either while there is no status (no pipeline here), or while they were never saved and
+are "not set up" (another account's: the Task monitor's row says it).
 """
+import functools
 import json
+import logging
 import math
 import os
 import time
@@ -24,7 +29,8 @@ TIMER = "looking-glass-backup.timer"          # the default name; timer_name() r
 STALE_HOURS_DEFAULT = 26
 FUTURE_SLACK_S = 300
 KINDS = (("platform", "The backup", ("update/backup_status.json", "backup_status.json")),
-         ("db", "The report database backup", ("update/db_backup_status.json",)))
+         ("db", "The report database backup", ("update/db_backup_status.json",)),
+         ("pipeline", "The backup of the pipeline's settings", ("update/pipeline_backup_status.json",)))
 UNREADABLE = object()
 
 
@@ -35,6 +41,25 @@ def finite(text, default):
     except (TypeError, ValueError):
         return default
     return number if math.isfinite(number) else default
+
+
+@functools.lru_cache(maxsize=256)
+def _not_used(name, text, whole, default):
+    """Said once for each value, not at every reading."""
+    logging.getLogger("looking-glass").error("%s=%r is not a %snumber of 0 or more: %s is used instead (docs/CONFIGURATION.md)",
+                                             name, text, "whole " if whole else "", default)
+
+
+def env_number(name, default):
+    """A number setting of .env, whole when its default is whole. The default when it is not set, and when it is no such
+    number (a word, nan, inf, below 0, a part of one where whole ones count): the service log then names it."""
+    text, whole = os.environ.get(name, "").strip(), isinstance(default, int)
+    number = finite(text, -1)
+    if number >= 0 and not (whole and number % 1):
+        return int(number) if whole else number
+    if text:
+        _not_used(name, text, whole, default)
+    return default
 
 
 def stale_hours():
@@ -122,7 +147,9 @@ def results(data_dir, now=None, unit_dir=UNIT_DIR):
     for kind, label, names in KINDS:
         st = read(data_dir, names)
         # the database's dump is made by the daily timer only: without it and without a status, nothing to say
-        problem, line = verdict(st, now, installed)
+        problem, line = verdict(st, now, installed and kind != "pipeline")
+        if kind == "pipeline" and isinstance(st, dict) and st.get("state") == "not set up" and not st.get("last_ok"):
+            problem = False
         out[kind] = (label, st, problem, line)
     return out
 

@@ -95,6 +95,31 @@ else:
     types = sorted({os.path.splitext(r)[1] for r in on_disk})
     ok("...the types shipped there: .json and one LICENSE-*.md", types == [".json", ".md"]
        and [r for r in on_disk if r.endswith(".md")] == ["static/data/LICENSE-world-atlas.md"], types)
+COUNTRIES = "static/data/world-outline.json"
+
+
+def countries(change=None):
+    """What the content rule says of made-up country outlines, after change(them)."""
+    made = {"about": "made up", "land": {a + b: ["Made up", "M10 -20l5 5-3 4z", [10, -20]] for a in "ABCDEFGHI" for b in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}}
+    if change:
+        change(made)
+    return SF.data_content_problem(PLAT, COUNTRIES, json.dumps(made).encode())
+
+
+def one(at, value):
+    return lambda d: d["land"]["AA"].__setitem__(at, value)
+
+
+if NEW:
+    ok("made-up country outlines of the right shape pass", countries() == "", countries())
+    WRONG = {"another key": lambda d: d.update(hosts=[]), "no countries": lambda d: d.update(land={}), "too many": lambda d: d["land"].update({f"{a}{b}": d["land"]["AA"] for a in "JKLMN" for b in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}),
+             "a key that is no country code": lambda d: d["land"].update(host=d["land"]["AA"]), "a fourth part": lambda d: d["land"]["AA"].append("x"), "no name": one(0, " "),
+             "an address as the name": one(0, "192.0.2.7"), "a mail address": one(0, "someone@example.org"), "a host name": one(0, "www.example.org"), "a host name in the source": lambda d: d.update(about="www.example.org"),
+             "a long name": one(0, "a" * (SF.TEXT_MAX + 1)), "an address in the outline": one(1, "192.0.2.7"), "words in the outline": one(1, "M1 2l3 4z made up"), "half a point": one(1, "M1 2l3 4 5z"),
+             "an outline that begins off the earth": one(1, "M1801 2l3 4z"), "a middle off the earth": one(2, [0, 901]), "a middle that is no whole number": one(2, [1.5, 2]), "true as a number": one(2, [True, 2]),
+             "too many points": one(1, "M1 2l3 4" + " 1 1" * 90_000 + "z")}
+    passed = [name for name, change in WRONG.items() if not countries(change)]
+    ok(f"...and each of {len(WRONG)} wrong ones is found", not passed, passed)
 ok("the local record is kept by the update (KEEP_NAMES), never listed (OWN_LISTS)",
    NEW and SF.LOCAL_NAME == ".local_fingerprints" and SF.kept(SF.LOCAL_NAME) and SF.LOCAL_NAME in SF.OWN_LISTS)
 

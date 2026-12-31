@@ -398,5 +398,11 @@ else:
                     broken.append(f"{f}: {t}")
     ok("every relative link in ../docs resolves", not broken, broken[:10])
 
+GUIDES = os.path.join(PLAT, "tools", "release_root", "docs") if os.path.isfile(TOOL) else os.path.join(os.path.dirname(PLAT), "docs")
+unsaid = [n for n in ("ARCHITECTURE", "TECHNICAL_REFERENCE")
+          if not re.search(r"The service itself asks Mapbox\b[^.]* for each new place name while a day loads, also with nobody on the map",
+                           read(os.path.join(GUIDES, f"{n}.md")))]
+ok("both guides say that the service itself asks Mapbox for place names, also with nobody on the map", not unsaid, unsaid)
+
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

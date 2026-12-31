@@ -93,6 +93,15 @@ ok("a request log of Caddy's own, not for others, 10 plain files of 10 MiB and 3
    and "output file /var/log/looking-glass-caddy/requests.log {" in _site
    and all(x in _site for x in ("mode 0640", "roll_uncompressed", "roll_size 10MiB", "roll_keep 9", "roll_keep_for 720h")), _logs)
 ok("…without the headers of either side", all(f"\t{x} delete\n" in _site for x in ("request>headers", "resp_headers", "request>tls", "user_id")), _site)
+_own = dict(re.findall(r"^\tlog_append (\w+) (\S+)$", conf, re.M))
+ok("…but the browser's name for itself and its TLS version, cipher and protocol, as fields of their own", _own == {"came": "{lg_came}", "ua": "{http.request.header.User-Agent}",
+   "tls_version": "{http.request.tls.version}", "tls_cipher": "{http.request.tls.cipher_suite}", "tls_proto": "{http.request.tls.proto}"}, _own)
+_map = re.search(r"^\tmap (\S+) \{lg_came\} \{\n\t\t~(\S+) (\w+)\n\t\tdefault (\w+)\n\t\}\n", conf, re.M)
+ok("…and one word of ours: \"led\" when the browser says anything on how it came, \"alone\" when not; never the browser's own words", _map is not None
+   and re.findall(r"\{([^{}]+)\}", _map[1]) == [f"http.request.header.{h}" for h in ("Sec-Fetch-Site", "Sec-Fetch-Dest", "Referer")]
+   and [_map[3] if re.search(_map[2], said) else _map[4] for said in ("", "none", "cross-site", "https://example.org/")] == ["alone", "led", "led", "led"], _map and _map[0])
+_most = {n: len(re.sub(p, lambda m: m[1], "x" * 9999)) for n, p in re.findall(r'^\t\t\t(\w+) regexp "(.+)" "\$\{1\}"$', _site, re.M)}
+ok("…each cut before it is written", _most == {"ua": 200, "tls_version": 20, "tls_cipher": 60, "tls_proto": 20}, _most)
 _cut = re.search(r'request>uri regexp "(.+)" "\$\{1\}"$', _site, re.M)
 ok("…without the query string, a host's address or an account name in the path; other paths whole", bool(_cut) and
    [re.sub(_cut[1], lambda m: m[1] or "", u) for u in ("/register?invite=made-up", "/api/host/192.0.2.7", "/api/admin/users/made.up/passkeys/reset?x=1",
@@ -101,9 +110,12 @@ ok("…without the query string, a host's address or an account name in the path
 ok("…and the failed TLS starts, from that one logger, bounded the same way", "include http.stdlib\n" in _tls
    and all(x in _tls for x in ("mode 0640", "roll_uncompressed", "roll_size 10MiB", "roll_keep 2", "roll_keep_for 720h")), _tls)
 ok("…the configuration is checked as Caddy's account, never as root (a log file made by root would stop Caddy)",
-   "runuser -u caddy -- env HOME=/var/lib/caddy caddy" in open(SCRIPT, encoding="utf-8").read()
+   'runuser -u caddy -- env HOME=/var/lib/caddy "$(caddy_program)"' in open(SCRIPT, encoding="utf-8").read()
    and not re.search(r"(?m)^\s*caddy validate", open(SCRIPT, encoding="utf-8").read()))
 ok("only the caddy package's untouched sample Caddyfile may be replaced (kept aside)", "package_default" in open(SCRIPT, encoding="utf-8").read())
+_least = re.search(r'^CADDY_MIN="([\d.]+)"', open(SCRIPT, encoding="utf-8").read(), re.M)
+_bell = re.search(r'^LEAST = "([\d.]*)"', open(os.path.join(ROOT, "caddy_watch.py"), encoding="utf-8").read(), re.M)
+ok("the lowest Caddy is one number: the bell's is the script's", bool(_least and _bell) and _bell[1] == _least[1], (_least, _bell))
 ok("Looking Glass reached on this computer only, over HTTPS", "reverse_proxy https://127.0.0.1:5000 {" in conf)
 ok("…its certificate checked for the domain, never skipped", "tls_server_name lookingglass.example.org" in conf
    and "insecure" not in conf.lower())
@@ -166,6 +178,7 @@ with open(cf, "w") as f:
 al = proxy_rows(LG_PORT="5000")
 ok("Looking Glass's Caddy leads to this port and TRUST_PROXY is off: the bell says so, with what to set", al and al[0]["problem"]
    and "TRUST_PROXY=1" in al[0]["text"] and "deploy/reload.sh" in al[0]["text"], al or err)
+ok("…and that nobody who sends too many requests is slowed down then", al and "too many requests is slowed down" in al[0]["text"], al)
 ok("…once a day", al and al[0]["key"] == "proxy-not-trusted:" + time.strftime("%Y-%m-%d", time.gmtime()), al)
 ok("…it is among what the bell shows", any(a["key"].startswith("proxy-not-trusted:") for a in system_alerts.Alerts(bd, env={}).current()))
 ok("…the port not written: 5000, as the service", bool(proxy_rows()))
@@ -404,6 +417,13 @@ b = caddy_watch.bell(conf=mine, autoupd=auto, run=fake())
 ok("…a newer Caddy in its repository: one alert, for administrators, saying the command", len(b) == 1 and b[0]["key"] == "caddy-behind:2.10.2"
    and b[0]["perms"] == ("settings",) and "caddy_front.sh update" in b[0]["text"], b)
 ok("…up to date and automatic updates on: no alert", caddy_watch.bell(conf=mine, autoupd=auto, run=fake(candidate="2.10.0")) == [])
+least, caddy_watch.LEAST = getattr(caddy_watch, "LEAST", None), "2.10.1"      # a made-up lowest version
+b = caddy_watch.bell(conf=mine, autoupd=auto, run=fake())
+ok("…older than the lowest version accepted: one alert, naming both versions and the command", [i["key"] for i in b] == ["caddy-too-old:2.10.0"]
+   and "2.10.1 or later" in b[0]["title"] and "caddy_front.sh update" in b[0]["text"] and b[0]["perms"] == ("settings",), b)
+ok("…the lowest version itself, or a later one: no such alert", all(caddy_watch.bell(conf=mine, autoupd=auto, run=fake(v, v)) == [] for v in ("2.10.1", "2.11.0")))
+caddy_watch.LEAST = least
+ok("…a lowest version that is set is named in the guide too", least is not None and (not least or f"Caddy {least} or later" in find("../docs/OPERATIONS.md", "docs/OPERATIONS.md")), least)
 b = caddy_watch.bell(conf=mine, autoupd=auto, run=fake(candidate="2.10.0", periodic='APT::Periodic::Unattended-Upgrade "0";\n'))
 ok("…automatic updates switched off: said, with how to switch them on", len(b) == 1 and b[0]["key"].startswith("caddy-autoupdates:")
    and "switched off" in b[0]["text"] and "dpkg-reconfigure" in b[0]["text"], b)

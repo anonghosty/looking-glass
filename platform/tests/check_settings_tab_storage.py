@@ -41,8 +41,9 @@ ps = open(pick("pipeline-settings.js"), encoding="utf-8").read()
 mg = open(pick("management.js"), encoding="utf-8").read()
 tabs = re.search(r"^  const tabs = .*?^  for \(const b of tabs\) b\.addEventListener.*?\n", ps, re.M | re.S)
 mstate = re.search(r"^  const FILTERS = \{.*?^  // ---------------- data\n", mg, re.M | re.S)
+turn = re.search(r'^  window\.addEventListener\("hashchange", .*\n', ps, re.M)
 query = re.search(r"^  const query = \(\) => \{.*?^  \};\n", mg, re.M | re.S)
-ok("show() and the Executive page's state are found", bool(tabs and mstate and query))
+ok("show(), the turn to a tab and the Executive page's state are found", bool(tabs and turn and mstate and query))
 
 node = os.environ.get("LG_NODE") or shutil.which("node") or next(iter(sorted(glob.glob(os.path.expanduser("~/lg-node/*/bin/node")))), None)
 
@@ -64,31 +65,36 @@ if not node:
         sys.exit(77)
 else:
     print("1. show()")
-    if tabs:
+    if tabs and turn:
         prog = r"""
 const pane = { id: "tabWorkers", hidden: false, contains: () => false };
-const ids = { tabQuarterly: 1, tabConfig: 1, tabMonitor: 1, tabConnectors: 1, tabUpdate: 1 };
+const ids = { tabQuarterly: 1, tabConfig: 1, tabMonitor: 1, tabConnectors: 1, tabKeys: 1, tabUpdate: 1 };
 const els = Object.fromEntries(Object.keys(ids).map((k) => [k, { id: k, hidden: false, contains: () => false }]));
 const cards = [{ classList: { on: false, toggle(c, v) { this.on = v; } } }];
 globalThis.document = { querySelectorAll: (q) => (q.includes("st-tabs") ? [] : cards), getElementById: (k) => els[k] || null, dispatchEvent() {} };
 globalThis.CustomEvent = class { constructor(t, o) { this.detail = o && o.detail; } };
 globalThis.history = { replaceState() {} }; globalThis.location = { pathname: "/settings" };
 const $ = () => null, load = () => {};
-""" + tabs.group(0) + r"""
+const window = { addEventListener(_e, f) { this.turned = f; } };
+""" + tabs.group(0) + turn.group(0) + r"""
 const out = Object.create(null);     // "__proto__" is then a key like any other
-for (const h of ["constructor", "toString", "__proto__", "hasOwnProperty", "nothing", "", "workers", "connectors"]) {
+for (const h of ["constructor", "toString", "__proto__", "hasOwnProperty", "nothing", "", "workers", "connectors", "keys"]) {
   let threw = null; try { show(h); } catch (e) { threw = e.message; }
   out[h] = { threw, general: !cards[0].classList.on, shown: [pane, ...Object.values(els)].filter((p) => !p.hidden).map((p) => p.id) };
 }
+const shown = () => [pane, ...Object.values(els)].filter((p) => !p.hidden).map((p) => p.id), go = (h) => { location.hash = h; window.turned(); return shown(); };
+show("config"); out.turned = [go("#keys"), go("#cardCode"), go("#constructor"), go(""), go("#config")];
 console.log(JSON.stringify(out));
 """
         out = run(prog, "show() runs")
         if out:
+            ok("a link to #keys on the page opens the Keys tab, Back the one before; any other place leaves the tab as it is", out["turned"] == [["tabKeys"]] * 4 + [["tabConfig"]], out["turned"])
             for h in ("constructor", "toString", "__proto__", "hasOwnProperty", "nothing", ""):
                 o = out[h]
                 ok(f"#{h} shows General (its cards shown, every pane hidden)", o["threw"] is None and o["general"] and o["shown"] == [], o)
             ok("#workers shows the Workers pane", out["workers"]["shown"] == ["tabWorkers"] and not out["workers"]["general"], out["workers"])
             ok("#connectors shows the Connectors pane", out["connectors"]["shown"] == ["tabConnectors"], out["connectors"])
+            ok("#keys shows the Keys pane", out["keys"]["shown"] == ["tabKeys"], out["keys"])
 
     print("\n2. The Executive page's stored platform")
     if mstate and query:

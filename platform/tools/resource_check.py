@@ -66,6 +66,7 @@ def main():
         load_dotenv(HERE / ".env")
     except ImportError:
         pass
+    from backup_fresh import env_number
     import pipeline_link
     mb = lambda b: round(b / 1048576)  # noqa: E731
     r = {"platform_code_mb": mb(du(HERE) - du(HERE / ".venv") - du(HERE / "data")), "platform_libraries_mb": mb(du(HERE / ".venv")),
@@ -78,8 +79,8 @@ def main():
     r["database"] = db_stats()
     r["free_disk_gb"] = round(shutil.disk_usage(HERE).free / 1024 ** 3, 1)
     r["web_mb"], r["mongodb_mb"] = rss_mb("gunicorn"), rss_mb("mongod ")
-    budget = {"web": int(os.environ.get("RESOURCE_WEB_MB") or 4096), "mongo": int(os.environ.get("RESOURCE_MONGO_MB") or 4096),
-              "free": float(os.environ.get("RESOURCE_MIN_FREE_GB") or 5)}
+    budget = {"web": env_number("RESOURCE_WEB_MB", 4096), "mongo": env_number("RESOURCE_MONGO_MB", 4096),
+              "free": env_number("RESOURCE_MIN_FREE_GB", 5.0)}
     over = []
     if r["web_mb"] and r["web_mb"] > budget["web"]:
         over.append(f"the web service uses {r['web_mb']} MB (budget {budget['web']}, RESOURCE_WEB_MB)")

@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
 ''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
-HELP = """Lift a sign-in lock on the server, for when no administrator can reach Admin > Locked sign-ins.
+HELP = """Lift a sign-in lock on the server, for when no administrator can reach LG Activity > Access locks.
 
   list                    what is locked now
   unlock ADDRESS          lift the lock of a whole address
@@ -73,7 +73,7 @@ def service_running():
 def stop_if_running():
     why = service_running()
     if why:
-        sys.exit(f"Refused: the service is running ({why}). Lift the lock on Admin > Locked sign-ins, or stop the "
+        sys.exit(f"Refused: the service is running ({why}). Lift the lock on LG Activity > Access locks, or stop the "
                  "service first.")
 
 
@@ -159,14 +159,14 @@ def main(a):
     broken = damaged(throttle) if throttle.damaged else ""
     _, target, detail = lockouts.lift(throttle, ip, name)
     if not os.path.exists(path):
-        sys.exit("The counters file could not be written, and the old one is now login_counters.json.damaged in data/: "
+        sys.exit(f"The counters file could not be written, and the old one is now {throttle.kept} in data/: "
                  "check the disk. No sign-in lock is kept.")
     if throttle.damaged or held(auth.Throttle(path, known=known)):
         sys.exit("The counters file could not be written: the lock stays. Check the disk.")
     if broken:                                     # the file is whole again now, so the service's start will not say it
-        print(f"{broken}: what could be read was kept, the damaged file is beside it as login_counters.json.damaged.")
+        print(f"{broken}: what could be read was kept, the damaged file is beside it as {throttle.kept}.")
         audit.add("login_counters_damaged", user="Looking Glass", target="data/login_counters.json", ip="", ua="unlock_signin",
-                  detail=f"{broken}: other sign-in locks may be lost; the file is kept as login_counters.json.damaged ({WHO})")
+                  detail=f"{broken}: other sign-in locks may be lost; the file is kept as {throttle.kept} ({WHO})")
     audit.add("login_unlocked", user=who, target=target, detail=f"{detail} ({WHO})", ip="", ua="unlock_signin")
     if audit.failing:
         sys.exit("The lock is lifted, but the audit entry could not be written: check the disk.")

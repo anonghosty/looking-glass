@@ -65,6 +65,8 @@
 .fd-hist li.reply b { color: #c5d2ff; } .fd-hist li.reply::before { background: #7c9cff; }
 .fd-hist .fd-codes { margin-top: 4px; }
 .fd-replybox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.fd-replybox[open]::details-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }   /* its fields stand in this box, not in the grid above */
+@supports not selector(::details-content) { .fd-replybox[open] > * + * { margin-top: 8px; } }   /* older browsers lay a details element out as plain blocks */
 .fd-replybox summary { cursor: pointer; font-size: 12.5px; color: #c5d2ff; }
 .fd-replybox[open] { padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(124, 156, 255, .25); background: rgba(124, 156, 255, .04); }
 .fd-replybox .fd-in { width: 100%; box-sizing: border-box; resize: vertical; }

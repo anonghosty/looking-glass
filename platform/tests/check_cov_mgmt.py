@@ -8,7 +8,7 @@
   100 characters; a CVE / issue comes from the issue look-up, an infection from Malpedia's; a look-up that refuses
   the name: 400 with its own words; one that does not answer yet: "Not checked yet", 200, try again
 - worker numbers in .env that are not numbers: the defaults
-- a baseline file from an older version or broken: not used
+- a baseline file from an older version or broken: not used; its days are counted again
 - a day's MongoDB signature that cannot be read: none (tried again later)
 - a past day kept in compact form: the fields the portal counts, read like the record; a newer signature loads it
   again; never more records than MGMT_PAST_RECORDS (the oldest day dropped)
@@ -183,6 +183,24 @@ try:
        other["kpis"]["devices"] == [0, 0, 0, None, 0, 0, 0] and other["available"] == 6, (other["kpis"]["devices"], other["available"]))
     loads = store.loads
     ok("asked again: no day is loaded again, the unknown one neither", ask()["kpis"]["devices"] == got and store.loads == loads, store.loads - loads)
+    path = os.path.join(tmp, "mgmt_baseline.json")
+    with open(path, encoding="utf-8") as fh:
+        kept = json.load(fh)
+    for summary in kept["days"].values():
+        summary.get("kpis", {})["devices"] = 99          # a mark: who sees it was given the saved day
+
+    def after_restart(version):
+        """The 7 days of a portal that starts with these saved days, written by this version."""
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({**kept, "version": version}, fh)
+        portal = Flask(__name__)
+        fns = list(M.register(portal, ctx)["internals"].values()) + list(portal.view_functions.values())
+        count = closed_over(fns, "compute_day")
+        count.__closure__[count.__code__.co_freevars.index("comms")].cell_contents = cell.cell_contents
+        return closed_over(fns, "baseline")("comms", {"day": "2026-11-20", "kpis": {"devices": 3}}, {}, False, wait=True)["kpis"]["devices"]
+    ok("saved days of this version are used after a restart", after_restart(kept["version"]) == [99, 99, 99, None, 99, 99, 99], kept["version"])
+    for version, before in ((5, "Budapest led to Pest with Budapest"), (6, "Zagreb, Kyiv and others were one region with the region around them")):
+        ok(f"saved days of version {version} (before {before}) are counted again", after_restart(version) == got, got)
     s = I["summarise"]("comms", {"kpis": {"devices": 5}, "item_counts": {"examplebot": 5}})
     ok("a day's summary: every item, marked complete, missing figures 0", s["all"] is True and s["items"] == {"examplebot": 5}
        and s["kpis"]["devices"] == 5 and all(v == 0 for k, v in s["kpis"].items() if k != "devices"))

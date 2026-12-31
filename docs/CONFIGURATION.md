@@ -4,9 +4,9 @@ Looking Glass is configured in three places:
 
 - **`.env`** in the platform folder: database, tokens, security and advanced settings. Made from `.env.example` by
   `deploy/install.sh`, mode 600, never committed. However the app is started (the service or `python app.py`), no
-  setting is read before `.env` is loaded; after a change run `deploy/reload.sh`. If `GEO_CACHE_MAX`,
-  `SETTLE_MAX_SECONDS`, `COUNT_EVERY_SECONDS` or `DAY_MAX_AGE_SECONDS` is not a whole number, the service log names it
-  and the default is used.
+  setting is read before `.env` is loaded; after a change run `deploy/reload.sh`. A number
+  setting that holds no number (a word, `nan`) counts as not set; those of the replay, the loading of days and the
+  sessions also below 0, and the service log names them.
 - **The Settings page** (administrators): country and constituency, in `data/settings.json`, applied at once.
   `COUNTRY`, `CONSTITUENT_ASNS` and `CONSTITUENT_CIDRS` in `.env` are only starting values until Settings is saved.
 - **Settings → Configuration** (administrators) shows every setting below. The [tuning settings](#advanced) can be
@@ -69,11 +69,20 @@ feed can be taken. Needs OpenSSH 8.1 or later. A refused feed:
 
 ## Map, look-ups and replay
 
+The installer asks for the tokens and keys below; an empty answer keeps the one in `platform/.env`. **Settings → Keys**
+adds, replaces and removes them without a restart, tested first. One in `.env` wins and is removed there (empty its line,
+then `deploy/reload.sh`).
+
 | Setting | Default | Meaning |
 |---|---|---|
+| `NETWORK_LISTS` | `no` | `yes`: two public lists from `github.com`, once a week, for the estimated network and country of an address in LG Activity; a label only, nothing about a visitor is sent. Each list ([ip-location-db](https://github.com/sapics/ip-location-db)): published by its maker under PDDL 1.0; compiled from the registries' data and operators' geofeeds, which have their own terms |
+| `REGION_FILE` | `no` | `yes`: DB-IP City Lite from `download.db-ip.com`, once a month, for the estimated region of an address; needs `NETWORK_LISTS`, whose country decides. Nothing about a visitor is sent. Your own `data/GeoLite2-City.mmdb`, under your agreement with MaxMind, comes first on the LG Activity page and is never used in a report. **Switching this on is your agreement, as administrator, to DB-IP's licence:** CC BY 4.0, [db-ip.com/db/download/ip-to-city-lite](https://db-ip.com/db/download/ip-to-city-lite) |
+| `LOCATION_DATA_SET_BY` | - | `installer`: the installer wrote the two lines above, so Settings may change them (`data/location_data.json`). Without it your two lines win over Settings. |
 | `MAPBOX_TOKEN` | empty | public Mapbox token (`pk.…`) for map tiles and place look-ups (cached in `data/geocache.json`); restrict it to your site's address |
-| `MALPEDIA_TOKEN` | empty | optional, for the **Look up** buttons; stays on the server; answers cached a week |
-| `NVD_API_KEY` | empty | optional free NIST NVD key (nvd.nist.gov/developers/request-an-api-key): 50 CVE look-ups per 30 s instead of 5. CISA KEV and EPSS need none |
+| `MALPEDIA_TOKEN` | empty | optional, for the **Look up** buttons; answers cached a week |
+| `NVD_API_KEY` | empty | optional, free (nvd.nist.gov/developers/request-an-api-key): 50 CVE look-ups per 30 s instead of 5 |
+| `GREYNOISE_API_KEY`, `ABUSEIPDB_API_KEY` | empty | optional, for LG Activity. A key switches nothing on: an administrator does |
+| `GEOLITE_ACCOUNT_ID`, `GEOLITE_LICENSE_KEY` | empty | optional, your own MaxMind account, both or neither: the region of a visitor's address, for LG Activity only. Its terms are yours to accept |
 | `REPLAY_OFFSET_HOURS` | `24` | hours the replay runs behind real time (24 = yesterday at today's clock time) |
 | `REPORT_SETTLE_SECONDS` | `600` | once a day's reports arrive, wait this long without a new one, then replay from 00:00 |
 | `MAX_EVENTS_PER_POLL` | `400` | most events per browser poll (extra sampled) |
@@ -104,7 +113,7 @@ Replay details: [TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md).
 | `REGISTRATION` | `1` | **Create an account** on the sign-in page (approval needed). `0` = invited people only (Admin → Users → Add a person): recommended, the installer's default for new installations; kept on update. The first administrator always uses the setup code |
 | `INVITE_HOURS` | `72` | hours a sign-up link works (1 to 720); once only |
 | `DELETED_EMAIL_KEEP_MONTHS` | `24` | months a deleted account's e-mail is kept, as a keyed hash only (a sign-up with it makes no account); expired ones go when the account list is written and after each quarterly purge |
-| `SESSION_IDLE_MINUTES` | `60` | unused minutes before a session ends |
+| `SESSION_IDLE_MINUTES` | `60` | unused minutes before a session ends. Pressing, typing, scrolling and opening a page are use; what an open page asks by itself (the bell, new figures) is not, except while a search or report is being made. A wall screen uses "Stay signed in" |
 | `SESSION_MAX_HOURS` | `12` | hours before it ends anyway; "Stay signed in" lasts up to 5 days (fixed) |
 | `DBSC` | `on` | device-bound sessions for supporting browsers (Chrome on Windows with a TPM); `off`: bound sessions become ordinary at the next start |
 | `DBSC_REQUIRE_ROLES` | (empty) | roles that may only use a device-bound session, e.g. `admin` (then no phones or computers without a TPM) |
@@ -127,7 +136,7 @@ Set up on Settings → Connectors: [CONNECTORS.md](CONNECTORS.md).
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `CONNECTOR_KEY_SECRET` | set by the installer | 64 hex characters encrypting the stored keys (`data/connector_keys.enc`); changing it makes them unreadable: enter them again with **New key** |
+| `CONNECTOR_KEY_SECRET` | set by the installer | 64 hex characters encrypting the keys of Settings → Connectors and Keys; changing it makes them unreadable: enter them again |
 | `CONNECTOR_CA_FILE` | empty | your CA (PEM) for an OpenCTI or MISP it signed, with the key usage extension; empty = system CAs |
 | `CONNECTOR_BACKFILL_DAYS` | `30` | past report days a target receives when turned on (1 to 90) |
 | `LG_TARGET_<ID>_KEY` | not set | a target's key in `.env` instead of the encrypted store; exact name on the target's card |
@@ -199,7 +208,8 @@ Set in the pipeline's `.env` (or Settings → Workers):
 | `MAIL_AUTH` | `log` | the sender check: `log` records each report e-mail's DKIM result; `enforce` holds back reports that fail until an administrator releases them; `off` |
 | `MAIL_AUTH_DOMAIN` | `shadowserver.org` | the expected signer |
 | `MAIL_AUTH_DNS_SERVERS` | `1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4` | if this server's resolver does not answer, the DKIM key's TXT record is asked over HTTPS from these in order, certificates checked, only the key's name sent; `none` = off. A missing key is not asked elsewhere |
-| `QUARANTINE_KEEP_DAYS` | `10` | days a quarantined e-mail's files are kept (1 to 3650, else 10), then purged; the record stays, but no release is possible. A confirmed release is never purged first. A shorter value from Settings → Workers needs `./confirm_request.sh <request id>` |
+| `QUARANTINE_KEEP_DAYS` | `10` | days a quarantined e-mail's files are kept (1 to 3650, else 10), then purged: no release is possible after. A confirmed release is never purged first. A shorter value from Settings → Workers needs `./confirm_request.sh <request id>` |
+| `QUARANTINE_RECORD_DAYS` | `0` | days its record is kept once the files are gone: `0` for good, or 90 to 3650. A number for `0`, or a smaller one, needs the same |
 | `QUARANTINE_MAX_MB` | `20480` | most MB of held e-mails' files; raise it if the bell asks for room |
 | `EMAIL_DAYS` | `7` | days back each run looks (Settings → Workers → *Days back per run*). 0 counts as 7, and the log and bell say so (`--days 0` reads today's e-mails only) |
 | `REPORT_SUFFIX` | built in | a regular expression for the part after the report name, for other file names; used exactly as written |
@@ -288,7 +298,7 @@ a pass or fail: the conclusion is the auditor's.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `REF_SECRET` | random at each start | secret for masked host references; set a long random value (`openssl rand -hex 32`) to keep them across restarts. Changing it renews every masked label and reference, so older links and downloads stop opening; keep the old value, sealed ([Troubleshooting](TROUBLESHOOTING.md#host-labels-changed-after-an-update-or-restart)) |
+| `REF_SECRET` | random at each start | secret for masked host references; set a long random value (`openssl rand -hex 32`) to keep them across restarts. Changing it renews every masked label and reference, so older links and downloads stop opening, and drops what LG Activity keeps of linked hosts (without a value it keeps nothing of them); keep the old value, sealed ([Troubleshooting](TROUBLESHOOTING.md#host-labels-changed-after-an-update-or-restart)) |
 | `DAY_RELOAD_SECONDS` | `600` | how often a loaded day is checked against MongoDB |
 | `DAY_MAX_AGE_SECONDS` | `3600` | a loaded day is read again in full at least this often (a day without events: every minute) |
 | `SETTLE_MAX_SECONDS` | `120` | new rows load once counts stop changing (two checks), or at least this often during a pipeline run; only changed reports are re-read |
@@ -298,6 +308,9 @@ a pass or fail: the conclusion is the auditor's.
 | `HEAVY_PER_USER` | `3` | heavy views (statistics, map, analysis, drill-down lists) running per person; more wait; `0` = no limit |
 | `HEAVY_PER_MINUTE` | `240` | heavy views per person per minute; more get 429 with Retry-After; `0` = no limit |
 | `HEAVY_WAIT_S` | `20` | seconds a heavy view waits for its turn before 429 |
+| `ABUSE_PER_SECOND`, `ABUSE_BURST` | in `.env.example` | requests from one address a second, and at once after a pause, signed in or not. More get 429, and the page asks again by itself. The same for everybody. `ABUSE_PER_SECOND=0`: no limit. Many people behind one address: raise both |
+| `ABUSE_LOCK`, `ABUSE_LOCK_OVER` | empty; in `.env.example` | the automatic lock for an address that goes on all the same, by [the door](#the-door), each time for longer. Empty: an administrator switches it on in LG Activity → Abuse protection. **To switch it off:** `ABUSE_LOCK=0`, then `deploy/reload.sh`; it stays off when the line goes again |
+| `ACTIVITY_BELL` | empty | the administrators' bell tells of each attack story of LG Activity that needs a decision, once, and again only when it got worse or went on after its case was closed. Empty: an administrator switches it on and off in LG Activity; while it is off again, every administrator's bell says since when and by whom. While it is off nobody is told, but the stories are still worked out, once an hour, so that cases and linked hosts are kept. `1` or `0` here wins over that |
 | `ANALYST_DAY_KEEP` | `3` | older days kept for analyst codes, each about a day in memory (about 4.3 KB per Sinkhole record, 3.2 KB per services record). Small server (6 GB): `1`; `0` keeps none |
 | `ANALYST_DAY_KEEP_S` | `1800` | seconds such a day is kept (30 to 3600) |
 | `NAME_LEVELS_DELAY_S` | `120` | seconds after a start before every report is read once (infection, issues, tags, severity only) for the PDFs' References section and the severity map (once per installation); `0` = never |
@@ -352,14 +365,16 @@ Private to the service's user, never committed.
   file and run `deploy/reload.sh`: the start makes a new one, which the scripts read. After a restore, replace it the
   same way.
 - **Known browsers:** `known_browsers.json`, 90 days, in no backup ([Security](SECURITY.md#known-browsers)).
-- **Visitors remembered:** `visitor_memory.json` (addresses, 30 days after the last sign; a lock for good until Unlock) and `visitor_locks.txt`.
+- **Visitors remembered:** `visitor_memory.json` (addresses, 30 days after the last sign; a lock for good until Unlock) and `visitor_locks.txt`, which [the door](#the-door) reads.
 - **Tried names:** `tried_names.json`, 30 days, in no backup ([Security](SECURITY.md#tried-names)).
 - **Decoy names:** `decoy_names.json` ([Security](SECURITY.md#decoy-names)).
 - **Audit:** `audit.log`, `audit.head`, `audit_archive/`; `copy_seals.jsonl` (keyed fingerprints only, kept as long
-  as audit archives), `copy_seal.key` (when `COPY_SEAL_KEY` is unset); `trace_watch.json` (times only).
+  as audit archives), `copy_seal.key` (when `COPY_SEAL_KEY` is unset); `trace_watch.json` (times only). With [a second
+  computer](OPERATIONS.md#a-second-computer), `data/` is 2700 and the log, its archives and the encrypted backups are readable for the group `lg-evidence`; its settings are in `/etc/looking-glass-evidence/`, not in `.env`.
 - **Settings:** `settings.json`, `schedule.json`, `region_matches.json`, `config.json`.
 - **Research:** `name_kinds.json`, `name_ratings.json`, `definitions.json`, `notes.json`, `asns.json`,
   `combo_codes.json` (no address), `acodes/` (record IDs behind analyst codes), `findings.json`, `seen_names.json`.
+- **Keys of outside sources:** `source_keys.enc`, encrypted with `CONNECTOR_KEY_SECRET`; `source_keys.json`: whose.
 - **Caches:** `geocache.json`, `malpedia_cache.json`, `beacon_summaries.json` (the beacon decoder's public answers,
   hashes of request lines only; safe to delete).
 - **Connectors:** `connectors.json` (targets, no keys), `connector_keys.enc` (keys encrypted with
@@ -370,9 +385,39 @@ Private to the service's user, never committed.
   `summary.json` with counts and no address, kept for ever, `purge_permit.json` and `purge_result.json`),
   `quarterly/purge_confirmed.json` (the purge's switch), `quarterly/state.json` (the day the quarterly report was first
   installed; only later quarters are made by themselves).
+- **LG Activity:** `activity_cases.json`; `activity_groups.json` (days, numbers and keyed marks of linked hosts, no address; 180 days, in no backup); `activity_reports/` (removed 30 days after the case closes); `outside_settings.json`,
+  `outside_sources.json` (answers, 24 hours); `location_data.json` (on or off); `activity_place.json` (where Looking Glass stands on the map, typed by an administrator);
+  `activity_bell.json` (which attack stories the bell told of); `activity_switches.json` (the automatic lock and the alerts); `activity_payload.jsonl` (address, page and what
+  followed the `?`, only of requests for pages that do not exist from somebody not signed in; parts named like a password, token, key,
+  code or session are removed first; 7 days, in no backup; a report keeps its own extract until 30 days after its case is closed). Two optional files of your own: `activity_weights.json`, the points of the abuse score, 0 to 100 under the names in
+  `platform/reference/activity_weights.json`; and `GeoLite2-City.mmdb`, MaxMind's file under your own agreement with them:
+  LG Activity then takes region and city from it instead of DB-IP's file (`REGION_FILE`); reports never do.
 - **Other:** `tls/` (HTTPS certificate and key, `deploy/make_tls_cert.sh`).
 
-Shipped with the code and replaced by updates: `infections.json`, `issues.json` and `service_reports.json`.
+Shipped with the code and replaced by updates: `infections.json`, `issues.json`, `service_reports.json` and `port_reports.json`.
+
+### The door
+
+Closes the website (TCP 80 and 443, nothing else) to the visitors on the list of locks. Optional; for a server whose web
+address is its own (with Caddy in front, B4a). It changes the server's firewall: a table of its own, no other is touched.
+SSH stays as it is. In `platform/`:
+
+```bash
+sudo apt install nftables        # if nft is missing
+python3 deploy/verify_install.py --fetch      # the files against the signed release; go on only when it finds nothing
+sudo install -o root -g root -m 755 deploy/door.py /usr/local/sbin/lg-door
+sudo lg-door look                # who would be shut out; changes nothing
+sudo lg-door setup               # start; a service with another name: setup NAME
+```
+
+- Read what `look` prints before `setup`. An address you know: `sudo lg-door never ADDRESS`, or an exception on LG Activity → Access locks.
+- `sudo lg-door state` says how it is; `sudo lg-door off` opens the website to everybody at once; `sudo lg-door remove` takes it away.
+- It looks at the list every minute, also after a restart. **Unlock** on LG Activity → Access locks counts from the next look.
+- Do not try it from your own address: you would shut yourself out. The way back is **Unlock** from another address, or
+  `sudo lg-door never ADDRESS` on the server.
+- A scanner of Shadowserver, known by its name, is not shut out.
+- It runs as root, so it must not run from `platform/`, where the web service's user can write. After an update that brings a
+  newer door (LG Activity says so), run `install` and `setup` again.
 
 ### AS numbers only: the address ranges of your networks
 

@@ -314,7 +314,8 @@ try:
                                       "seal": {"entries": 1, "sha256": "0", "state": "whole"}}})
 finally:
     AR._p = p_
-words = " ".join(words)
+hashes, words = [w for w in words if "0" * 64 in w], " ".join(words)
+ok("... the command of the next audit stands on a line of its own (L115c)", f"python verify_audit_log.py --earlier {'0' * 64}@3" in hashes and "run this" in words, hashes)
 ok("... and one day or one entry is said in the singular", all(w in words for w in ("retention of 1 day", "1 day from", "Attention: 1 day without", "1 entry written before the chain started was sealed"))
    and "1 days" not in words and "1 entries" not in words, [w for w in ("1 days", "1 entries") if w in words])
 
@@ -344,10 +345,28 @@ ok("a name wider than its column breaks after a hyphen, by letters only where a 
    all(ln.endswith("-") for ln in drawn[0][:-1]) and len(drawn[0]) > 2 and "".join(drawn[0]) == LONG and "".join(drawn[1]).replace(" ", "") == "by" + LONG
    and drawn[2:] == [["2026-12-23"], ["a & b-c <d>"]], drawn)
 
+NAME, at_joints = "averylongname.example.net/a_path_of_words", getattr(RP, "_at_joints", lambda w, *_: w)      # the earlier code: at hyphens only
+joined, fits = at_joints(NAME, 60, S_["cell"]).split("<br/>"), at_joints("203.0.113.254", 100, S_["cell"])
+ok("a long word without a hyphen breaks after / . _ : or @, nothing lost or added; an address that fits stays whole",
+   len(joined) > 1 and all(ln[-1] in "/._:@" for ln in joined[:-1]) and "".join(joined) == NAME and fits == "203.0.113.254", (joined, fits))
+long_name = RP.data_table(["A", "B"], [["w" * 40 + "." + "w" * 40, "x"]], S_, [100.0, 100.0])._cellvalues[1][0]
+long_name.wrap(92, 999)
+lines_ = [" ".join(ln[1]) if isinstance(ln, tuple) else "".join(w.text for w in ln.words).strip() for ln in long_name.blPara.lines]
+ok("... in the table too: a line ends after the point, the rest starts on the next", any(ln.endswith(".") for ln in lines_)
+   and "".join(lines_) == "w" * 40 + "." + "w" * 40, lines_)
+half = "w" * 24                                          # wider than a quarter of a table of 400, narrower than half of it
+need = RP.pdfmetrics.stringWidth(half, S_["cell"].fontName, 7.2) + 8
+got_w = RP._unbroken(["A", "B", "C", "D"], [[half, "x", "x", "x"]], S_, [100.0] * 4)
+ok("one word takes up to half the table where the others still fit, at the normal letters", 100 < need < 200 and got_w[0] == LET[0]
+   and got_w[1][0] >= need and abs(sum(got_w[1]) - 400) < .01, (need, got_w))
+got_w = RP._unbroken(["A", "B", "C", "D"], [["w" * 60, "x", "x", "x"]], S_, [100.0] * 4)
+ok("... NEGATIVE: a word wider than half of it takes no room from them", got_w == (LET[0], [100.0] * 4), got_w)
+
 print("11. A tall row that goes on on the next page: the table's heading once a page, every cell's text whole (2026-12-24)")
 from reportlab.lib.pagesizes import A4, landscape  # noqa: E402
 from reportlab.platypus import SimpleDocTemplate, Spacer, Table  # noqa: E402
 import io  # noqa: E402
+import itertools  # noqa: E402
 HEADS = ["Heading one", "Heading two", "Heading three"]
 CELLS = [["a", "b", "c"],
          ["192.0.2.1", " ".join(f"word{i}, twice twice" for i in range(150)), "; ".join(f"CVE-2099-{i:04d} (critical)" for i in range(1000, 1090))],
@@ -379,21 +398,26 @@ def not_whole(on):
     out = []
     for i, x in enumerate(at):
         want, got = " ".join(r[i] for r in CELLS).split(), " ".join(s for _, x_, s in on if x_ == x and s != HEADS[i]).split()
+        if i == 0:                                       # the row's address stands again on each page it goes on on
+            got = [w for w, _ in itertools.groupby(got)]
         if got != want:
             n = next((k for k, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
             out.append((HEADS[i], n, want[n:n + 3], got[n:n + 3]))
     return out
 
 
-twice, changed, pages_of = [], [], set()
+twice, changed, unnamed, pages_of = [], [], [], set()
 for gap in range(0, 420, 30):
     on = printed(gap)
     heads = [p for p, _, s in on if s == HEADS[0]]
     pages_of.add(max(p for p, _, _ in on))
     twice += [gap] if len(heads) != len(set(heads)) else []
     changed += [(gap, w) for w in not_whole(on)]
+    of_tall = {p for p, _, s in on if "twice" in s or "(critical)" in s}
+    unnamed += [(gap, p) for p in of_tall - {p for p, _, s in on if s == "192.0.2.1"}]
 ok("wherever the table starts, no page has its heading twice", not twice, twice)
 ok("... and every cell of the tall row, before and after the page's end put together, is what was given, word for word", not changed and min(pages_of) > 1, changed[:2] or sorted(pages_of))
+ok("... and every page of it says whose row it is: its first cell stands there again (L115d)", not unnamed, unnamed[:4])
 own_split, own_rows = Table.split, Table._splitRows
 
 

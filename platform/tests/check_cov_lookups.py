@@ -141,7 +141,7 @@ try:
        and ASKED[[u.startswith(cves.EPSS) for u in ASKED].index(True)].endswith(",".join([K, E, N, O])), str(ASKED))
     ok("…NVD never asked in the batch (the background check does that)", not any(u.startswith(cves.NVD) for u in ASKED))
     ok("…the steps say what happened", any("4 CVEs in 1 request" in t for _, t in steps) and any("0 already known, 4 to fetch" in t for _, t in steps)
-       and any("NVD analysis: 0 of 4" in t and "NVD_API_KEY" in t for _, t in steps), str(steps))
+       and any("NVD analysis: 0 of 4" in t and "NVD key in Settings" in t for _, t in steps), str(steps))
     items = [t for k_, t in steps if k_ == "item"]
     ok("…each record's line: CVSS + KEV, not found, the error",
        any(t.startswith(K) and "CVSS 9.8" in t and "ACTIVELY EXPLOITED" in t for t in items)

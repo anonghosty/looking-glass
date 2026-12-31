@@ -837,7 +837,7 @@ if WANT <= found:
                'req(aop, "/api/settings")\n': [],
                'req(aop, "/api/settings", None, h)\n': [],
                'req(aop, "/api/settings", method="GET")\n': [],
-               'req(aop, "/api/admin/users/x", b, h, "POST")\n': [],
+               'req(aop, "/api/admin/users/change", b, h, "POST")\n': [],
                'req(aop, f"/api/admin/sessions/{i}/end", b"{}", h, "POST")\n': []}
     pgot = {k: bare_posts(k) for k in PLANTED}
     ok(f"planted ({len(PLANTED)}): a bare POST is caught however written (over several lines, method= or lower case, a "

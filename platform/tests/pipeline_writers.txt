@@ -139,6 +139,13 @@ shared/	database/shared_files.py	made	x.mkdir(mode=0o700)
 shared/	database/shared_files.py	new_lock	os.open(LOCK_NEW, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd) [names: .pipeline.lock.tmp]
 shared/	database/shared_files.py	write	os.replace(tmp, target) [names: .pipeline.lock, .tmp]
 shared/	database/shared_files.py	write	tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp") [names: .pipeline.lock, .tmp]
+quarantine/	database/special_copies.py	_save_rows	gzip.open(path, "wt", encoding="utf-8", newline="\n")
+sorting_backup/	database/special_copies.py	put_back	dst.parent.mkdir(parents=True, exist_ok=True)
+sorting_backup/	database/special_copies.py	put_back	shutil.copy2(folder / name, dst)
+quarantine/	database/special_copies.py	remove	os.rename(folder / PART, folder / f"{ends.isoformat()}-{i}")
+quarantine/	database/special_copies.py	save	(folder / MANIFEST).write_text(json.dumps(m, indent=1), encoding="utf-8") [names: .csv]
+quarantine/	database/special_copies.py	save	folder.mkdir(mode=0o700, parents=True) [names: .csv]
+quarantine/	database/special_copies.py	save	shutil.copy2(p, folder / f"sorted-{i}.csv") [names: .csv]
 outside the pipeline's folder and the platform's top	database/store_mongo_admin.sh	<top>	grep -E "${MX}MONGO_(HOST|PORT|USER|PASSWORD|AUTH_SOURCE|TLS|TLS_CA_FILE|TLS_CERT_KEY_FILE|ALLOW_PLAINTEXT)[[:space:]]*=" "$SRC" | sed -E 's/^[[:space:]]*export[[:space:]]+//'; } > "$tmp"
 shared/	database/web_settings.py	write	os.replace(tmp, folder / NAME) [names: .env, .tmp, shared, web_settings.json]
 shared/	database/web_settings.py	write	tempfile.mkstemp(dir=str(folder), prefix=".web_settings.", suffix=".tmp") [names: .env, .tmp, shared, web_settings.json]
@@ -169,7 +176,7 @@ not a writer (a > in a message, or a read)	install.sh	<top>	certificate expires;
 install-logs/	install.sh	<top>	else LOG="$ROOT/install-logs/install-$(date +%Y%m%d-%H%M%S).log"; : > "$LOG"; fi
 not a writer (a > in a message, or a read)	install.sh	<top>	iargs=(install --domain "$TLS_DOMAIN" --cert "$TLS_CERT_FILE" --key "$TLS_KEY_FILE" --by installer)
 install-logs/	install.sh	<top>	if ! (cd "$DB_DIR" && ./create_pipeline_db_user.py >> "$LOG" 2>&1); then
-install-logs/	install.sh	<top>	if curl -sf --max-time 15 "${cab[@]}" --resolve "$TLS_DOMAIN:$PUBLIC_PORT:127.0.0.1" "https://$TLS_DOMAIN:$PUBLIC_PORT/healthz" >/dev/null 2>>"$LOG"; then
+install-logs/	install.sh	<top>	if [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "${cab[@]}" --resolve "$TLS_DOMAIN:$PUBLIC_PORT:127.0.0.1" "https://$TLS_DOMAIN:$PUBLIC_PORT/healthz" 2>>"$LOG" || true)" = 200 ]]; then
 env_backups/ made empty (700)	install.sh	<top>	install -d -m 700 "$DB_DIR/env_backups"
 env_backups/ made empty (700)	install.sh	<top>	install -d -m 700 "$PF_DIR/env_backups"
 .env (the settings, hidden by name)	install.sh	<top>	install -m 600 "$DB_DIR/.env.example" "$DB_DIR/.env"
@@ -189,6 +196,7 @@ not a writer (a > in a message, or a read)	install.sh	CONT_OF	https://malpedia.c
 install-logs/	install.sh	bg_wait	"$@" >> "$LOG" 2>&1 < /dev/null &
 outside the pipeline's folder and the platform's top	install.sh	gauge_close	echo STOP > "$GAUGE_STATUS"; GAUGE_OPEN=0
 outside the pipeline's folder and the platform's top	install.sh	gauge_open	exec 3> >(exec whiptail --title " Installing " --backtitle "$TITLE" --gauge "$GAUGE_MSG" 9 $W "$PCT")
+install-logs/	install.sh	location_question	python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import location_data; print(location_data.question())' "$PF_DIR" 2>>"${LOG:-/dev/null}"
 install-logs/	install.sh	log	log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >> "$LOG"; }
 outside the pipeline's folder and the platform's top	install.sh	mongo_local_questions	sudo -n cat /etc/looking-glass/mongo-admin.env > "$ETC_TMP" 2>/dev/null && ADMIN_ENV="$ETC_TMP"
 install.answers	install.sh	save_answers	for k in "${!MEM[@]}"; do printf '%s=%s\n' "$k" "${MEM[$k]}" >> "$LAST"; done
@@ -221,23 +229,30 @@ data/ (platform)	platform/deploy/update_run.py	state_dir	os.makedirs(os.path.dir
 data/ (platform)	platform/deploy/update_run.py	state_dir	os.mkdir(STATE, 0o700)
 backups/	platform/deploy/update_run.py	update	os.makedirs(dest, mode=0o700, exist_ok=True) [names: backup.sh, backups, index.lock, reload.sh, update_libraries.sh]
 outside the pipeline's folder and the platform's top	platform/deploy/update_run.py	update	tempfile.TemporaryDirectory(prefix="lg-update-") [names: backup.sh, backups, index.lock, reload.sh, update_libraries.sh]
+outside the pipeline's folder and the platform's top	platform/manage/backup_crypt.sh	bc_encrypt	if command -v age >/dev/null; then age -R "$clean" 2>"$words"; rc=$?; bc_told "$rc" "$words"
+outside the pipeline's folder and the platform's top	platform/manage/backup_crypt.sh	bc_encrypt	gpg --homedir "$home" --batch --quiet --no-tty --trust-model always --recipient-file "$clean" --output - --encrypt 2>"$words"
 backups/	platform/manage/backup.sh	<top>	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256"
-backups/	platform/manage/backup.sh	<top>	chmod 600 "$part"; mv -f -- "$part" "$out"; part=""
-backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; [[ "$with_db" = 0 ]] || db_backup || true; exit 3; }
-backups/	platform/manage/backup.sh	fail	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256" && chmod 600 "$out.sha256" \
-backups/	platform/manage/backup.sh	fail	chmod 600 "$out.part" && mv -f -- "$out.part" "$out" || fail "the finished dump could not be put in place ($out)"
-backups/	platform/manage/backup.sh	fail	mkdir -p "$dest"
+backups/	platform/manage/backup.sh	<top>	chmod "$mode" "$part"; mv -f -- "$part" "$out"; part=""
+backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$part" || {
+backups/	platform/manage/backup.sh	seal	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256" && chmod "$mode" "$out.sha256" \
+backups/	platform/manage/backup.sh	seal	chmod "$mode" "$out.part" && mv -f -- "$out.part" "$out" || fail "the finished $1 could not be put in place ($out)"
+backups/	platform/manage/backup.sh	<top>	mkdir -p "$dest"
 backups/	platform/manage/backup.sh	fail	mongodump --config="$cfgdir/mongodump.yaml" --db="$db" --archive --gzip --quiet | bc_encrypt "$key" > "$out.part"
+backups/	platform/manage/backup.sh	fail	python3 -I -X "$LG_PYX" "$project/backup_pipeline.py" pack "$project" 2> "$bk_tmp/left" | bc_encrypt "$key" > "$out.part"
 backups/	platform/manage/backup.sh	make_tar	--exclude="$name/backups" -czf "$out" "$name" 2> "$errf" || rc=$?
 data/ (platform)	platform/manage/fetch_offline_names.py	_fetch	tempfile.mkstemp(prefix=".lg-dl-", dir=DATA)
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	open(tmp, "w", encoding="utf-8") [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	os.replace(tmp, p) [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_kev	open(tmp, "w", encoding="utf-8") [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_kev	os.replace(tmp, p) [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	fetch_regions	os.replace(tmp, path)
+data/ (platform)	platform/manage/fetch_offline_names.py	fetch_regions	tempfile.mkstemp(prefix=".lg-region-", dir=DATA)
 data/ (platform)	platform/manage/fetch_offline_names.py	log	open(path, "w", encoding="utf-8") [names: names_refresh.log]
 data/ (platform)	platform/manage/fetch_offline_names.py	main	os.makedirs(DATA, mode=0o700, exist_ok=True)
 data/ (platform)	platform/manage/fetch_offline_names.py	save	open(tmp, "w", encoding="utf-8") [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	save	os.replace(tmp, path) [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	save_networks	open(tmp, "wb") [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	save_networks	os.replace(tmp, path) [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	save_state	open(tmp, "w", encoding="utf-8") [names: .tmp, names_sources_state.json]
 data/ (platform)	platform/manage/fetch_offline_names.py	save_state	os.replace(tmp, path) [names: .tmp, names_sources_state.json]
 data/ (platform)	platform/manage/fetch_offline_names.py	write_status	open(tmp, "w", encoding="utf-8") [names: .tmp, names_refresh.json]
@@ -245,16 +260,19 @@ data/ (platform)	platform/manage/fetch_offline_names.py	write_status	os.replace(
 the code	platform/manage/fetch_world_boundaries.py	build	open(p, "w", encoding="utf-8") [names: .json]
 the code	platform/manage/fetch_world_boundaries.py	main	open(idx_path, "w", encoding="utf-8") [names: .json, index.json]
 the code	platform/manage/fetch_world_boundaries.py	main	os.makedirs(OUT, exist_ok=True) [names: .json, index.json]
-the code	platform/manage/fetch_world_boundaries.py	merge_duplicates	open(path, "w", encoding="utf-8")
 the code	platform/manage/fetch_world_boundaries.py	shrink	open(path, "w", encoding="utf-8")
+the code	platform/manage/make_world_outline.py	main	open(out, "w", encoding="ascii", newline="\n")
 data/ (platform)	platform/manage/infections_missing.py	<module>	open(path, "w", encoding="utf-8")
 the code	platform/manage/region_aliases.py	process	open(path, "w", encoding="utf-8")
-outside the pipeline's folder and the platform's top	platform/manage/restore_check.sh	row	if bc_decrypt "$f" "$identity" | tar -xzf - -C "$tmp" 2>/dev/null; then row OK unpack "$(find "$tmp" -type f | wc -l) files"; else row FAIL unpack "the archive cannot be opened or unpacked (wrong key?)"; echo "RESULT: NOT restorable"; exit 1; fi
+outside the pipeline's folder and the platform's top	platform/manage/restore_check.sh	row	if bc_decrypt "$f" "$identity" | tar -xzf - -C "$tmp" 2>/dev/null; then row OK unpack "opened: $(find "$tmp" -type f | wc -l) files"
 install-logs/	install.sh	<top>	printf '%s\n' "$_why" | tee -a "$LOG"
+install-logs/	install.sh	<top>	bash -c 'cd "$1" && manage/fetch_offline_names.py --only networks --schedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
+install-logs/	install.sh	<top>	bash -c 'cd "$1" && manage/fetch_offline_names.py --only regions --schedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
 install-logs/	install.sh	<top>	bash -c 'cd "$1" && manage/fetch_offline_names.py --unschedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	install	open(a.out, "w", encoding="utf-8")
 not a writer (a > in a message, or a read)	install.sh	CONT_OF	Leave it at off to keep the replay starting whenever the reports arrive. Changeable later in Settings > Country." "$(p="$(prev OPS_START)"; printf '%s' "${p:-off}")" v_time
 outside the pipeline's folder and the platform's top	install.sh	audit_key_out	"$PF_DIR" "$(id -un)" "$d/why" > "$d/step" 2>> "${LOG:-/dev/null}" || rc=$?
+install-logs/	install.sh	audit_key_out	st="$("$py" -I -X "$LG_PYX" "$PF_DIR/audit_key_place.py" status "$PF_DIR/data" 2>> "${LOG:-/dev/null}")" || st=unknown
 install-logs/	install.sh	audit_key_out	if ! "$py" -I -X "$LG_PYX" "$PF_DIR/audit_checkpoint.py" key >> "${LOG:-/dev/null}" 2>&1; then
 not a writer (a > in a message, or a read)	install.sh	audit_key_out	if len(steps) > 1:
 outside the pipeline's folder and the platform's top	install.sh	gauge_status	if printf '%s\n%s\n' "$1" "$2" > "$t" && mv -f "$t" "$GAUGE_STATUS"; then return 0; fi

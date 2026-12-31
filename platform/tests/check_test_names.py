@@ -54,6 +54,8 @@ CLIENT_NAMES = ("LookingGlass-checks", "LookingGlass-retest")
 ALLOWED = {
     ("check_audit_checkpoint.py", "f'user{i}'"): "entries of a throwaway chain in a tempfile.mkdtemp() folder (its own Audit)",
     ("check_audit_checkpoint.py", "'later'"): "the same throwaway chain: one more entry after a checkpoint",
+    ("check_first_administrator.py", "'manage script'", '"user_delete"'): "the name manage_users.py gives itself in the audit log: the first-day question must know "
+                                                                         "its entries, in the check's own log in its temporary folder",
     ("check_fix_b02.py", "'a'"): "audit_checkpoint._CliAudit of a folder under the check's own temporary folder",
     ("check_fix_b02.py", "f'u{i}'"): "the same temporary _CliAudit: a busy log after the first checkpoint",
     ("check_tried_names.py", "'example-person'"): "an ordinary sign-in the names of an attack must respect (an lg-test- name "

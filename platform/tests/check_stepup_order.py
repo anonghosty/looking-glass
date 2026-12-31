@@ -66,7 +66,12 @@ EXEMPT = {
     "POST /api/admin/code-check/undo-quarantine": "own password every time (\"not ours\" taken back, 2026-12-08)",
     "POST /api/admin/code-check/mark-compiled": "own password every time (all compiled files marked at once, 2026-12-08)",
     "POST /api/pipeline/unlock": "own password every time; the Workers changes after it are step-up rules",
+    # LG Activity: a story's case, a point on its map, a question to a source that is switched on
+    "POST /api/admin/activity/case": "changes the case of a story and nothing else; what the other settings are stays (activity_cases.py)",
+    "POST /api/admin/activity/place": "the server's own place on the map; asks for a recent sign-in itself (activity_place.py)",
+    "POST /api/admin/activity/outside/ask": "asks a source an administrator enabled, within its day's limit; enabling one is a rule (outside_sources.py)",
     # change no setting and no data
+    "POST /api/admin/audit": "a search of the audit log: its words are in the body, not in the address; read only (auth.admin_audit)",
     "POST /api/admin/monitor/cache": "empties the response cache, which fills again from the data",
     "POST /api/admin/quarterly/make": "makes an ended quarter's report again from the rows kept; nothing kept changes",
     "POST /api/admin/lockouts/confirm/code": "the fresh check itself, for lifting a lock: opens the one asked unlock only",
@@ -104,9 +109,16 @@ ok("…every EXEMPT entry is a real route", not gone, gone)
 NAMED = [("POST", "/api/admin/sessions/0123456789abcdef/end", "accounts", True),
          ("POST", "/api/pipeline/mail-certificate", "mailcert", True),
          ("POST", "/api/admin/lockouts/unlock", "accounts", True),
+         ("POST", "/api/admin/audit/known", "auditknown", True),
          ("POST", "/api/admin/tried-names/remove", "names", True),
          ("POST", "/api/admin/decoys/add", "decoys", True), ("POST", "/api/admin/decoys/remove", "decoys", True),
+         ("POST", "/api/admin/keys/save", "sourcekey", True), ("POST", "/api/admin/keys/remove", "sourcekey", True),
          ("POST", "/api/settings/region-matches", "settings", False),
+         ("POST", "/api/admin/activity/protection", "settings", False),
+         ("POST", "/api/admin/activity/outside/switch", "settings", False), ("POST", "/api/admin/location-data", "settings", False),
+         ("POST", "/api/admin/activity/report", "report", False), ("POST", "/api/activity/report/decide", "report", False),
+         ("POST", "/api/incident/confirm", "incident", True), ("POST", "/api/incident/close", "incident", True),
+         ("POST", "/api/incident/export.csv", "export", False), ("POST", "/api/incident/report.pdf", "export", False),
          ("POST", "/api/admin/config/restart", "settings", False)]
 for m, p, kind, every in NAMED:
     with A.app.test_request_context(p, method=m, json={}):
@@ -220,7 +232,7 @@ ok("…its PDF preview (?as=pdf) is not asked", not asked and st != 403, (st, er
 # ------------------------------------------------------------------ 3. the 'settings' permission says what it controls
 print("== 3. the 'settings' permission's description")
 words = auth.PERMS.get("settings", "")
-need = ["Configuration", "Workers", "organisation", "password policy", "sign-in", "updating Looking Glass", "connectors",
+need = ["Configuration", "Workers", "organisation", "password policy", "sign-in", "updating Looking Glass", "connectors", "keys of outside sources",
         "code check", "quarterly", "task monitor", "administrators"]
 miss = [w for w in need if w.lower() not in words.lower()]
 ok("names everything it controls (Configuration, Workers, sign-in check, updates, connectors, ...)", not miss, miss)

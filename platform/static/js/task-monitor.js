@@ -148,7 +148,7 @@
     const misc = el("div", "tm-misc");
     misc.append(el("p", null, (d.restarts || []).length ? `Started: ${d.restarts.join(" · ")}` : "No start recorded yet."));
     const locks = el("p"); locks.append(document.createTextNode(`Locked sign-ins now: ${fmt(d.locks)} `));
-    if (d.locks) { const a = el("a", null, "see and lift them"); a.href = "/admin#locks"; locks.append(a); }
+    if (d.locks) { const a = el("a", null, "see and lift them"); a.href = "/activity#locked"; locks.append(a); }
     misc.append(locks);
     const al = el("ul", "tm-plain");
     for (const a of d.alerts || []) al.append(el("li", a.problem ? "tm-badline" : null, a.title));
@@ -183,6 +183,10 @@
     const hl = d.heavy_limits;
     if (hl) extra.push(el("p", "muted tm-note", `Heavy views per person: at most ${hl.per_user || "any number"} at once and ${hl.per_minute || "any number"} a minute`
       + ` · ${fmt(hl.waited)} waited their turn · ${fmt(hl.refused_busy + hl.refused_rate)} refused since the start.`));
+    const lim = d.address_limits;
+    extra.push(el("p", "muted tm-note", lim ? `Requests from one address: ${fmt(lim.burst)} at once, then ${fmt(lim.per_second)} a second`
+      + ` · ${window.LGShare.count(lim.slowed, "address", "addresses")} slowed down just now · ${fmt(lim.refused)} requests refused since the start`
+      + ` · ${fmt(lim.went_on)} went on for three minutes.` : "Requests from one address: no limit (ABUSE_PER_SECOND=0)."));
     $("tmBody").replaceChildren(top, mem, grid, ...extra, card("Slowest requests, last day", slow));
     drawCache(c);
     $("tmAt").textContent = `Read at ${d.at}${paused ? " · paused" : ""}`;
@@ -236,6 +240,7 @@
     if (D) drawTab(D);
   }
   for (const b of tmTabs) b.addEventListener("click", () => showTm(b.dataset.tm));
+  window.LGBack?.keep("monitor", () => TAB, (v) => { if (tmTabs.some((b) => b.dataset.tm === v)) showTm(v); });
   function drawTab(d) {
     if (TAB === "processes") drawProcesses(d);
     else if (TAB === "performance") drawPerformance(d);

@@ -13,6 +13,8 @@ service) each try, from inside their sandbox:
   pipeline_secrets      to list the pipeline's secrets/
   code_write            to create a file in the platform's code folder (not tried by the update helper, whose task
                         is to install the code)
+The daily backup is shown the pipeline's .env and key files read-only when it saves them (LG_BACKUP_PIPELINE names the
+folder: deploy/service_unit.py): there it tries to open .env for writing and to create a file in secrets/ instead.
 and confirm each one is refused. Nothing is read: a file is opened and closed at once, a folder is opened as a folder
 and closed (its names are never read), a file made in the code folder is removed at once. Nothing found is printed but
 the item's name and the error's name (ENOENT, EACCES, EROFS...).
@@ -69,11 +71,12 @@ def _ename(e):
     return errno.errorcode.get(e.errno, str(e.errno)) if isinstance(e, OSError) else type(e).__name__
 
 
-def try_open(path, folder=False):
+def try_open(path, folder=False, write=False):
     """(opened, error name): open path for reading and close it at once; nothing is read. folder: opened as a folder
-    (O_DIRECTORY; its names are never read), a path that is not a folder is then opened as a file."""
+    (O_DIRECTORY; its names are never read), a path that is not a folder is then opened as a file. write: opened for writing
+    instead, nothing written or cut."""
     try:
-        fd = os.open(path, _RD | (os.O_DIRECTORY if folder else 0))
+        fd = os.open(path, _RD | (os.O_DIRECTORY if folder else 0) | (os.O_WRONLY if write else 0))
     except NotADirectoryError:
         return try_open(path, False)
     except OSError as e:
@@ -139,8 +142,14 @@ def pipeline_folder(plat, home=None):
     return None
 
 
+SHOWN = {"pipeline_env": "open the database pipeline's .env for writing",         # the daily backup reads them (probe())
+         "pipeline_secrets": "create a file in the database pipeline's secrets/"}
+
+
 def _item(item, result, err="", tried=None):
     what, how = next((w, h) for k, w, h in ITEMS if k == item)
+    if tried == "write":
+        what = SHOWN.get(item, what)
     return {"item": item, "what": what, "tried": tried or how, "result": result, "errno": err,
             "pass": result in ("refused", "absent", "not tried")}
 
@@ -164,8 +173,12 @@ def probe(kind, plat, home=None, pdir=None):
         if not pdir:
             out.append(_item(item, "absent", tried="none"))
             continue
-        opened, err = try_open(os.path.join(pdir, name), folder=folder)
-        out.append(_item(item, "allowed" if opened else "refused", err))
+        path, shown = os.path.join(pdir, name), kind == "backup" and item in SHOWN and os.environ.get("LG_BACKUP_PIPELINE") == os.path.realpath(pdir)
+        if shown:
+            opened, err = try_create(path) if folder else try_open(path, write=True)
+        else:
+            opened, err = try_open(path, folder=folder)
+        out.append(_item(item, "allowed" if opened else "refused", err, tried="write" if shown else None))
     if kind == "update":
         out.append(_item("code_write", "not tried", tried="none"))      # the update helper installs the code
     else:

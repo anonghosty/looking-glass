@@ -30,6 +30,7 @@
     const seq = ++lookSeq;
     clearTimeout(timer); job = null; done();
     code = code.trim().toUpperCase(); $("cbCode").value = code;
+    if (/^LG-T-[0-9A-F]{8}$/.test(code)) { window.LGLoader.go(`/combinations/activity/${code}`); return; }      // an attack on Looking Glass itself has a page of its own (visitor_reports.py)
     $("cbEntry").hidden = true; $("cbStep2Box").hidden = true; $("cbStep3Box").hidden = true; entry = null;
     if (!CODE_RX.test(code)) { say($("cbCodeMsg"), "A code looks like LG-C-1A2B3C4D (one report), LG-X-1A2B3C4D (across reports), LG-A-1A2B3C4D (an analyst's selection), or a pattern's: LG-O-1A2B3C4D (organisational), LG-XO-1A2B3C4D (cross-organisation), LG-AB-1A2B3C4D5E (abnormal issue count) or LG-KP-1A2B3C4D5E (known pattern).", "bad"); return; }
     say($("cbCodeMsg"), `Looking up ${code}…`); $("cbCodeMsg").classList.add("lg-loading");     // the searching logo meanwhile
@@ -66,7 +67,7 @@
 
   function chips(items) {
     const s = el("div", "cb-set");
-    if (!items.length) s.append(el("span", "cb-none", "the name only (no other indicator)"));
+    if (!items.length) s.append(el("span", "cb-none", "the name only"));
     items.forEach((x, i) => { if (i) s.append(el("span", "cb-plus", "+")); s.append(el("span", "cb-chip", x)); });
     return s;
   }

@@ -315,7 +315,7 @@ try:
        and os.listdir(tmpd) == [], (read(probe), os.listdir(tmpd)))
     # restore_check stopped while it checks the unpacked copy: the copy goes
     write(os.path.join(p, ".venv", "bin", "python"), '#!/bin/bash\ncase "$*" in *backup-age*) echo "not checked"; exit 0 ;; esac\n'
-          '[ "$1" = - ] && exec sleep 30\nexec python3 "$@"\n', 0o755)
+          'case " $* " in *" - "*) exec sleep 30 ;; esac\nexec python3 "$@"\n', 0o755)
     shutil.copy(arch, arch.replace("000000UTC", "000001UTC"))
     a2 = arch.replace("000000UTC", "000001UTC")
     subprocess.run(["bash", "-c", 'cd "$(dirname "$1")" && sha256sum "$(basename "$1")" > "$1.sha256"', "_", a2], check=True)
@@ -345,10 +345,16 @@ try:
     m = re.search(r'\n(  gauge 81 "Setting up unusual activity.*?\n  \[\[ -n "\$SOURCES_WARN" \]\][^\n]*)\n', INST, re.S)
     out = ""
     if m:
-        rc, out, err = bash('gauge() { :; }; log() { :; }; bg_wait() { return 1; }; PF_DIR=/x; PF_WARN=""; MAPBOX_TOKEN=""; SOURCES_WARN=""\n'
-                            + m.group(1) + '\nprintf "%s" "$PF_WARN"')
+        rc, out, err = bash('gauge() { :; }; log() { :; }; bg_wait() { return 1; }; PF_DIR=/x; PF_WARN=""; SOURCES_WARN=""\n'
+                            + fn(INST, "env_get") + "\n" + m.group(1) + '\nprintf "%s" "$PF_WARN"')
     ok("no Mapbox token and both helpers failed: all three notes are shown", m and "unusual_timer.sh install" in out
        and "update_helper.sh install" in out and "No Mapbox token yet" in out, out)
+    had = tmpdir()
+    write(os.path.join(had, ".env"), "MAPBOX_TOKEN=pk.made-up\n")
+    if m:
+        rc, out, err = bash('gauge() { :; }; log() { :; }; bg_wait() { return 1; }; PF_DIR="$1"; PF_WARN=""; SOURCES_WARN=""\n'
+                            + fn(INST, "env_get") + "\n" + m.group(1) + '\nprintf "%s" "$PF_WARN"', had)
+    ok("...a token kept from before: no note about the map", m and "update_helper.sh install" in out and "No Mapbox token yet" not in out, out)
 
     # ------------------------------------------------------------------------------------------------ 14-2 / 14-8
     print("14-2  uninstall.sh: timers and the path unit;  14-8  the installer's ufw rule")

@@ -408,6 +408,28 @@ for no_skip, want in (("", "COUNTS pass=1 fail=0 skip=1 failed= skipped=no name,
        and sum("NOT RUN: NOT PLACED" in x for x in said) == 1 and not any("not on the list" in x for x in said),
        (ran, r.stdout[-500:], r.stderr[-300:]))
 
+# LG_ROWS_SHOW: a passing row of that list shows all its lines, any other its NOTE lines alone; an empty list is refused
+SHOWN_ROWS = r"""
+run "on the list" bash -c 'echo "  ok   one"; echo "NOTE: two"; echo "2 of 2 passed"; true tests/test_made_up.py'
+run "not on it" bash -c 'echo "  ok   three"; echo "NOTE: four"; echo "2 of 2 passed"; true tests/test_other.py'
+echo "COUNTS pass=$pass fail=$fail skip=$skip"
+"""
+with tempfile.TemporaryDirectory(prefix="lg-suite-split-") as t:
+    for name, text in (("show.txt", "test_made_up.py\n"), ("empty.txt", ""),
+                       ("rows.sh", "set -u\npass=0; fail=0; skip=0; failed=(); skipped=(); DB_UP=1; LG_SUITE=all; MAINT=none\n"
+                        + (runner.group(0) if runner else "") + SHOWN_ROWS)):
+        with open(os.path.join(t, name), "w") as fh:
+            fh.write(text)
+    env = {k: v for k, v in os.environ.items() if k not in ("LG_ROWS_ONLY", "LG_ROWS_ELSEWHERE", "LG_SCREENSHOTS_AT_END")}
+    shown, refused = (subprocess.run(["bash", "rows.sh"], cwd=t, capture_output=True, text=True, timeout=60,
+                                     env={**env, "LG_ROWS_SHOW": f, "LG_ROW_LOCKED": "1"}) for f in ("show.txt", "empty.txt"))
+said = [" ".join(x.split()) for x in shown.stdout.splitlines()]
+ok("LG_ROWS_SHOW: a passing row on the list shows all its lines, one not on it its NOTE lines alone, and the count is the same",
+   said == ["on the list passed", "ok one", "NOTE: two", "2 of 2 passed", "not on it passed", "NOTE: four", "COUNTS pass=2 fail=0 skip=0"],
+   (said, shown.stderr[-300:]))
+ok("LG_ROWS_SHOW naming an empty file is refused before any row", refused.returncode == 2 and "LG_ROWS_SHOW names an empty" in refused.stdout
+   and "COUNTS" not in refused.stdout, refused.stdout[-300:])
+
 print("5. a browser that draws no letters is not trusted with sizes or pictures")
 SIZE = re.compile(r"getBoundingClientRect|getClientRects|(?:scroll|client|offset)(?:Width|Height)|bounding_box\(|measureText|screenshot\(|startScreencast")
 

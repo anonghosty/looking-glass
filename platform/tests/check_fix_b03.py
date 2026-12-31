@@ -191,6 +191,9 @@ class Col:
             out.append(dict(d))
         return out
 
+    def find_one(self, q, fields=None):
+        return next(iter(self.find(q)), None)
+
     def count_documents(self, q):
         return len(self.find(q))
 
@@ -241,6 +244,9 @@ def s_3_3():
     with open(os.path.join(data, "connectors_state.json"), "w", encoding="utf-8") as f:
         json.dump({"t1": {"days": {d_old: {"sig": "a", "objects": {"event": "ev-old"}, "devices": 1},
                                    d_in: {"sig": "b", "objects": {"event": "ev-in"}, "devices": 1}}, "fails": 0}}, f)
+    os.makedirs(os.path.join(data, "quarterly", "2026Q3"))          # the purge's record: both days went in it
+    with open(os.path.join(data, "quarterly", "2026Q3", "purge_result.json"), "w", encoding="utf-8") as f:
+        json.dump({"outcome": "done", "cutoff": today.isoformat()}, f)
     os.environ["LG_TARGET_T1_KEY"] = "made-up-key"
     STATUS, CALLS = [500], []
 
@@ -258,7 +264,7 @@ def s_3_3():
     net.request = fake_request
     C.probe = lambda *a, **k: (True, [])
     cp.know_from = lambda *a, **k: {"facts": {}, "amap": {}, "attack": {}, "kb": {}, "flags": {}, "impact": None, "org": "X"}
-    pymongo.MongoClient = lambda *a, **k: {os.environ.get("MONGO_DB", "shadowserver"): DB({"scan_http": Col([])})}
+    pymongo.MongoClient = lambda *a, **k: {os.environ.get("MONGO_DB", "shadowserver"): DB({"scan_http": Col([{"filename": f"{today}-scan_http.csv"}])})}
     auth.Audit = FakeAudit
     sys.modules["advisory"] = types.SimpleNamespace(Impact=lambda b: None)
     sys.modules["db_connect"] = types.SimpleNamespace(kwargs=lambda get: {})

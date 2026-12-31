@@ -1,0 +1,35 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- The locked visitors, a page at a time, for administrators and the auditor; Unlock, the tick boxes and the exceptions that may scan
+    (visitor_memory.py) for administrators only: the auditor's exceptions stand in _visitors.html. Filled by static/js/admin-visitors.js;
+    the bar of the chosen ones stands in activity.html. -#}
+{% if "audit" in lg_perms %}
+{%- set changes = "users" in lg_perms and "settings" in lg_perms %}
+<div id="visLocks">
+  <h2>Locked visitors</h2>
+  <p class="muted">Who behaved like a scanner and stands on the list of locks (Visitors, below, shows everybody remembered). The website is closed to them only if the server's administrator set up the door on the server (Configuration, "The door"). An administrator can lift a lock here from any other address, also one of your own office. <span id="visDoor"></span></p>
+  <p class="muted" id="lkFull" role="status" hidden></p>
+  <div class="avl-tools" id="lkTools" role="search" aria-label="Locked visitors">
+    <input type="search" class="search" id="lkFind" data-k="lk find" placeholder="Address, network range or reason" aria-label="Search by address, network range or reason" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="80">
+    <select class="lg-enhance" id="lkWhy" aria-label="Reason"><option value="">Every reason</option></select>
+    <select class="lg-enhance" id="lkTerm" aria-label="How long"><option value="">For good and for a time</option><option value="good">For good</option><option value="time">For a time</option></select>
+    <select class="lg-enhance avl-phone" id="lkOrder" aria-label="Order"><option value="">Last seen, newest first</option><option value="oldest">Last seen, oldest first</option></select>
+  </div>
+  <p class="muted" id="lkNote" role="status" hidden></p>
+  <div class="avl-line" data-pager="top" hidden></div>
+  <div class="table-wrap"><table class="hosts adm-table{% if changes %} keep-last{% endif %}" id="visLockTable"><thead><tr>
+    {% if changes %}<th class="avl-tick" data-label=""><label class="avl-box"><input type="checkbox" autocomplete="off" id="lkAll" aria-label="Choose all addresses of this page"></label></th>
+    {% endif %}<th scope="col">Address</th><th scope="col">Reason</th><th scope="col">Since (UTC)</th><th scope="col">Until (UTC)</th><th scope="col" id="lkSeen" data-label="Last seen (UTC)" aria-sort="descending"><button type="button" class="lgp-sort" data-k="lk sort">Last seen (UTC) ▾</button></th>{% if changes %}<th scope="col" aria-label="Actions"></th>{% endif %}</tr></thead><tbody></tbody></table></div>
+  <div class="avl-line" data-pager="end" hidden></div>
+  {% if changes %}<h2>Exceptions: these may scan</h2>
+  <p class="muted">Never locked: addresses and ranges you add here, and scanners of Shadowserver without being added.</p>
+  <div class="table-wrap"><table class="hosts adm-table keep-last" id="excTable"><thead><tr>
+    <th>Address or range</th><th>Who is it</th><th>Added</th><th></th></tr></thead><tbody></tbody></table></div>
+  <div class="st-row st-tools">
+    <input class="search adm-newrole" id="newException" aria-label="Address or range that may scan" placeholder="Address or range" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <input class="search adm-newrole" id="newExceptionNote" aria-label="Who is it" placeholder="Who is it" maxlength="80" autocomplete="off">
+    <button class="pill-btn" id="addException" type="button">Add exception</button>
+  </div>
+  <p class="muted" id="visLockNote" role="status" hidden></p>
+{% endif %}</div>
+{% endif %}

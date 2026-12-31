@@ -26,6 +26,7 @@ import time
 from flask import g, jsonify, request
 
 import findings
+import kept_aside
 import reqjson
 import signin_watch
 
@@ -130,11 +131,13 @@ class Store:
                     h["new"] = False
 
     @staticmethod
-    def _load(path):
+    def _rows(data):
+        return [r for r in data["lists"] if set(SHOWN) <= set(r)]
+
+    def _load(self, path):
         try:
             with open(path, encoding="utf-8") as f:
-                rows = json.load(f)["lists"]
-            return [r for r in rows if set(SHOWN) <= set(r)]
+                return self._rows(json.load(f))
         except (OSError, ValueError, KeyError, TypeError):
             return []
 
@@ -158,6 +161,7 @@ class Store:
                     return
                 new = [r for r in rows if signin_watch._network(r["ip"]) not in known]
                 if new:
+                    kept_aside.before_write(os.path.join(data_dir, FILE), self._rows)
                     ids = {r["id"] for r in new}
                     kept = [r for r in self.lists(data_dir, now) if r["id"] not in ids]
                     findings.write_json(os.path.join(data_dir, FILE), {"lists": [*kept, *new][-ADDRESSES:]})
@@ -214,7 +218,7 @@ STORE = Store()
 
 def install(app, ctx):
     """ctx: has_perm, csrf_ok, fresh, old_session, audit. The Audit portal shows the lists (audit_portal.py) and changes
-    nothing; removing one is on Admin, Locked sign-ins."""
+    nothing; removing one is on LG Activity, Access locks."""
     atexit.register(STORE.at_stop, ctx["audit"], app.logger)
 
     def allowed():

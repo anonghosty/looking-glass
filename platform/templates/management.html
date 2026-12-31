@@ -14,6 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/management.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/region-map.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/quarterly.css') }}" rel="stylesheet">
 </head>
 <body class="mg"{% if "settings" in lg_perms %} data-settings="1"{% endif %} data-lg-hold-arrival>
@@ -57,6 +58,7 @@
     </section>
 
     <section class="mg-kpis" id="mgKpis" aria-label="Key figures"></section>
+    <p class="mg-sel-note" id="mgSelNote" hidden></p>
 
     <section class="mg-grid">
       <article class="mg-card mg-span2" id="cTrend">
@@ -174,6 +176,8 @@
   <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
 
   <script src="{{ url_for('static', filename='js/regions.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/map-move.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/region-map.js') }}"></script>
   <script src="{{ url_for('static', filename='js/pdf.js') }}"></script>
   <script src="{{ url_for('static', filename='js/localtime.js') }}"></script>
   <script src="{{ url_for('static', filename='js/management.js') }}"></script>

@@ -101,7 +101,7 @@ def ask(url, method="GET", headers=None, data=None, ctx=None):
 
 
 print(f"1. The front door answers ({FRONT})")
-# /login is public by design; /healthz answers this computer only (neutral.py), so a public caller gets 404 there.
+# /login is public by design; /healthz answers this computer only: a public caller is sent to /login (auth.py).
 st, body = ask(FRONT + "/login")
 ok("GET /login through the front door: 200", st == 200, (st, body[:200]))
 

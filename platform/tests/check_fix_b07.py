@@ -197,9 +197,16 @@ def _words():
             views["svc_drill"] = drill[kind]
             RD.api_svc_report_pdf()
         RD.api_insight_report_pdf()
+        views["svc_insight"].update(total=3, day_total=9)
+        views["api_insight"].update(total=3, all_total=9)
+        RD.api_svc_report_pdf()
+        RD.api_insight_report_pdf()
     finally:
         RD._A, RP.build, RD._people = keep
-    by_ip, by_issue, comms = specs
+    by_ip, by_issue, comms, *part = specs
+    own = {"hosts with a concrete issue (these records)", "different issues (these records)", "hosts beaconing regularly (these events)"}
+    ok("tiles counted over a selection's records alone say so; of the whole day they do not", own <= {w for x in part for _v, w in x["kpis"]}
+       and not any("(these " in w for x in (by_ip, comms) for _v, w in x["kpis"]), [w for x in part for _v, w in x["kpis"]])
     ok("Priorities: a host with an actively exploited CVE comes before one with more issues, and the PDF says so",
        [r[0] for r in by_ip["priorities"][1]] == ["192.0.2.2", "192.0.2.1", "192.0.2.3"] and "actively exploited CVEs first" in (by_ip.get("priorities_intro") or ""),
        [r[0] for r in by_ip["priorities"][1]])

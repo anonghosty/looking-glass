@@ -224,7 +224,7 @@
     const keys = shapes ? Object.keys(shapes.regions) : [];
     const country = norm(info.country || "");
     // report region names -> map regions through the map's names, ISO names and aliases (static/js/regions.js)
-    const resolve = shapes && window.LGRegions ? window.LGRegions.index(shapes)
+    const resolve = shapes && window.LGRegions ? window.LGRegions.index(shapes, {}, (data.region_same || {})[iso])
       : (r) => { const k = norm(r); return keys.find((x) => x === k) || keys.find((x) => x.replace(/[^A-Z]/g, "") === k.replace(/[^A-Z]/g, "")) || null; };
     const shortName = (k) => {
       const name = shapes?.regions[k]?.name || titleCase(k);      // no map file: the key
@@ -279,7 +279,7 @@
       const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); p.setAttribute("class", hits.has(k) ? "hit" : "miss");
       const recs = perRegion.get(k) || 0;
       const t = document.createElementNS(NS, "title");
-      t.textContent = `${shortName(k)}${reg.iso && reg.iso.length ? ` (${reg.iso.join(", ")})` : ""}${recs ? ` · ${window.LGShare.count(recs, "record")} yesterday` : " · no records yesterday"}`;
+      t.textContent = `${shortName(k)}${reg.iso && reg.iso.length ? ` (${reg.iso.join(", ")})` : ""}${recs ? ` · ${window.LGShare.count(recs, "record")} yesterday` : ` · ${window.LGLoader.none(data.awaited, "no records yesterday", "short")}`}`;
       p.append(t); svg.append(p);
       const bb = p.getBBox(), lab = reg.label ? P(reg.label[0], reg.label[1]) : [bb.x + bb.width / 2, bb.y + bb.height / 2];
       labels.push({ x: lab[0], y: lab[1], lines: [shortName(k)], size, prio: (recs ? 1e9 + recs : 0) + bb.width * bb.height });
@@ -532,7 +532,7 @@
     // the live summary line (the choice itself is made in Network names & types, below)
     const box = $("scopeSummary"), go = el("a", null, "Network names & types"); go.href = "#cardNets";
     if (mode === "all") {
-      box.replaceChildren(document.createTextNode(`Whole country: both platforms show everything in the reports (yesterday: ${window.LGShare.count(data.totals.communications, "communication event")}, ${window.LGShare.count(data.totals.services, "services record")}). ` +
+      box.replaceChildren(document.createTextNode(`Whole country: both platforms show everything in the reports (${window.LGLoader.none(data.totals.communications || data.totals.services ? "" : data.awaited, `yesterday: ${window.LGShare.count(data.totals.communications, "communication event")}, ${window.LGShare.count(data.totals.services, "services record")}`, "short")}). ` +
         "To choose networks or address blocks instead, use the Constituent column of "), go, document.createTextNode(", below."));
     } else {
       const k = counts(w);

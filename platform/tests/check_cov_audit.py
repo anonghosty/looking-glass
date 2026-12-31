@@ -991,6 +991,29 @@ try:
         ok(f"{text!r}: the log opens, both checks answer", got == (60, True, True, [30, 30]), got)
     del os.environ["AUDIT_CACHE_ARCHIVES"], os.environ["AUDIT_GAP_DAYS"]
     AV.check, AC.removal_findings = real_check, real_find
+    # ------------------------------------------------------------------ the evidence PDF: a hash is never inside a sentence
+    print("The evidence PDF's SHA-256 values")
+    from reportlab.platypus import paragraph as PARA  # noqa: E402
+    import audit_report as AR  # noqa: E402
+    seal_, tool_, head_ = "a" * 64, "b" * 64, "c" * 64
+    figs = dict.fromkeys(("events", "signins", "failed", "failure_rate", "lockouts", "privileged", "exports", "people", "after_hours"), 0)
+    lines_of_pdf, draw_ = [], PARA.Paragraph.draw
+
+    def spy(self):
+        lines_of_pdf.extend((self.style.fontName, " ".join(ln[1]) if isinstance(ln, tuple) else "".join(w.text for w in ln.words)) for ln in self.blPara.lines)
+        return draw_(self)
+    PARA.Paragraph.draw = spy
+    try:
+        AR.build({"from": "2026-12-01", "to": "2026-12-23", "generated": "now", "by": "t", "kpis": figs, "first": "", "last": "", "checks": [], "accounts": [],
+                  "privileged": [], "totals": {}, "fail_sources": [], "verifier_sha256": tool_, "sealed_at": "2026-12-01 00:00",
+                  "integrity": {"ok": True, "break": None, "damaged": [], "past": [], "entries": 3, "chained": 3, "before_chain": 1, "archives": 0,
+                                "removed_archives": 0, "retention_days": 400, "head": head_, "head_entry": 3,
+                                "seal": {"entries": 1, "sha256": seal_, "state": "intact"}}})
+    finally:
+        PARA.Paragraph.draw = draw_
+    alone = [line.strip() for font, line in lines_of_pdf if font == "Courier"]
+    ok("the seal's and the verifier's SHA-256 each stand whole on a line of their own, the next audit's command on one line (L115c)",
+       seal_ in alone and tool_ in alone and f"python verify_audit_log.py --earlier {head_}@3" in alone, alone)
 finally:
     shutil.rmtree(ROOT, ignore_errors=True)
 

@@ -7,6 +7,8 @@ data (2026-11-26: "nothing goes missing on the whole platform"). Proved by runni
 
   1. audit.js: the top 8 failure sources and exporters say "Top 8 of N" with a button to the log tab that holds every
      one; the recent privileged changes say "the newest 15 of N"; 1 failed sign-in of 43,281 reads "<0.1%", not "0.0 %";
+     what is searched for never stands in a web address; audit-charts.js: its three charts by themselves, as every page that loads it gets them;
+     audit-known.js: of 25 damaged lines 20 are shown, "and 5 more."; who may record one, what is sent, and each answer in words;
   2. kb-settings.js: the infections table says "Showing 400 of 450" instead of stopping without a word; EPSS 0.04%
      reads "<0.1%"; another source's links are all listed, each in full;
   3. kb-services.js: the changes list, a report's products, and the window's Products, Versions (Top 12 of N), Issues
@@ -19,6 +21,11 @@ data (2026-11-26: "nothing goes missing on the whole platform"). Proved by runni
      and the card of the mail server's expired certificate says each of its states, and sends what was typed (7b);
   8. task-monitor.js: a user's share of the server time (a fraction from request_tracker.py) reads "<1%" / ">99%".
 
+  9. password-policy.js: "Saved" of one save is gone while the next one is asked for, in each of its cards.
+  10. net-editor.js: a network without a note or a registry holder.
+Nothing to say is "–" in the tables of 2, 3 and 10, never "-", and in 3 the pieces of an issue's button (KEV, its name, its
+hosts) are parted by a space.
+
 Each page is read from LG_HELD_DIR (<name>.new) when it holds one, else from static/js. Skips (77) without node.
 Run: .venv/bin/python tests/check_page_cut_lists.py"""
 import atexit
@@ -30,6 +37,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+from page_harness import lgdialogs_js
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PF = os.path.dirname(HERE)
@@ -63,6 +72,7 @@ loader_src = open(page("loader.js"), encoding="utf-8").read()
 m = re.search(r"^  // Shares and cut lists.*?^  window\.LGShare = \{.*?^  \};", loader_src, re.M | re.S) \
     or re.search(r"^  window\.LGShare = \{.*?^  \};", loader_src, re.M | re.S)
 LGSHARE = "{\n" + m.group(0) + "\n}" if m else ""
+LGDIALOGS = lgdialogs_js()      # a window's head, show and leave, for the page scripts that ask in one
 
 # a small stand-in for the browser: elements with children, text, attributes, listeners and simple selectors
 SHIM = r"""
@@ -128,13 +138,13 @@ globalThis.document = { body, hidden: false, listeners: {},
   querySelector(sel) { return (qsa[sel] || [])[0] || body.querySelectorAll(sel)[0] || null; },
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
   dispatchEvent(ev) { for (const f of this.listeners[ev.type] || []) f(ev); return true; } };
-globalThis.window = globalThis;
+globalThis.window = globalThis; globalThis.addEventListener = () => {};
 globalThis.location = { pathname: "/page", hash: SC.hash || "", search: "" };
 globalThis.history = { replaceState() {} };
 globalThis.scrollTo = () => {};
 globalThis.setInterval = () => 0; globalThis.clearInterval = () => {};
 globalThis.LGConfirmList = { ask: async () => true, name: async () => null };
-globalThis.LGLoader = { wait: (p) => p, busy() {}, ready() {}, pane: (_p, _t, run) => run(), errorText: (e) => String((e && e.message) || e),
+globalThis.LGLoader = { closeIcon: () => new E("svg"), wait: (p) => p, busy() {}, ready() {}, pane: (_p, _t, run) => run(), errorText: (e) => String((e && e.message) || e), none: (_day, words) => words,
   later: (p, say) => { if (say) p.catch((e) => say(String(e))); } };     // without say: "unhandled" below names the failure
 const fetches = [];
 globalThis.fetch = async (url) => { url = String(url); fetches.push(url);
@@ -156,7 +166,7 @@ const button = (root, re) => find(root, (c) => c.tag === "button" && re.test(c.t
 
 def run(js_file, scenario, steps, pre=""):
     src = open(js_file, encoding="utf-8").read()
-    prog = SHIM + LGSHARE + "\n" + pre + "\n" + src + "\n(async () => { const out = {}; try {\n" + steps + \
+    prog = SHIM + LGSHARE + "\n" + LGDIALOGS + pre + "\n" + src + "\n(async () => { const out = {}; try {\n" + steps + \
         "\n} catch (e) { out.error = String(e && e.stack || e); } out.fetches = fetches; console.log(JSON.stringify(out)); })();"
     r = subprocess.run([node, "-e", prog, json.dumps(scenario)], capture_output=True, text=True, timeout=60)
     try:
@@ -170,7 +180,9 @@ def no_error(label, out):
 
 
 # ---------------------------------------------------------------- 1. audit.js
-print("1. Audit portal (audit.js)")
+print("1. Audit portal (audit.js, audit-charts.js)")
+with open(page("audit-charts.js"), encoding="utf-8") as fh:
+    CHARTS = fh.read()
 ov = {"kpis": {"events": 900, "signins": 43280, "people": 12, "failed": 1, "failure_rate": 0.0, "lockouts": 0, "privileged": 40,
                "exports": 30, "after_hours": 0},
       "checks": [], "integrity": {"ok": True, "entries": 900}, "period": {"from": "2026-10-28", "to": "2026-11-26"},
@@ -187,7 +199,7 @@ out = run(page("audit.js"), sc, """
   await flush(); out.ov = txt($("ovBody")); out.banner = txt($("banner"));
   const b = find($("ovBody"), (c) => c.tag === "button" && /Sign-ins tab/.test(c.textContent))[0];
   out.button = !!b; if (b) { b.click(); await flush(); }
-""")
+""", CHARTS)
 ok("audit: the page runs (no error shown)", not out.get("error") and not out.get("banner"), out.get("error") or out.get("banner"))
 t = out.get("ov", "")
 ok("the failure sources say 'Top 8 of 23 addresses' (the full count beside the top 8)", "Top 8 of 23 addresses" in t, t[-900:])
@@ -203,7 +215,7 @@ for now, card, colour in (({"ok": True, "past": []}, "Unbroken", "good"), ({"ok"
                           ({"ok": False, "break": past, "past": [past]}, "Broken", "bad")):
     out = run(page("audit.js"), dict(sc, routes=[["/api/audit/overview", dict(ov, integrity=dict(now, entries=900))], ["/api/audit/events", events]]), """
   await flush(); out.cards = find($("ovBody"), (c) => /au-kpi( |$)/.test(c.className)).map((c) => [c.className, txt(c)]);
-""")
+""", CHARTS)
     seen = [x for x in out.get("cards") or [] if "Audit log" in x[1]]
     ok(f"the audit log's card: {card} ({colour})" + (", and says that there is a past event" if now["past"] else ""), len(seen) == 1
        and colour in seen[0][0].split() and card in seen[0][1] and ("with a past event" in seen[0][1]) == bool(now["past"]), seen or out.get("error"))
@@ -212,16 +224,92 @@ row = {"t": 1, "event": "x", "label": "A gap", "user": "lg-test-a", "user_label"
 out = run(page("audit.js"), dict(sc, routes=[["/api/audit/overview", ov], ["/api/audit/events", {"rows": [row], "total": 1, "counts": {}}]]), """
   await flush(); $("logTable").append(new E("tbody")); find($("ovBody"), (c) => c.tag === "button" && /Sign-ins tab/.test(c.textContent))[0].click(); await flush();
   out.cells = find($("logTable"), (c) => c.tag === "td").map(txt); out.bold = find($("logTable"), (c) => c.tag === "b").length;
-""")
+""", CHARTS)
 cells = out.get("cells") or [""] * 8
 ok("a name with < and & is shown as typed, never as page code: in the account column and in a gap's sentence",
    cells[2] == odd and cells[-1] == gap + odd and out.get("bold") == 0, out.get("error") or (cells, out.get("bold")))
 ov2 = dict(ov, totals={"fail_sources": 3, "exports_by": 8}, fail_sources=ov["fail_sources"][:3], exports_by=ov["exports_by"][:8])
 ov2["kpis"] = dict(ov["kpis"], privileged=15)
-out = run(page("audit.js"), dict(sc, routes=[["/api/audit/overview", ov2], ["/api/audit/events", events]]), "await flush(); out.ov = txt($('ovBody'));")
+out = run(page("audit.js"), dict(sc, routes=[["/api/audit/overview", ov2], ["/api/audit/events", events]]), "await flush(); out.ov = txt($('ovBody'));", CHARTS)
 ok("...and a list that holds every one says nothing more (3 addresses, 8 of 8 people, 15 of 15 changes)",
    not out.get("error") and "Exports by person" in out.get("ov", "") and "Top " not in out.get("ov", "")
    and "The newest" not in out.get("ov", ""), out.get("error") or out.get("ov", "")[-400:])
+# the search box: often an address, so its text goes in the body, never in a web address (which ends in logs)
+out = run(page("audit.js"), dict(sc, hash="#auth"), """
+  const posted = []; { const plain = globalThis.fetch; globalThis.fetch = (u, o) => {
+    if (o && o.method === "POST") posted.push([String(u).split("?")[0], JSON.parse(o.body), o.headers["X-CSRF-Token"]]); return plain(u, o); }; }
+  LGLoader.download = async (u, o) => { fetches.push(u); posted.push([u.split("?")[0], JSON.parse(o.body), o.headers["X-CSRF-Token"]]); return { ok: false, message: "" }; };
+  const plain = document.querySelector; document.querySelector = (s) => (s === 'meta[name="csrf-token"]' ? { content: "made-up-token" } : plain.call(document, s));
+  await flush(); $("logSearch").value = " 192.0.2.7 "; $("logSearch").dispatchEvent({ type: "input" }); await new Promise((r) => setTimeout(r, 350)); await flush();
+  $("logCsv").click(); await flush(); out.posted = posted;""", CHARTS)
+no_error("audit.js, a search", out)
+ok("...the text searched for goes in the body, for the list and for its CSV, with the form's token; no web address holds it",
+   out.get("posted") == [[p, {"q": "192.0.2.7"}, "made-up-token"] for p in ("/api/audit/events", "/api/audit/export.csv")]
+   and not any("192.0.2" in f or "q=" in f for f in out.get("fetches", ["q="])), out)
+with open(page("audit-known.js"), encoding="utf-8") as fh:
+    KNOWN = CHARTS + "\n" + fh.read()
+evil = '<img src=x onerror=alert(1)> & "Co"'
+damaged = [{"entry": 4 + i, "sha256": f"{i:02d}" * 32, "found": f"2026-11-{i + 1:02d} 03:12 UTC", "known": {"at": "2026-12-01 08:05 UTC", "by": evil, "entry": 90 + 20 * (i == 1)} if i < 2 else None} for i in range(25)]
+verified = {"ok": False, "told": "NOT verified. 25 damaged lines.", "entries": 120, "chained": 120, "archives": 0, "head": "ab" * 32, "signing": {"latest": {"entry": 100, "made": "2026-12-28 02:00 UTC"}, "latest_signed": True}}
+DRAW = """
+  const lines = () => find($("vfBody"), (c) => c.className === "au-dam-line"), record = (li) => button(li, /^Record as known$/);
+  const verify = async (perms) => { document.body.dataset.perms = perms; $("vfRun").click(); await flush(); };
+"""
+known_sc = dict(sc, routes=[["/api/audit/overview", ov], ["/api/audit/events", events], ["/api/audit/verify", dict(verified, damaged_lines=damaged)]])
+out = run(page("audit.js"), known_sc, DRAW + """
+  await flush(); await verify("audit,settings"); out.lines = lines().map(txt); out.may = lines().filter(record).length; out.all = txt($("vfBody")); out.img = find($("vfBody"), (c) => c.tag === "img").length;
+  await verify("audit"); out.auditor = [lines().length, lines().filter(record).length, lines().filter((li) => button(li, /^Copy$/)).length];
+""", KNOWN)
+no_error("audit-known.js", out)
+seen = out.get("lines") or [""]
+ok("25 damaged lines: 20 shown in their order, 'and 5 more.', those nobody recorded first", len(seen) == 20 and "and 5 more." in out.get("all", "") and [re.search(r"Entry (\d+?)Entry", x)[1] for x in seen] == [str(n) for n in range(6, 26)], seen)
+ok("...each with its place, the time of the entry behind it and its SHA-256 shortened", "PlaceEntry 6Entry behind it2026-11-03 03:12 UTCSHA-25602020202…02020202Copy" in seen[0], seen[0])
+ok("an administrator may record each; the auditor sees the same lines, may copy, and has no such button", out.get("may") == 20 and out.get("auditor") == [20, 0, 20], (out.get("may"), out.get("auditor")))
+out = run(page("audit.js"), dict(known_sc, routes=[*known_sc["routes"][:2], ["/api/audit/verify", dict(verified, damaged_lines=damaged[:4])]]), DRAW + """
+  const asked = [], sent = []; let yes = false, answer = null;
+  LGConfirmList.ask = async (o) => { asked.push(o); return yes; };
+  LGLoader.ask = async (u, o) => { sent.push([u, o.method, JSON.parse(o.body)]); return answer; };
+  await flush(); await verify("audit,settings"); out.known = lines().slice(0, 2).map(txt); out.img = find($("vfBody"), (c) => c.tag === "img").length;
+  const li = lines()[2], b = record(li), other = lines()[3], was = txt(other), press = async () => { b.click(); await flush(); return txt(li); };
+  await press(); out.no = [asked.length, sent.length, asked[0].title, asked[0].points.length, asked[0].yes]; yes = true;
+  out.said = []; for (const [status, error] of [[409, "Made up: not that line."], [503, "Made up: nothing was recorded."], [403, "Made up: sign in again."], [502, ""]]) {
+    answer = { r: { ok: false, status }, j: error ? { error } : {} }; out.said.push([await press(), !!record(li), find(li, (c) => c.attrs.role === "alert").length]); }
+  answer = { r: { ok: true, status: 200 }, j: {} }; out.empty = [await press(), !!record(li)];
+  answer = { r: { ok: true, status: 200 }, j: { ok: true, at: 1798553400, by: "Robin Example", checkpoint: null } }; out.done = [await press(), !!record(li)];
+  answer.j.checkpoint = { entry: 121, signed: true }; record(other).click(); await flush(); out.covered = txt(other);
+  out.same = lines()[2] === li && lines()[3] === other && was.includes("Record as known"); out.sent = sent[0]; out.asks = fetches.filter((f) => f.includes("verify")).length;
+""", KNOWN)
+no_error("audit-known.js, a press", out)
+known, said = out.get("known") or ["", ""], out.get("said") or [["", False, 0]] * 4
+ok("a line recorded before: when and by whom, a name with < and & as typed; one that no checkpoint covers yet says so", f"Recorded as known on 2026-12-01 08:05 UTC by {evil}." in known[0] and "next daily" not in known[0]
+   and known[1].endswith("It counts from the next daily checkpoint.") and out.get("img") == 0, known)
+ok("the page asks first, in three points; No sends nothing", out.get("no") == [1, 0, "Record this line as known?", 3, "Record as known"], out.get("no"))
+ok("a refusal is said in the server's words on its own line, once, and the button stays", all(w in x[0] and x[1] and x[2] == 1 for w, x in zip(("Made up: not that line.", "Made up: nothing was recorded.", "Made up: sign in again."), said)), said)
+ok("...an answer without words, or one that does not say it was done, is never taken for done", said[3][1] and "Recorded" not in said[3][0] and (out.get("empty") or ["Recorded", False])[1] and "Recorded" not in out["empty"][0], (said[3], out.get("empty")))
+ok("recorded, but no checkpoint could be made: both are said, and the button is gone", (out.get("done") or [""])[0].endswith("Recorded as known on 2026-12-29 14:10 UTC by Robin Example. It counts from the next daily checkpoint.") and not out["done"][1], out.get("done"))
+ok("...with its signed checkpoint: no such words", out.get("covered", "").endswith("by Robin Example."), out.get("covered"))
+ok("only the place and the SHA-256 are sent, and nothing else is drawn or asked anew", out.get("sent") == ["/api/admin/audit/known", "POST", {k: damaged[2][k] for k in ("entry", "sha256")}] and out.get("same") and out.get("asks") == 1, (out.get("sent"), out.get("same"), out.get("asks")))
+# the charts are one script for every page that shows them (audit-charts.js): what each draws, and no second copy in audit.js
+days = [{"day": "2026-12-01", "ok": 3, "failed": 1, "locked": 0}, {"day": "2026-12-02", "ok": 0, "failed": 0, "locked": 2}]
+drawn = [[1, "au-c-ok", "2026-12-01: 3 signed in, 1 failed, 0 refused while locked"], [1, "au-c-fail", "2026-12-01: 3 signed in, 1 failed, 0 refused while locked"],
+         [1, "au-c-lock", "2026-12-02: 0 signed in, 0 failed, 2 refused while locked"]]
+out = run(page("audit-charts.js"), {}, f"""
+  const C = window.LGAuditCharts, of = (n, tag) => find(n, (c) => c.tag === tag), odd = "<b>made up</b>";
+  out.days = of(C.dayChart({json.dumps(days)}), "rect").map((r) => [r.children.length, r.className, txt(r)]);
+  const hours = C.hourChart([0, 4, ...Array(22).fill(1)], [1, 3]); out.hours = of(hours, "rect").map((r) => r.className); out.one = txt(of(hours, "rect")[2]);
+  const b = C.bars([{{ label: odd, n: 5 }}, {{ label: "b", n: 1 }}], "n", (n) => `${{n}} in all`); out.bars = find(b, (c) => /au-bar-[ln]/.test(c.className)).map(txt); out.bold = of(b, "b").length;
+  out.none = txt(C.bars([], "n")); out.asked = fetches.length;
+""")
+ok("the charts by themselves: the day's parts with their words, the hours in and outside the band", out.get("days") == drawn
+   and out.get("hours") == ["au-work", "au-c-late", "au-c-ok", "au-c-ok"] + ["au-c-late"] * 21 and "01:00" in out.get("one", "") and "4 sign-ins" in out.get("one", ""), out)
+ok("...the bars: each label as text, the number in the words given, an empty list said; nothing is asked of the server",
+   out.get("bars") == ["<b>made up</b>", "5 in all", "b", "1 in all"] and out.get("bold") == 0 and out.get("none") == "None in the period." and out.get("asked") == 0, out)
+with open(page("audit.js"), encoding="utf-8") as fh:
+    audit_js = fh.read()
+ok("...audit.js draws with them and has no copy", "= window.LGAuditCharts" in audit_js and not re.search(r"function (?:bars|dayChart|hourChart)\(|createElementNS", audit_js))
+out = run(page("audit.js"), dict(sc, hash="#auth", routes=[["/api/audit/events", dict(events, suspicious=0)]]), "await flush(); out.banner = txt($('banner'));")
+ok("...on a page from before an update, without them, the other tabs still open", not out.get("error") and not out.get("banner")
+   and any("tab=auth" in f for f in out.get("fetches", [])), out)
 
 # ---------------------------------------------------------------- 2. kb-settings.js
 print("2. Definitions page (kb-settings.js)")
@@ -239,6 +327,7 @@ out = run(page("kb-settings.js"), sc, """
   document.querySelectorAll("[data-iss]")[0].click(); out.iss = txt($("issTable").querySelector("tbody"));
   const d = button(tb, /^Define$/); if (d) { d.click(); await flush(); } out.others = txt($("kbOthers"));
   out.links = find($("kbOthers"), (c) => c.tag === "a").map((a) => a.textContent);
+  out.cells = find(tb.children[0], (c) => c.tag === "td").map(txt);
 """)
 no_error("kb-settings", out)
 ok("450 names: the table draws 400 and says 'Showing 400 of 450: search to narrow the list.'",
@@ -247,6 +336,11 @@ ok("an EPSS of 0.04% reads 'EPSS <0.1%', never 'EPSS 0.0%'", "EPSS <0.1%" in out
    out.get("iss", "")[:300])
 ok("another source's links: all 13 are listed (not the first 8)", len(out.get("links", [])) == 13, out.get("links"))
 ok("...each in full (the long one is not cut at 80 characters)", long_url.replace("https://", "") in out.get("links", []), out.get("links"))
+ok("a name nobody knows anything about: \"–\" for what it is and where it was seen", out.get("cells", []).count("–") >= 2 and "-" not in out.get("cells", ["-"]), out.get("cells"))
+out = run(page("kb-settings.js"), {"routes": [["/api/kb/unresolved", dict(unres, issues=[{"name": "open-example", "hosts": 1, "records": 1}])]]}, """
+  await flush(); out.cells = find($("issTable").querySelector("tbody"), (c) => c.tag === "td").map(txt);
+""")
+ok("...and for an issue without a definition", "–" in out.get("cells", []) and "-" not in out.get("cells", ["-"]), out.get("error") or out.get("cells"))
 
 # ---------------------------------------------------------------- 3. kb-services.js
 print("3. Services reports (kb-services.js)")
@@ -263,16 +357,22 @@ det = {"name": "scan_x", "names": ["scan_x"], "title": "Accessible X", "group": 
        "issues_total": 140, "products": pairs(12, "Product"), "devices": pairs(3, "Device"), "versions": pairs(12, "Version"),
        "ports": pairs(2, "Port"), "tags": pairs(12, "Tag"),
        "totals": {"products": 40, "devices": 3, "versions": 25, "ports": 2, "tags": 12, "issues": 140}}
-sc = {"routes": [["/api/kb/services", lst], ["/api/kb/service?", det]]}
+kev = dict(rep, name="scan_y", names=["scan_y"], title="Accessible Y", issues=[{"name": "CVE-2024-1000", "cve": True, "exploited": True, "hosts": 3}], issues_total=1,
+           infections=[{"name": "family000", "hosts": 2}])
+sc = {"routes": [["/api/kb/services", dict(lst, reports=[rep, kev])], ["/api/kb/service?", det]]}
 out = run(page("kb-services.js"), sc, """
   await flush();
   out.asks = txt($("svcAskList")); out.table = txt($("svcTable"));
+  out.what = find($("svcTable"), (c) => c.cls().includes("svc-def")).map(txt); out.buttons = find($("svcTable"), (c) => c.cls().includes("svc-ip")).map(txt);
   const box = document.createElement("div"); await window.LGServices.overview(box, "scan_x"); await flush();
   out.blocks = Object.fromEntries(find(box, (c) => c.tag === "section").map((s) => [txt(s.children[0]), txt(s)]));
 """)
 no_error("kb-services", out)
 ok("the changes list: 8 shown and 'The newest 8 of 30 changes' said", "The newest 8 of 30 changes" in out.get("asks", ""), out.get("asks", "")[-200:])
 ok("a report's products in the list: 'Top 3 of 14 products'", "Top 3 of 14 products" in out.get("table", ""), out.get("table", "")[:300])
+ok("a report without a definition: \"–\"", len(out.get("what", [])) == 2 and all(x.startswith("–") for x in out["what"]), out.get("what"))
+ok("KEV, the CVE and its number of hosts are parted by a space, and so are an infection and its hosts",
+   [x.strip() for x in out.get("buttons", [])] == ["KEV CVE-2024-1000 3", "family000 2"], out.get("buttons"))
 b = out.get("blocks", {})
 ok("the window's Products: 'Top 12 of 40 products'", "Top 12 of 40 products" in b.get("Products", ""), b.get("Products", "")[:200])
 ok("...Versions: 'Top 12 of 25 versions'", "Top 12 of 25 versions" in b.get("Versions", ""), b.get("Versions", "")[:200])
@@ -322,6 +422,15 @@ ok("1,200 did not pass, the newest 300 sent: 'Reports that did not pass (1,200: 
    "Reports that did not pass (1,200: the newest 300 are listed)" in out.get("t", ""), re.findall(r"Reports that did not pass.{0,50}", out.get("t", "")))
 ok("...the changes at their cap of 100 say they are the newest 100", "the newest 100" in out.get("t", ""),
    re.findall(r"Settings and releases in the period.{0,60}", out.get("t", "")))
+
+GONE = "Quarantined e-mail whose record was removed"
+ok("no quarantine record was removed: the page has no such list", out.get("t") and GONE not in out["t"])
+out = run(page("sender-audit.js"), {"routes": [["/api/audit/sender", dict(sender(10, 10, 0, 0), records_removed=[
+    {"month": "2026-09", "count": 1200}, {"month": "2026-08", "count": 3}])]]},
+          "await window.LGSender.load('from=a'); out.t = txt($('snBody')); out.cells = find($('snBody'), (c) => c.tag === 'td').map(txt);")
+no_error("sender, records removed", out)
+ok("removed quarantine records: the number of each month, and that the period does not cut them",
+   GONE in out.get("t", "") and "whatever the period" in out["t"] and out.get("cells") == ["2026-09", "1,200", "2026-08", "3"], out.get("cells"))
 
 # ---------------------------------------------------------------- 6. connectors-admin.js
 print("6. Connectors (connectors-admin.js)")
@@ -486,6 +595,36 @@ ok("the Users tab's script piece was written in a folder of this run's own (neve
 ok("the Users tab is found and runs", bool(fn("drawUsers")) and not out.get("error"), out.get("error"))
 ok("a share of 1 in 43,281 reads '<1%', nearly all of it '>99%' (never '0%' or '100%')", out.get("shares") == [">99%", "<1%"], out.get("shares"))
 ok("...and the lead names the heavy user with '>99%' of the server's time", "heavy used >99% of the server's time" in out.get("lead", ""), out.get("lead"))
+
+# ---------------------------------------------------------------- 9. password-policy.js
+print("9. Security, a second save (password-policy.js)")
+ASKED = """Object.defineProperty(E.prototype, "previousSibling", { get() { const a = this.parentElement.children; return a[a.indexOf(this) - 1] || null; } });
+let never = false; { const plain = globalThis.fetch; globalThis.fetch = (u, o) => (never && o && o.method === "POST" ? new Promise(() => {}) : plain(u, o)); }
+const field = (card, v) => find($(card), (c) => c.tag === "input" && (c.value === v || c.type === "text"))[0];
+const press = async (card, words) => { button($(card), words).click(); await flush();
+  const f = find(document.body, (c) => c.tag === "form")[0]; if (f) { f.dispatchEvent({ type: "submit", preventDefault() {} }); await flush(); } };
+"""
+sc = {"routes": [["/api/password-policy", {"enabled": True, "since": "2026-12-01", "days": 90, "min": 30, "max": 365, "due": 0, "accounts": 3}],
+                 ["/api/admin/signin-check", {"mode": "code", "source": "settings", "words": {"passkey": "A passkey", "code": "A code"}, "may_passkey": True, "minimum": 2}],
+                 ["/api/admin/signin-name", {"name": "", "max": 60}]]}
+for card, words, first, pick in (("ppBody", "^Save the policy$", "Saved.", ""), ("ppBody", "^Require every account", "Done:", ""),
+                                 ("scBody", "^Save the sign-in check$", "Saved:", "field('scBody', 'passkey').checked = true;"),
+                                 ("snBody", "^Save the sign-in page name$", "Saved:", "field('snBody').value = 'Example';")):
+    out = run(page("password-policy.js"), sc, f"""
+  await flush(); const said = () => txt(find($("{card}"), (c) => c.cls().includes("wk-msg"))[0]);
+  {pick} await press("{card}", /{words}/); out.first = said();
+  never = true; {pick} await press("{card}", /{words}/); out.second = said();
+""", pre=ASKED)
+    ok(f"{words[1:].rstrip('$')}: its answer is gone while the next one is asked for", out.get("first", "").startswith(first) and out.get("second") == "", out)
+
+# ---------------------------------------------------------------- 10. net-editor.js
+print("10. Networks, nothing known (net-editor.js)")
+net = {"networks": [{"asn": "64500", "name": "Example", "type": "isp", "reviewed": False}], "types": [{"key": "isp", "label": "Provider", "builtin": True}]}
+for where, readonly, want in (("Settings: no note and no holder", "1", 2), ("Definitions: no holder", "", 1)):
+    out = run(page("net-editor.js"), {"routes": [["/api/networks", net]], "ids": {"cardNets": {"dataset": {"readonly": readonly}}}}, """
+  await flush(); out.cells = find($("netEdTable").querySelector("tbody"), (c) => c.tag === "td").map(txt);
+""", pre='{ const head = new E("thead"); head.append(new E("tr")); $("netEdTable").append(head, new E("tbody")); }')
+    ok(f'{where}: "–", never "-"', out.get("cells", []).count("–") == want and "-" not in out["cells"], out.get("error") or out.get("cells"))
 
 print()
 print(f"{passed}/{passed + failed} checks passed" + (f"; {failed} FAILED" if failed else ""))

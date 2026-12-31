@@ -68,7 +68,7 @@ done
 # the pipeline's own database tests: a skipped part, or no pipeline found to run them in, is a failure too (WE DO NOT
 # SKIP; audit 2026-11-27: both passed with exit 0). They get this run's account too: the
 # server as the throwaway (LG_THROWAWAY_MONGO; their port rule still refuses 27017, and the installation's own port for
-# any account but a one-run one) and each its own slot of the account's lg_tw_<run>_<n> databases (8; slots 5 and 6)
+# any account but a one-run one) and each its own slot of the account's lg_tw_<run>_<n> databases (8; slots 5 to 7)
 DB=""; for d in ../database ../shadowserver; do [[ -f "$d/tests/test_report_names.py" ]] && [[ -x "$d/.venv/bin/python" ]] && DB=$d && break; done
 if [[ -z "$DB" ]]; then
   printf '%-45s %s\n' "pipeline: tests/test_report_names.py" "FAILED (not run: no ../database or ../shadowserver with tests/ and .venv)"; fail=1
@@ -78,12 +78,13 @@ else
   if [[ $rc = 0 ]] && ! echo "$out" | grep -q skipped; then echo passed; RES+=("pipeline:tests/test_report_names.py=passed")
   elif [[ $rc = 0 ]] || [[ $rc = 77 ]]; then echo "FAILED (some tests skipped):"; echo "$out" | grep -i skip | head -3; fail=1; RES+=("pipeline:tests/test_report_names.py=failed")
   else echo "FAILED ($rc)"; echo "$out" | tail -5; fail=1; RES+=("pipeline:tests/test_report_names.py=failed"); fi
-  if [[ -f "$DB/tests/test_quarterly_purge.py" ]]; then
-    printf '%-45s ' "pipeline: tests/test_quarterly_purge.py"; out=$(cd "$DB" && LG_THROWAWAY_MONGO="$MONGO_HOST:$MONGO_PORT" LG_THROWAWAY_SLOT=$slot .venv/bin/python tests/test_quarterly_purge.py </dev/null 2>&1); rc=$?; slot=$((slot + 1))
-    if [[ $rc = 0 ]] && ! echo "$out" | grep -q SKIPPED; then echo passed; RES+=("pipeline:tests/test_quarterly_purge.py=passed")
-    elif [[ $rc = 0 ]] || [[ $rc = 77 ]]; then echo "FAILED (the database part was skipped)"; fail=1; RES+=("pipeline:tests/test_quarterly_purge.py=failed")
-    else echo "FAILED ($rc)"; echo "$out" | tail -5; fail=1; RES+=("pipeline:tests/test_quarterly_purge.py=failed"); fi
-  fi
+  for t in tests/test_quarterly_purge.py tests/test_special_copies.py; do
+    [[ -f "$DB/$t" ]] || continue
+    printf '%-45s ' "pipeline: $t"; out=$(cd "$DB" && LG_THROWAWAY_MONGO="$MONGO_HOST:$MONGO_PORT" LG_THROWAWAY_SLOT=$slot .venv/bin/python "$t" </dev/null 2>&1); rc=$?; slot=$((slot + 1))
+    if [[ $rc = 0 ]] && ! echo "$out" | grep -qi skipped; then echo passed; RES+=("pipeline:$t=passed")
+    elif [[ $rc = 0 ]] || [[ $rc = 77 ]]; then echo "FAILED (the database part was skipped)"; fail=1; RES+=("pipeline:$t=failed")
+    else echo "FAILED ($rc)"; echo "$out" | tail -5; fail=1; RES+=("pipeline:$t=failed"); fi
+  done
 fi
 # the result, for the maintainer's publish step (team lead, 2026-12-01): which tests passed, on which code
 if [[ -n "$FP" ]]; then

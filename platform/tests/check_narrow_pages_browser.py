@@ -57,7 +57,7 @@ ORIGIN, WIDTHS, GROUPS = "http://pages.test", (360, 390, 768, 1024), 6
 WIDE = {w: ("broken", "split", "over", "sight") for w in (1280, 1440)}      # two more widths, for these rows only
 TILE_WIDTHS = (360, 390, 768, 1440, 1920)
 DETAIL_WIDTHS = (360, 390, 768, 1280)
-KEPT_WIDTHS = {"Users": (360, 390, 700, 768, 1024, 1280), "Locked sign-ins": (360, 390, 1280)}
+KEPT_WIDTHS = {("admin.html", "Users"): (360, 390, 700, 768, 1024, 1280), ("activity.html", "Access locks"): (360, 390, 1280)}
 with open(os.path.join(PLAT, "audit_portal.py"), encoding="utf-8") as _fh:
     LOG_TABS = re.findall(r'\("\w+", "([^"]+)"\)', re.search(r"^TABS = \[(.*?)\]", _fh.read(), re.M | re.S)[1])      # the audit portal's tabs that show the log
 KINDS = {"wide": "nothing wider than the window", "broken": "no word in a table broken into pieces", "split": "no date, time, CVE or advisory number, or address of a table on two lines", "over": "no words or label of a table over the cell beside them", "button": "every button inside its card", "sight": "no button of a table further out of sight than with the wrapping before", "empty": "no empty coloured tile"}
@@ -66,12 +66,13 @@ KINDS = {"wide": "nothing wider than the window", "broken": "no word in a table 
 TABLES_EMPTY = {
     **dict.fromkeys(("op-hosts", "hosts pt-combo-table", "hosts drill-table pt-list"), "an organisational pattern, opened: its window and its hosts"),
     "hosts av-ips": "an advisory's devices", "cb-table": "the busiest devices of a combination",
+    "hosts lga-yes": "LG Activity's own: check_activity_page_browser.py and check_activity_profile_browser.py fill and measure it",
 }
 TYPES = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".json": "application/json"}
 CARD = [".i-kpi[data-metric=share]", ".i-kpi[data-metric=hosts]"]      # the lists behind two figures of an analysis card
 OPENS = {"index.html": [".kpi[role=button], .kpi.click", *CARD], "services.html": [".kpi[data-open=total]", *CARD], "unusual.html": [".pt-actions button"], "intelligence.html": [".it-acts button"],
          "settings.html": ["[data-st-tab=monitor]", "[data-tm=processes]", "[data-tm=users]"], "findings.html": [".bh-block .lg-btn"],
-         "audit.html": ["[data-tab=visitors]", "#visTable .au-cut-go"], "definitions.html": ["#svcTable .dz-act .primary", ".ig-rail [data-i='-2']", ".ig-rail [data-i='-3']"]}
+         "incident.html": ["#incGo", "#incq-data", "#incPanel .inc-fold"], "activity.html": ["[data-tab=locked]", "#visTable .au-cut-go"], "definitions.html": ["#svcTable .dz-act .primary", ".ig-rail [data-i='-2']", ".ig-rail [data-i='-3']"]}
 ROLES = {"index.html", "services.html", "intelligence.html"}           # measured for the analyst and the external role too
 fails, checks = [], 0
 unloaded = []                     # the fonts a page of at_widths() did not get
@@ -88,7 +89,7 @@ MEASURE = r"""window.lgNarrow = () => { const W = innerWidth, out = { wide: [], 
   // 0. how many rows of data each table holds; the one cell that says "none" is no row
   for (const t of all.filter((e) => e.matches("table"))) out.tables[t.id || t.className.trim()] = [...t.rows].filter((x) => x.querySelectorAll(":scope > td:not([colspan])").length > 1 && shown(x)).length;
   // 1. the page and an analysis card's body scroll up and down only
-  for (const s of [document.documentElement, ...document.querySelectorAll(".i-body, .m-body")]) if (s.scrollWidth > s.clientWidth + 1 && s.clientWidth) {
+  for (const s of [document.documentElement, ...document.querySelectorAll(".i-body, .m-body, .pop-body")]) if (s.scrollWidth > s.clientWidth + 1 && s.clientWidth) {
     const edge = s === document.documentElement ? W : box(s).right, kept = (e) => { for (let p = e.parentElement; p && p !== s && p !== document.body; p = p.parentElement) if (/auto|scroll|hidden|clip/.test(css(p).overflowX)) return true; };
     out.wide.push(`${own(s)} ${s.scrollWidth} px: ` + all.filter((e) => s.contains(e) && box(e).right > edge + 1 && !kept(e) && css(e).position !== "fixed").slice(-3).map((e) => `${name(e)} to ${Math.round(box(e).right)}`).join("; ")); }
   // 2. the plain words, names, figures and addresses of a cell; a longer run without a space is a code
@@ -121,7 +122,7 @@ MEASURE = r"""window.lgNarrow = () => { const W = innerWidth, out = { wide: [], 
   const drawn = (e) => { const s = css(e); return !clear(s.backgroundColor) || s.backgroundImage !== "none" || (parseFloat(s.borderRightWidth) > 0 && s.borderRightStyle !== "none"); };
   for (const b of all.filter((e) => e.matches("button, a[class], summary, [role=button], input, select, textarea"))) { const q = box(b); if (!q.width) continue;
     let card = b.parentElement, rolls = false; for (; card && card !== document.body; card = card.parentElement) {
-      if (/auto|scroll/.test(css(card).overflowX) && !card.matches(".i-body, .m-body") && card.scrollWidth > card.clientWidth) rolls = true; if (!card.matches("tr, td, th, thead, tbody") && drawn(card)) break; }
+      if (/auto|scroll/.test(css(card).overflowX) && !card.matches(".i-body, .m-body, .pop-body") && card.scrollWidth > card.clientWidth) rolls = true; if (!card.matches("tr, td, th, thead, tbody") && drawn(card)) break; }
     if (card && card !== document.body && !rolls) { const c = box(card); if (q.right > c.right + 1 || q.left < c.left - 1) out.button.push(`${name(b)} "${b.textContent.trim().slice(0, 30)}" ${Math.round(q.left)}..${Math.round(q.right)}, card ..${Math.round(c.right)}`); }
     if (b.matches("button, a.pill-btn, a.lg-btn, summary")) { r.selectNodeContents(b); for (const x of r.getClientRects()) if (x.width > 1 && !b.querySelector("svg, .lgs-chev") && (x.right > q.right + 1.5 || x.left < q.left - 1.5)) { out.button.push(`words past ${name(b)} "${b.textContent.trim().slice(0, 30)}"`); break; } } }
   // 4. tiles a hairline apart on a coloured ground: the last one, or the colour it runs on with, ends the row
@@ -199,8 +200,8 @@ REACH = (*(("definitions.html", "", f"#{t} .dz-act button", w, 0) for t in ("svc
          ("definitions.html", "", "#netEdTable .dz-act button", 1024, 0), ("unusual.html", "Looking Glass asks", "#patAsks .op-openbtn", 1024, 0),
          ("unusual.html", "Known patterns", "#patKnown .op-openbtn", 1024, 0), ("unusual.html", "Organisational patterns", "#patTable .op-openbtn", 768, 0), ("unusual.html", "Abnormal issue counts", "#patShared .op-openbtn", 1024, 0),
          ("unusual.html", "Abnormal issue counts", "#patShared .op-openbtn", 1440, 0), ("account.html", "", "#pkList table button", 390, 0),
-         *(("admin.html", "Locked sign-ins", f"#{t} button", w, 0) for t in ("triedTable", "decoyTable", "visLockTable", "excTable") for w in (360, 768, 1280)),
-         *(("admin.html", tab, f"#{t} button", w, 0) for tab, t in (("Users", "invTable"), ("Locked sign-ins", "locksTable")) for w in (360, 390, 700)))
+         *(("activity.html", "Access locks", f"#{t} .pill-btn", w, 0) for t in ("triedTable", "decoyTable", "visLockTable", "excTable") for w in (360, 768, 1280)),
+         *((page, tab, f"#{t} .pill-btn", w, 0) for page, tab, t in (("admin.html", "Users", "invTable"), ("activity.html", "Access locks", "locksTable")) for w in (360, 390, 700)))
 # how neighbours stand to each other: what is wrong, one line each, None where the page did not show the thing. What needs its own data (the bell, the quarterly report, a checksum) is a made-up piece of the page, drawn with the page's own style
 BOX = "const all = (s) => [...document.querySelectorAll(s)].filter((e) => e.checkVisibility()), box = (e) => e.getBoundingClientRect(), wrong = [];"
 ROLE_FREE = f"""() => {{ {BOX} const rows = all("#usersTable tbody tr"); if (!rows.length) return null; for (const tr of rows) {{ const role = tr.querySelector(".adm-role :is(select, button)"), last = tr.lastElementChild;
@@ -259,6 +260,12 @@ TIMES = f"""() => {{ {BOX} const cells = all(".au-card.wide td:first-child"); if
 WORDS = f"""() => {{ {BOX} const names = all(".mg-legend span"); if (!names.length) return null; const r = document.createRange();
   for (const e of names) for (const w of e.textContent.matchAll(/[^\\s/]+/g)) {{ if (w[0].length > 20) continue; r.setStart(e.firstChild, w.index); r.setEnd(e.firstChild, w.index + w[0].length); if (r.getClientRects().length > 1) wrong.push(w[0]); }}
   for (const g of all(".mg-donut")) if (g.scrollWidth > g.clientWidth + 1) wrong.push(`#${{g.id}} ${{g.scrollWidth - g.clientWidth}} px too wide`); return wrong; }}"""
+# the wheel (reduced motion: at once), a key and the three buttons move the map of the regions, the page stays where it is
+MAP_MOVES = f"""() => {{ {BOX} const svg = all("#chMap")[0]; if (!svg?.querySelector(".rg")) return null; const at = () => svg.querySelector("g > g").getAttribute("transform"), top = scrollY, first = at(), b = box(svg), tools = all(".rm-btn");
+  const changes = (what, go) => {{ const was = at(); go(); if (at() === was) wrong.push(`${{what}} does nothing`); if (scrollY !== top) wrong.push(`${{what}} moves the page`); }}, reset = () => {{ tools[2].click(); if (at() !== first) wrong.push("not as before after Reset"); }};
+  if (tools.length !== 3) return ["not three buttons"]; for (const t of tools) if (box(t).right > box(svg.closest(".mg-mapwrap")).right + 1 || box(t).top < b.top - 1) wrong.push(`${{t.title}} stands outside the map`);
+  changes("the wheel", () => svg.dispatchEvent(new WheelEvent("wheel", {{ deltaY: -240, clientX: b.left + b.width / 3, clientY: b.top + b.height / 3, bubbles: true, cancelable: true }})));
+  changes("an arrow key", () => svg.dispatchEvent(new KeyboardEvent("keydown", {{ key: "ArrowLeft", bubbles: true, cancelable: true }}))); reset(); changes("the plus button", () => tools[0].click()); changes("the minus button", () => tools[1].click()); reset(); return wrong; }}"""
 DAYS = f"""() => {{ {BOX} const said = all(".bh-facts, #mgTook, #logSince").filter((e) => /\\d{{4}}-\\d\\d-\\d\\d/.test(e.textContent)); if (!said.length) return null; const r = document.createRange();
   for (const e of said) {{ const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (texts.nextNode()) for (const m of texts.currentNode.data.matchAll(/\\d{{4}}-\\d\\d-\\d\\d/g)) {{
     r.setStart(texts.currentNode, m.index); r.setEnd(texts.currentNode, m.index + 10); if (r.getClientRects().length > 1) wrong.push(m[0]); }} }} return wrong; }}"""
@@ -287,7 +294,7 @@ PICKS = f"""() => {{ {BOX} const picks = all("#cardNets .nb-cell .lgs"); if (!pi
 # a table whose rows are cards up to some width: every column its table has, each value beside its column's title (a name and the buttons under it), one
 # line per column, what presses in the frame, nothing hidden sideways, the roles written out, the titles that sort in view. A pixel wider its cells are a table's, without titles
 def carded(table, most):
-    return f"""() => {{ {BOX} const t = document.getElementById("{table}"), f = t?.closest(".table-wrap"), rows = [...t?.tBodies[0].rows || []].filter((x) => x.checkVisibility() && x.cells.length > 1); if (!rows.length) return null;
+    return f"""() => {{ {BOX} const t = document.querySelector("#{table}, .{table}"), f = t?.closest(".table-wrap"), rows = [...t?.tBodies[0].rows || []].filter((x) => x.checkVisibility() && x.cells.length > 1); if (!rows.length) return null;
   if (innerWidth > {most}) {{ if (getComputedStyle(t).display !== "table" || rows.some((x) => getComputedStyle(x.cells[0]).display !== "table-cell" || [...x.cells].slice(0, -1).some((c) => getComputedStyle(c, "::before").content !== "none"))) wrong.push("no table any more"); return wrong; }}
   const left = box(f).left + f.clientLeft, end = left + f.clientWidth, r = document.createRange(), heads = [...t.tHead.rows[0].cells].filter((h) => !h.hidden), out = (e) => box(e).left < left - 1 || box(e).right > end + 1;
   if (f.scrollWidth > f.clientWidth + 1) wrong.push(`${{f.scrollWidth - f.clientWidth}} px hidden sideways`);
@@ -296,17 +303,29 @@ def carded(table, most):
   const sorts = [...t.querySelectorAll("th[data-sort]")].map(box); if (sorts.some((s) => !sorts.some((q) => Math.abs(q.top - s.top) < 2 && q.right > end - 2))) wrong.push("a line of the titles that sort ends before the frame does");
   for (const [e, role] of [[t, "table"], [t.tHead, "rowgroup"], [t.tBodies[0], "rowgroup"], [rows[0], "row"], [heads[0], "columnheader"], [rows[0].cells[0], "cell"]]) if (e.getAttribute("role") !== role) wrong.push(`no role ${{role}}`);
   for (const row of rows) {{ const cells = [...row.cells].filter((c) => !c.hidden); if (new Set(cells.map((c) => getComputedStyle(c).backgroundColor)).size > 1 || (getComputedStyle(row).backgroundColor === "rgba(0, 0, 0, 0)") === row.matches(".adm-alert")) wrong.push("the row's colour is not the whole card's"); let under = box(row).top; if (cells.length !== heads.length) wrong.push(`${{cells.length}} cells, ${{heads.length}} titles`);
-    cells.forEach((c, i) => {{ const title = heads[i]?.textContent.trim();
-      if (!c.checkVisibility()) {{ if (title || c.childNodes.length) wrong.push(`${{title}}: its cell is not shown`); return; }} const said = getComputedStyle(c, "::before"), at = box(c); if (at.top < under - 1) wrong.push(`${{title}}: not on its own line`); under = at.bottom;
-      if (!title) return; if (said.content.split('"')[1] !== title) {{ wrong.push(`${{title}}: its title is not shown`); return; }}
+    cells.forEach((c, i) => {{ const title = heads[i]?.dataset.label || heads[i]?.textContent.trim();
+      if (!c.checkVisibility()) {{ if (title || c.childNodes.length) wrong.push(`${{title}}: its cell is not shown`); return; }} const said = getComputedStyle(c, "::before"), at = box(c);
+      if (c.matches(".avl-tick")) {{ const card = box(row), tick = box(c.querySelector("input")), middle = (tick.top + tick.bottom) / 2, next = box(cells[i + 1]);      // no line of its own: a strip at the left of the card, its box beside the first line
+        if (at.left < card.left - 1 || at.top < card.top - 1 || at.bottom > card.bottom + 1) wrong.push("a tick box outside its own card"); if (middle < next.top || middle > next.bottom) wrong.push("a tick box not beside the first line of its card");
+        if (cells.some((o) => o !== c && o.checkVisibility() && box(o).left < at.right - 1)) wrong.push("a value under the tick box"); return; }}
+      if (at.top < under - 1) wrong.push(`${{title}}: not on its own line`); under = at.bottom;
+      if (!title && c.matches(".op-tick")) wrong.push("a tick box without a title"); if (!title) return; if (said.content.split('"')[1] !== title) {{ wrong.push(`${{title}}: its title is not shown`); return; }}
       r.selectNodeContents(c); const first = [...r.getClientRects()].find((q) => q.width > 0); if (!first || c.matches(".dz-act, .dz-name")) return;
       if (first.left < at.left + 10 + parseFloat(said.width) || first.top > at.top + 40) wrong.push(`${{title}}: its value is not beside it`); }}); }}
   return [...new Set(wrong)].slice(0, 12); }}"""
 
 
+# the tick box of a card: what carded() says of each fault, and a style that makes it; the page is looked at with it and again without it
+TICK_FAULTS = {"a tick box outside its own card": "#visLockTable tbody .avl-tick { left: -20px !important; }",
+               "a tick box not beside the first line of its card": "#visLockTable tbody .avl-tick { top: 44px !important; }",
+               "a value under the tick box": "#visLockTable tbody tr { padding-left: 0 !important; }"}
+PLANTED = f"""(styles) => {{ const look = {carded("visLockTable", 1000)}, sheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  return styles.map((css) => {{ sheet.replaceSync(css); const said = look(); sheet.replaceSync(""); return [said, look()]; }}); }}"""
+
+
 # the people's tables on a phone, the audit and the settings' tables on a tablet too (row-cards.js)
-CARDED = (("admin.html", "Users", "usersTable", 700), *(("admin.html", "Locked sign-ins", t, 700) for t in ("locksTable", "triedTable", "decoyTable", "visLockTable", "excTable")), *(("audit.html", tab, "logTable", 900) for tab in LOG_TABS), *(("audit.html", "Visitors", t, 900) for t in ("visTable", "visMemTable", "visExcTable")),
-          *(("definitions.html", "", t, 1024) for t in ("sevTable", "infTable", "issTable", "svcTable", "netEdTable")), ("settings.html", "General", "netEdTable", 1024),
+CARDED = (("admin.html", "Users", "usersTable", 700), *(("activity.html", "Access locks", t, 700) for t in ("locksTable", "triedTable", "decoyTable", "excTable")), ("activity.html", "Access locks", "visLockTable", 1000), *(("audit.html", tab, "logTable", 900) for tab in LOG_TABS), *(("activity.html", "Access locks", t, 900) for t in ("visTable", "visMemTable", "visExcTable")),
+          *(("definitions.html", "", t, 1024) for t in ("sevTable", "infTable", "issTable", "svcTable", "netEdTable")), ("settings.html", "General", "netEdTable", 1024), ("security.html", "", "ci-table", 1024),
           *(("unusual.html", tab, t, 1024) for tab, t in (("Looking Glass asks", "patAsks"), ("Known patterns", "patKnown"), ("Organisational patterns", "patTable"), ("Abnormal issue counts", "patShared"))))
 ASK_ONE = "() => document.querySelector('#visTable .au-cut-go')?.click()"      # the first address's requests below the list
 AS_TEXT = f"""() => {{ {BOX} const t = document.getElementById("visAskedTable"), rows = [...t.tBodies[0].rows].filter((x) => x.checkVisibility()); if (!rows.length) return null;
@@ -328,20 +347,20 @@ CHOICES = f"""() => {{ {BOX} const picks = all(".cn-scope :is(.cn-radio, .cn-che
 ASK_LAST = "() => [...document.querySelectorAll('#visTable .au-cut-go')].at(-1)?.click()"      # the long IPv6 address
 HEADED = f"""() => {{ {BOX} const e = document.getElementById("visAskedTitle"); if (!e.textContent.includes("2001:db8:")) return null;
   if (e.scrollWidth > e.clientWidth + 1) wrong.push(`${{e.scrollWidth - e.clientWidth}} px past its box`); return wrong; }}"""
-LOOKS = (("Visitors, one address: up to 900 px a row is a card, each value beside its title; a pixel wider a table", "audit.html", "Visitors", (360, 390, 700, 768, 900, 901), carded("visAskedTable", 900), ASK_ONE),
-         ("Visitors, one address: what a stranger sent stands as text", "audit.html", "Visitors", (390, 1280), AS_TEXT, ASK_ONE),
+LOOKS = (("Visitors, one address: up to 900 px a row is a card, each value beside its title; a pixel wider a table", "activity.html", "Access locks", (360, 390, 700, 768, 900, 901), carded("visAskedTable", 900), ASK_ONE),
+         ("Visitors, one address: what a stranger sent stands as text", "activity.html", "Access locks", (390, 1280), AS_TEXT, ASK_ONE),
          ("Authentication: the day in the note beside the count on one line", "audit.html", "Authentication", (360, 390, 768, 1280), DAYS, ""),
          ("Authentication: an entry without a detail shows a dash, no empty cell", "audit.html", "Authentication", (390, 1280), no_blank("#logTable tbody td"), ""),
          ("Abnormal issue counts: an address not kept as a finding shows a dash for its days", "unusual.html", "Abnormal issue counts", (390, 768, 1280), no_blank("#patShared tbody td.num"), ""),
          ("the log: the path a confirmation was for breaks after a slash only", "audit.html", "Accounts and access", (360, 390), ends_at("#logTable tbody td:nth-child(4)", "/api/", "[/]"), ""),
          ("What a connector receives: each circle or box on one line with its first word", "settings.html", "Connectors", (360, 390, 768, 1280), CHOICES, RECEIVES),
-         ("Visitors, a long IPv6 address opened: its heading stays in its box", "audit.html", "Visitors", (360, 390, 1280), HEADED, ASK_LAST),
-         ("Visitors, one address: a path on two lines breaks at its own signs", "audit.html", "Visitors", (360, 390), ends_at("#visAskedTable tbody td:nth-child(3)", "/vendor/", "[/-]"), ASK_ONE), *((f"{', '.join(filter(None, (tab, t)))}: up to {most} px a row is a card with every column of the table, each value beside its title, each button in view; a pixel wider a table", template, tab,
+         ("Visitors, a long IPv6 address opened: its heading stays in its box", "activity.html", "Access locks", (360, 390, 1280), HEADED, ASK_LAST),
+         ("Visitors, one address: a path on two lines breaks at its own signs", "activity.html", "Access locks", (360, 390), ends_at("#visAskedTable tbody td:nth-child(3)", "/vendor/", "[/-]"), ASK_ONE), *((f"{', '.join(filter(None, (tab, t)))}: up to {most} px a row is a card with every column of the table, each value beside its title, each button in view; a pixel wider a table", template, tab,
             (*(w for w in (360, 390, 700, 768, 900, 1024) if w <= most), most + 1), carded(t, most), "") for template, tab, t, most in CARDED),
          ("Users: a mail address breaks after @ or a dot only", "admin.html", "Users", (360, 390), MAILS, ""),
          ("Network names & types: the Constituent choice keeps its room", "settings.html", "General", (360, 390, 768, 1280), PICKS, ""),
          ("Settings, Workers, the Sender check's days: \"E-mails\" on one line", "settings.html", "Workers", (360, 390), MAIL_HEAD, ""),
-         ("Visitors: an IPv6 address breaks after a colon only", "audit.html", "Visitors", (360, 390, 1280), CAME, ""),
+         ("Visitors: an IPv6 address breaks after a colon only", "activity.html", "Access locks", (360, 390, 1280), CAME, ""),
          ("the decoded beacons: an IPv6 address breaks after a colon only", "findings.html", "", (360, 390), FROM, "() => [...document.querySelectorAll('.bh-block .lg-btn')].find((b) => b.checkVisibility())?.click()"),
          ("Users: the role beside the kept buttons, not under them", "admin.html", "Users", (768,), ROLE_FREE, ""),
          ("the map's event list: titles and rows inside it, a port on one line", "index.html", "", (1280, 1440, 1600, 1920), STREAM, ""),
@@ -356,6 +375,7 @@ LOOKS = (("Visitors, one address: up to 900 px a row is a card, each value besid
          ("Your account: a passkey's name, both dates and its buttons in view, clear of each other, nothing hidden sideways", "account.html", "", (360, 390, 1280), PASSKEYS, ""),
          ("the newest privileged changes: a time under its date on a phone, beside it else", "audit.html", "Overview", (360, 390, 1280), TIMES, ""),
          ("the Executive's rings: every word of up to 20 letters whole, nothing wider than its card", "management.html", "", (360, 390, 768, 1024, 1280, 1440), WORDS, ""),
+         ("the Executive's map of the regions zooms and moves, the page does not", "management.html", "", (360, 390, 768, 1280), MAP_MOVES, ""),
          ("the day in the last line on one line", "management.html", "", (360, 390, 768, 1024, 1280, 1440), DAYS, ""),
          ("the decoded beacons: the day in their sentence on one line", "findings.html", "", (360, 390), DAYS, "() => [...document.querySelectorAll('.bh-block .lg-btn')].find((b) => b.checkVisibility())?.click()"),
          ("Settings, Workers, the Sender check's days: every heading in view", "settings.html", "Workers", (360, 390), WEEK, ""),
@@ -386,11 +406,11 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:600]}]" if not cond and info != "" else ""), flush=True)
 
 
-def app_pages():
+def app_pages(roles="admin,analyst,external"):
     """What page_render.py makes of every page with the platform's own Python."""
     with tempfile.TemporaryDirectory(prefix="lg-narrow-pages-") as tmp:
         out = os.path.join(tmp, "pages.json")
-        r = subprocess.run([PLATFORM_PY, "-B", os.path.join(HERE, "page_render.py"), out, "admin,analyst,external"], capture_output=True, text=True, timeout=300)
+        r = subprocess.run([PLATFORM_PY, "-B", os.path.join(HERE, "page_render.py"), out, roles], capture_output=True, text=True, timeout=300)
         if r.returncode or not os.path.exists(out):
             ok("the app gives its pages to the check", False, f"exit {r.returncode}: {r.stderr[-300:]}")
             return {"pages": [], "answers": {}}
@@ -515,9 +535,9 @@ async def at_widths(browser, give, path, tab, widths, script, value=None, act=""
     return said
 
 
-# the refresh Administration makes every 30 seconds, kept so that it can be run at once; its tables; what makes each of them "in use" (admin.js inUse)
+# the refresh Administration makes every 30 seconds, kept so that it can be run at once; its table; what makes it "in use" (admin.js inUse)
 REFRESH = "(() => { const real = window.setInterval; window.lgRefresh = []; window.setInterval = (f, ms, ...more) => { if (ms === 30000) window.lgRefresh.push(f); return real(f, ms, ...more); }; })()"
-IN_USE = (("Users", "usersTable"), ("Locked sign-ins", "locksTable"), ("Locked sign-ins", "triedTable"), ("Locked sign-ins", "decoyTable"), ("Locked sign-ins", "visLockTable"), ("Locked sign-ins", "excTable"))
+IN_USE = (("Users", "usersTable"),)
 USES = {"the keyboard": lambda b: b.focus(), "the pointer": lambda b: b.hover(), "a request": lambda b: b.evaluate("(e) => { e.disabled = true; }"), "nothing": lambda b: b.evaluate("() => {}")}
 
 
@@ -621,7 +641,7 @@ async def main():
         details = {tab: await at_widths(browser, give, audit, tab, DETAIL_WIDTHS, DETAIL) for tab in ("Overview", "Authentication")}
         starts = await at_widths(browser, give, audit, "Overview", (390, 1280), STARTS)
         cards = await at_widths(browser, give, own.get("management.html", "/faults"), "", (390, 1280, 1440), CARDS)
-        kept = {tab: await at_widths(browser, give, own.get("admin.html", "/faults"), tab, widths, KEPT) for tab, widths in KEPT_WIDTHS.items()}
+        kept = {tab: await at_widths(browser, give, own.get(page, "/faults"), tab, widths, KEPT) for (page, tab), widths in KEPT_WIDTHS.items()}
 
         async def place(template, tab, w, box, act):
             async with turn:
@@ -629,7 +649,8 @@ async def main():
         places = await asyncio.gather(*(place(*p[1:]) for p in PLACES))
         reach = [(await at_widths(browser, give, own.get(t, "/faults"), tab, (w,), HIDDEN, box))[w] for t, tab, box, w, _most in REACH]
         looks = [await at_widths(browser, give, own.get(t, "/faults"), tab, widths, script, None, act) for _says, t, tab, widths, script, act in LOOKS]
-        foot = await place("management.html", "", 360, ".mg-base-cell", UNWRAP)
+        foot, planted = await asyncio.gather(place("management.html", "", 360, ".mg-base-cell", UNWRAP),
+                                             at_widths(browser, give, own.get("activity.html", "/faults"), "Access locks", (390,), PLANTED, [*TICK_FAULTS.values()]))
         used = await in_use(browser, give, own.get("admin.html", "/faults"))
         cards_say = await unknown(browser, give, own.get("settings.html", "/faults"))
         await browser.close()
@@ -691,6 +712,8 @@ async def main():
     for (says, template, *_), at in zip(LOOKS, looks):
         for w, wrong in at.items():
             ok(f"{template}, at {w} px: {says}", wrong == [], wrong)
+    for says, (said, after) in zip(TICK_FAULTS, planted[390]):
+        ok(f"planted in the locked visitors' cards, at 390 px: {says}: named, and no other fault of the box; clean without it", [x for x in said or [] if x in TICK_FAULTS] == [says] and after == [], [said, after])
     for (says, _t, _tab, w, *_), at in zip(PLACES, places):
         ok(f"{says}, at {w} px: nothing runs past its box", at["boxes"] and not at["past"], at)
     ok("the foot of a week's card in one line, as it was, at 360 px: runs past its box, and is named", any("small" in x for x in foot["past"]), foot)

@@ -1988,7 +1988,7 @@ def install(app, ctx):
                     (cut_of("Devices per region", len(geo_rows), len(regions), "regions"), ["Region", "Devices", "Share"], geo_rows),
                     (cut_of("Devices per city", len(city_tab), len(city_rows), "cities"), ["City", "Region", "Devices", "Share"], city_tab, [0.3, 0.3, 0.2, 0.2]),
                     (cut_of("What the devices are (as the reports name them)", len(kind_rows), len(kind), "kinds"),
-                     ["Vendor, type / product", "Records", "Share"], kind_rows),
+                     ["Vendor, type or model" if section == "infections" else "Vendor, product or version", "Records", "Share"], kind_rows),
                     (cut_of("Shadowserver's own ATT&CK and CVE tags on these records", len(ss_rows), len(ss_n), "tags"),
                      ["Technique, tactic or CVE", "Records", "Share"], ss_rows, [0.7, 0.15, 0.15]),
                     ("Certificate and TLS facts, as scanned", ["Fact", "Records", "Share"], tls_rows, [0.7, 0.15, 0.15]),

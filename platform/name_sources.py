@@ -255,8 +255,9 @@ def install(app, ctx):
                 return jsonify(error=f"The sources were refreshed {int(since // 60)} minutes ago; try again in "
                                      f"{int((MANUAL_GAP - since) // 60) + 1} minutes.", **status()), 429
             user = ((getattr(g, "user", None) or {}).get("user") or "admin")[:60]
-            env = dict(os.environ, LG_OFFLINE_NAMES_DIR=data_dir)
-            state["proc"] = subprocess.Popen([ctx.get("python") or sys.executable, script, "--force", "--by", user],
+            # who asked: in its environment, for every local account can read a running program's words
+            env = dict(os.environ, LG_OFFLINE_NAMES_DIR=data_dir, LG_REFRESH_BY=user)
+            state["proc"] = subprocess.Popen([ctx.get("python") or sys.executable, script, "--force"],
                                              cwd=ctx["base_dir"], env=env, stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             state["started"] = time.time()

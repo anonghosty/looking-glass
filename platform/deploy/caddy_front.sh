@@ -51,6 +51,7 @@ on_err() {
   echo "caddy_front: stopped at line $2, at: $3 (exit $1). Nothing after that step was done." >&2
 }
 trap 'on_err $? $LINENO "$BASH_COMMAND"' ERR
+CADDY_MIN="2.9.0"    # the lowest version that takes all of render's settings (caddy_version)
 KEY_FP="65760C51EDEA2017CEA2CA15155B6D79CA56EA34"
 KEY_URL="https://dl.cloudsmith.io/public/caddy/stable/gpg.key"
 UPSTREAM_CONNS=6     # Caddy's connections to Looking Glass at once: below its 8 threads (see render)
@@ -172,7 +173,7 @@ table_owner() {   # <this installation's public port>: 0 = no such table, or our
   ports="${ports% }"
   if [[ -z "${1:-}" ]]; then echo "the firewall table inet lg_caddy is here, but this installation's public port could not be read (its Caddyfile, $CONF); check the Caddyfile"; return 1; fi
   if [[ -z "$ports" ]]; then echo "the firewall table inet lg_caddy here names no public port of Looking Glass's"; return 1; fi
-  if [[ "$ports" != "$1" ]]; then echo "the firewall table inet lg_caddy here is for port $ports, not $1: another installation sharing this network made it"; return 1; fi
+  if [[ "$ports" != "$1" ]]; then echo "the firewall table inet lg_caddy here is for port $ports, not $1: another installation sharing this network, or this one on its earlier port, made it"; return 1; fi
   return 0
 }
 table_guard() {
@@ -217,9 +218,9 @@ import stat as S
 if not S.S_ISREG(os.fstat(fd).st_mode): sys.exit("not a plain file")
 with os.fdopen(fd,"rb") as fh: sys.stdout.buffer.write(fh.read(1<<20))'
   if [[ "$(id -u)" = 0 ]] && [[ -n "$o" ]] && [[ "$o" != root ]]; then
-    runuser -u "$o" -- python3 -c "$py" "$f"
+    runuser -u "$o" -- python3 -I -X "$LG_PYX_OTHER" -c "$py" "$f"
   else
-    python3 -c "$py" "$f"
+    python3 -I -X "$LG_PYX" -c "$py" "$f"
   fi
 }
 # an internal installation's certificate: the first name it is for (a DNS name, else an IP address); Caddy offers it to
@@ -269,7 +270,8 @@ $MARK$tag
 		exclude http.log.access
 	}
 	# who asked for which page and how it went, under any host name, as Looking Glass's own request log (gunicorn.conf.py)
-	# but also while it is down: no query string, no host address or account name out of a path, no header of either side.
+	# but also while it is down: no query string, no host address or account name out of a path, no header but the browser's name;
+	# and one word of ours, "led" or "alone" (map below).
 	# At most 10 files of 10 MiB and 30 days, so a flood cannot fill the disk
 	log requests {
 		include http.log.access
@@ -286,6 +288,10 @@ $MARK$tag
 			request>tls delete
 			resp_headers delete
 			user_id delete
+			ua regexp "^(.{0,200}).*\$" "\${1}"
+			tls_version regexp "^(.{0,20}).*\$" "\${1}"
+			tls_cipher regexp "^(.{0,60}).*\$" "\${1}"
+			tls_proto regexp "^(.{0,20}).*\$" "\${1}"
 			wrap json
 		}
 	}
@@ -323,6 +329,18 @@ $site {
 	tls $CERTS/cert.pem $CERTS/key.pem
 	# every request goes into "requests" above; a log with an output of its own here would miss those under another host name
 	log
+	# one of two words, never what the visitor sent: "led" when the browser says how it came here (from another page, a mail or its
+	# address bar), "alone" when nothing is said, as with a program that asks by itself. So nobody is locked for a picture put into a mail
+	map {http.request.header.Sec-Fetch-Site}{http.request.header.Sec-Fetch-Dest}{http.request.header.Referer} {lg_came} {
+		~. led
+		default alone
+	}
+	log_append came {lg_came}
+	# the browser's name for itself and how its connection was made, cut above: Caddy's own fields for them hold every header
+	log_append ua {http.request.header.User-Agent}
+	log_append tls_version {http.request.tls.version}
+	log_append tls_cipher {http.request.tls.cipher_suite}
+	log_append tls_proto {http.request.tls.proto}
 	# no request larger than Looking Glass itself takes: its largest is 26 MB (Trace, insider.py BODY_LIMITS), so a
 	# bigger body is refused here, before it reaches Looking Glass
 	request_body {
@@ -416,13 +434,47 @@ install_caddy() {
   echo "Caddy installed from its signed repository: $(caddy version | head -1)"
 }
 
+# An older Caddy refuses today's settings, or takes them and leaves part of them out without a word (2.8 keeps the log closed to
+# the Audit portal). setup, adopt and update then stop before they change anything; sync renews the certificate only
+caddy_service() { [[ "$(systemctl show -p LoadState --value caddy 2>/dev/null || true)" != not-found ]]; }
+caddy_program() {   # the program the caddy service starts, as systemd reports it; the one in the path only where there is no such service
+  if caddy_service; then systemctl show -p ExecStart --value caddy 2>/dev/null | sed -n '1s/^{ path=\([^ ;]*\) ;.*/\1/p' || true
+  else command -v caddy || true; fi
+}
+packaged() { [[ "$(dpkg-query -S "$1" 2>/dev/null)" == caddy:* ]]; }
+caddy_version() {   # asked where this Caddy comes from: its package, else the program itself; nothing when that names no version
+  local bin v
+  bin="$(caddy_program)"; [[ -x "$bin" ]] || return 0
+  if packaged "$bin"; then
+    v="$(dpkg-query -W -f='${Version}' caddy 2>/dev/null || true)"
+  else
+    v="$("$bin" version 2>/dev/null | awk 'NR == 1 {sub(/^v/, "", $1); sub(/-/, "~", $1); print $1}' || true)"      # ~: dpkg's sign for "before"
+  fi
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && echo "$v"
+  return 0
+}
+too_old() {   # why this Caddy is too old, in words; nothing when it is new enough. A version that cannot be read is too old
+  local v; v="$(caddy_version)"
+  [[ -n "$v" ]] && dpkg --compare-versions "$v" ge "$CADDY_MIN" && return 0
+  echo "this Caddy (${v:-its version cannot be read}) is too old: Looking Glass needs $CADDY_MIN or newer"
+}
+new_enough() {   # for setup and adopt, before their first change
+  local why
+  # install_caddy brings the newest package where its repository is not set up yet: only a service that starts another program keeps its own
+  if ! command -v caddy >/dev/null || ! grep -qs "$REPO" "$LIST"; then
+    if ! caddy_service || packaged "$(caddy_program)"; then return 0; fi
+  fi
+  why="$(too_old)"
+  [[ -z "$why" ]] || die "$why. Nothing was changed. Update it, then run this again: sudo apt update && sudo apt install --only-upgrade caddy"
+}
+
 package_default() {  # the sample Caddyfile the caddy package ships, unchanged (dpkg's own checksum of it)
   local want; want="$(dpkg-query -W -f='${Conffiles}\n' caddy 2>/dev/null | awk -v f="$CONF" '$1 == f {print $2}')"
   [[ -n "$want" ]] && [[ "$(md5sum < "$CONF" | cut -d' ' -f1)" = "$want" ]]
 }
 
-as_caddy() { ( umask 027; cd /; runuser -u caddy -- env HOME=/var/lib/caddy caddy "$@" ); }
-# the log's folder: Caddy writes, the installation's account reads (Audit portal, Visitors) through its own group, nobody
+as_caddy() { ( umask 027; cd /; runuser -u caddy -- env HOME=/var/lib/caddy "$(caddy_program)" "$@" ); }
+# the log's folder: Caddy writes, the installation's account reads (LG Activity, Visitors) through its own group, nobody
 # else. A group that other accounts are in too is not given it: then only Caddy's account and root read the log
 log_folder() {
   local owner gid others
@@ -444,6 +496,12 @@ log_folder() {
   echo "note: the Audit portal cannot show the visitors: $([[ "$owner" = root ]] && echo "the installation belongs to root" || echo "other accounts are in the group of $owner")"
 }
 write_hardening() { install -d -m 755 "$(dirname "$DROPIN")"; hardening > "$DROPIN"; chmod 644 "$DROPIN"; }
+take_conf() {   # <file>: takes the Caddyfile's place, once Caddy has checked it
+  # checked as Caddy's own account: the check opens the log files, and one made by root could not be written by Caddy
+  chown root:caddy "$1"; chmod 640 "$1"
+  as_caddy validate --config "$1" --adapter caddyfile >/dev/null 2>&1 || { as_caddy validate --config "$1" --adapter caddyfile || true; rm -f "$1"; die "Caddy refused the configuration"; }
+  install -m 644 -o root -g root "$1" "$CONF"; rm -f "$1"
+}
 write_conf() {
   if [[ -s "$CONF" ]] && ! head -1 "$CONF" | grep -qF "$MARK" && package_default; then
     cp -p "$CONF" "$CONF.package-sample"; echo "the caddy package's sample Caddyfile kept as $CONF.package-sample"
@@ -451,10 +509,12 @@ write_conf() {
     die "$CONF exists and was not written by Looking Glass: not replaced. Put Looking Glass in it yourself (docs/INSTALLATION.md, B5) or move it aside."
   fi
   local tmp; tmp="$(mktemp)"; render > "$tmp"
-  # checked as Caddy's own account: the check opens the log files, and one made by root could not be written by Caddy
-  chown root:caddy "$tmp"; chmod 640 "$tmp"
-  as_caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>&1 || { as_caddy validate --config "$tmp" --adapter caddyfile || true; rm -f "$tmp"; die "Caddy refused the configuration"; }
-  install -m 644 -o root -g root "$tmp" "$CONF"; rm -f "$tmp"
+  take_conf "$tmp"
+}
+rename_conf() {   # the settings as they are, with the certificate's new name in the three lines that carry it (sync, a Caddy too old)
+  local tmp; tmp="$(mktemp)"
+  sed -e "s|^\(# internal: \).*|\1$name|" -e "s|^\(	default_sni \).*|\1$name|" -e "s|^\(	*tls_server_name \).*|\1$name|" "$CONF" > "$tmp"
+  take_conf "$tmp"
 }
 
 key_ok() {   # the repository key apt checks Caddy's packages with is still the one pinned above
@@ -495,7 +555,8 @@ check_front() {
   local h="$host"; [[ "$h" == *:* ]] && h="[$h]"           # an IPv6 address in a URL
   for _ in $(seq 1 20); do
     # by the certificate's own name, connected to this computer (also before DNS points there); the certificate checked
-    curl -sf --max-time 10 "${ca[@]}" --connect-to "$host:$pport:127.0.0.1:$pport" "https://$h:$pport/healthz" >/dev/null 2>&1 \
+    # 200, no other answer: Looking Glass is up and took the caller for this computer (any other is sent to the sign-in)
+    [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${ca[@]}" --connect-to "$host:$pport:127.0.0.1:$pport" "https://$h:$pport/healthz" 2>/dev/null || true)" = 200 ]] \
       && { echo "https://$h:$pport answers through Caddy"; return 0; }
     sleep 1
   done
@@ -521,8 +582,18 @@ read_site() {
 # set -e inside those, so a failed step would carry on. STEP_RC holds the step's exit code.
 OURS=("$CONF" "$CONF.package-sample" "$CERTS" "$DROPIN" "$NFT_DROPIN" "$AUTOUPD")
 STEP_RC=0
+drop_logs() {   # after a refused step. <1: the folder was there before the step>: only one made by it, with no line in any file, goes
+  [[ -e "$LOGS" ]] || return 0
+  if [[ "$1" = 1 ]]; then echo "$LOGS was there before: it stays" >&2; return 0; fi
+  if [[ ! -L "$LOGS" ]] && [[ -z "$(find "$LOGS" -mindepth 1 ! \( -type f -empty \) -print -quit)" ]]; then
+    find "$LOGS" -mindepth 1 -maxdepth 1 -type f -empty -delete || true
+    if rmdir "$LOGS" 2>/dev/null; then return 0; fi
+  fi
+  echo "$LOGS is not empty: it stays" >&2
+}
 in_step() {
-  local snap was f
+  local snap was f had=0
+  [[ ! -e "$LOGS" ]] && [[ ! -L "$LOGS" ]] || had=1
   was="$(systemctl is-active caddy 2>/dev/null || true)"
   snap="$(mktemp -d)"
   for f in "${OURS[@]}"; do
@@ -541,6 +612,7 @@ in_step() {
     [[ -e "$CERTS/firewall.nft" ]] || nft delete table inet lg_caddy 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
     if [[ "$was" = active ]]; then systemctl restart caddy 2>/dev/null || true; else systemctl stop caddy 2>/dev/null || true; fi
+    drop_logs "$had"
   fi
   rm -rf "$snap"
   return 0
@@ -584,8 +656,8 @@ env_set() {   # KEY=value in the platform's .env (changed in place, or added), a
 port_free() { ! ss -Hltn "( sport = :$1 )" 2>/dev/null | grep -q .; }
 # ACCESS_MODE as Looking Glass itself reads it (security.access_mode, .env read by python-dotenv): one rule, so an inline
 # comment, spaces or an unknown value mean here what they mean to the service (2026-11-26 review: they did not)
-platform_access_mode() {
-  "$project/.venv/bin/python" - "$project" <<'PY'
+platform_access_mode() {   # as the owner: root does not load the installation's modules
+  as_owner "$project/.venv/bin/python" -I -X "$LG_PYX_OTHER" - "$project" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[1])
 from dotenv import dotenv_values
@@ -599,14 +671,18 @@ print(security.access_mode())
 PY
 }
 as_owner() { runuser -u "$owner" -- "$@"; }
-audit_note() {   # the change in the audit log, the chain the service writes, written as the service's own user
-  as_owner "$project/.venv/bin/python" - "$project" "$1" "$2" <<'PY' || echo "note: could not write the audit log entry"
+audit_entry() {   # the change in the audit log, the chain the service writes, written as the service's own user
+  as_owner "$project/.venv/bin/python" -I -X "$LG_PYX_OTHER" - "$project" "$1" "$2" <<'PY'
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
 import audit_chain
 audit_chain.Chain(os.path.join(sys.argv[1], "data", "audit.log")).append(
     {"t": round(time.time(), 3), "event": sys.argv[2], "user": "caddy_front.sh adopt", "target": "", "detail": sys.argv[3]})
 PY
+}
+audit_note() {   # the entry; without it adopt goes on, and says why: the last line of what Python said
+  local said
+  said="$(audit_entry "$@" 2>&1)" || echo "note: could not write the audit log entry: ${said##*$'\n'}"
 }
 
 adopt() {
@@ -647,9 +723,9 @@ adopt() {
   [[ -n "$bind" ]] || die "could not read the address $svc listens on: its ExecStart (in $unit) names no --bind or -b. Show it with: systemctl show -p ExecStart --value $svc"
   case "$bind" in *:[0-9]*) ;; *) die "the address $svc listens on is '$bind', not HOST:PORT (a socket or a config file?): put Caddy in front by hand (docs/INSTALLATION.md, B5)";; esac
   pport="${bind##*:}"
-  mode="$(platform_access_mode 2>/dev/null || true)"
+  mode="$(platform_access_mode 2>&1 || true)"; mode="${mode##*$'\n'}"      # the last line: the mode, else why there is none
   case "$mode" in local|private|public) ;; *)
-    die "could not read ACCESS_MODE the way Looking Glass does ($project/.venv/bin/python with security.py): nothing changed" ;; esac
+    die "could not read ACCESS_MODE the way Looking Glass does ($project/.venv/bin/python with security.py): nothing changed. It said: ${mode:-nothing}" ;; esac
   if [[ "$mode" = local ]]; then
     die "ACCESS_MODE is local: only this computer reaches Looking Glass, so nothing faces the network and Caddy is not needed"
   fi
@@ -677,7 +753,7 @@ adopt() {
   [[ "$internal" = 1 ]] && [[ -f "$project/data/tls/cert.pem" ]] && { name="$(cert_name || true)"; }
   ( [[ "$internal" = 1 ]] && [[ ! -f "$project/data/tls/cert.pem" ]] && name="pending.certificate"; valid ) \
     || die "nothing was changed"
-  table_guard
+  table_guard; new_enough
   local site="the address people use now (port $pport)"
   [[ "$internal" = 0 ]] && site="https://$domain:$pport"
   cat <<EOF
@@ -767,7 +843,7 @@ case "$cmd" in
   hardening) hardening ;;
   firewall) valid; firewall ;;
   setup)
-    need_root; valid; table_guard
+    need_root; valid; table_guard; new_enough
     in_step do_setup
     [[ "$STEP_RC" = 0 ]] || die "Caddy could not be set up (the step above): its files are put back as they were" ;;
   adopt) adopt ;;
@@ -792,6 +868,8 @@ case "$cmd" in
     DEBIAN_FRONTEND=noninteractive apt-get update -qq -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --only-upgrade -o Dpkg::Options::=--force-confold caddy
     after="$(dpkg-query -W -f='${Version}' caddy)"
+    why="$(too_old)"
+    [[ -z "$why" ]] || die "$why, and its repository brought no such version (apt-cache policy caddy). Its settings were not changed"
     head -1 "$CONF" | grep -qF "$MARK" || die "$CONF was replaced during the update: run setup again"
     [[ -f "$DROPIN" ]] || die "the hardening drop-in $DROPIN is gone: run setup again"
     read_site; valid
@@ -818,15 +896,23 @@ case "$cmd" in
     head -1 "$CONF" 2>/dev/null | grep -qF "$MARK" || die "Caddy is not set up by Looking Glass here: nothing to copy"
     read_site; valid; table_guard
     sync_steps() {
+      local before="$name" why
       copy_certs
       if [[ "$internal" = 1 ]]; then
         # a self-signed certificate made again (a new address): its first name may have changed, so the Caddyfile is too
         name="$(cert_name "$CERTS/cert.pem")" || die "no usable name in the new certificate"
+        valid
       fi
-      # the Caddyfile written again (also for a domain): a renewal brings what this version writes (the connection cap)
-      log_folder
-      write_conf
-      write_hardening; systemctl daemon-reload
+      why="$(too_old)"
+      if [[ -n "$why" ]]; then
+        echo "WARNING: $why. Only the certificate is renewed; its settings wait for a newer Caddy: sudo deploy/caddy_front.sh update" >&2
+        [[ "$name" = "$before" ]] || rename_conf
+      else
+        # the Caddyfile written again (also for a domain): a renewal brings what this version writes (the connection cap)
+        log_folder
+        write_conf
+        write_hardening; systemctl daemon-reload
+      fi
       systemctl restart caddy
       check_front
     }
@@ -842,6 +928,8 @@ case "$cmd" in
       on="$(apt-config dump APT::Periodic::Unattended-Upgrade 2>/dev/null | sed -n 's/^APT::Periodic::Unattended-Upgrade "\(.*\)";$/\1/p' | tail -1)"
       if [[ -n "$on" ]] && [[ "$on" != 0 ]] && [[ -f "$AUTOUPD" ]]; then echo "automatic updates: on"
       else echo "automatic updates: OFF for Caddy (sudo deploy/caddy_front.sh update, or switch them on)"; fi
+      if ! grep -q '^	log_append ' "$CONF"; then echo "Caddy's log: without browsers' names and TLS details (sudo deploy/caddy_front.sh update)"
+      elif ! grep -q '^	log_append came ' "$CONF"; then echo "Caddy's log: without the word on how a visitor came (sudo deploy/caddy_front.sh update)"; fi
     else echo "no Caddy set up by Looking Glass here"; fi ;;
   remove)
     need_root

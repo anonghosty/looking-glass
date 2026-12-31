@@ -13,6 +13,8 @@ deploy/stale_files.py isolated() for the Python code, deploy/pycache.sh (LG_PYX,
 3. The two definitions agree (NO_PYCACHE in stale_files.py, LG_NO_PYCACHE in pycache.sh and the pipeline's fallback).
 4. isolated(): the caller's own folder when it has one, else NO_PYCACHE; a run as another account always NO_PYCACHE; a
    forged compiled file beside a module is not read by python -I -X pycache_prefix=NO_PYCACHE (and is by python -I).
+10. A shell script that stays in the folder it is started in loads nothing from there: read in every script, and run with false
+   modules in that folder for install.sh, caddy_front.sh and the tools.
 Run: .venv/bin/python tests/check_isolated_python.py"""
 import ast
 import glob
@@ -485,6 +487,82 @@ with tempfile.TemporaryDirectory(prefix="lg-pycnew-") as d:
     got = pycache_findings(d)
     ok("planted: a new Run: line and a subprocess that replaces env are found; the one with -X is not",
        sorted(x.split("\t")[0] for x in got) == ["run", "sub"], sorted(got))
+
+print("\n10. Nothing of the folder a shell script is started in is loaded")
+# python -c, -m and - put the current folder first on the path: a json.py there would run
+INLINE = re.compile(r"""(?:\bpython[0-9.]*|"\$\{?(?:PY|py|CHK)\}?")"?\s+(?:-[A-Za-z]\s+)*(?:-c|-m|-)(?=\s|$)""")
+bad = []
+for p in [*shipped((".sh",)), *(x for x in [os.path.join(TOP, "database", "bin", "shadowserver")] if os.path.isfile(x))]:
+    own = False                                        # whether it has gone into its own folder by then
+    for n, ln in enumerate(open(p, encoding="utf-8", errors="replace"), 1):
+        own = own or ln.startswith(('cd "$(dirname ', 'cd "$project"'))
+        if INLINE.search(ln) and not own and not ln.lstrip().startswith("#") and '(cd "$' not in ln:
+            bad.append(f"{os.path.relpath(p, TOP)}:{n}: {ln.strip()[:90]}")
+ok("every python -c, -m or - of a script that stays where it is started is isolated", not bad, bad)
+ok("...the rule finds one that is not", all(INLINE.search(x) for x in ("python3 -c 'x'", '"$PY" - "$1" <<', '"$d/.venv/bin/python" -m pip', 'python3 -B -c "x"', '"$CHK" - "$@"')) and not INLINE.search('python3 -I -X "$LG_PYX" -c'))
+INST = next((x for x in (os.path.join(TOP, "install.sh"), os.path.join(PLAT, "tools", "release_root", "install.sh")) if os.path.isfile(x)), "")
+ISOLATED = re.compile(r' -I -X "\$(?:LG_PYX(?:_OTHER)?|\{LG_PYX:-[^}]*\})"')
+
+
+def piece(text, start, end):
+    at = text.index(start)
+    return text[at:text.index(end, at) + len(end)]
+
+
+def text_of(*parts):
+    with open(os.path.join(*parts), encoding="utf-8") as f:
+        return f.read()
+
+
+with tempfile.TemporaryDirectory(prefix="lg-start-") as d:
+    start, mark, made = (os.path.join(d, x) for x in ("start", "loaded", "made"))
+    os.makedirs(start)
+    os.makedirs(os.path.join(made, ".venv", "bin"))
+    for n in ("json", "re", "secrets", "ipaddress", "hashlib", "db_connect", "dotenv", "security", "audit_chain", "venv", "pip"):
+        with open(os.path.join(start, f"{n}.py"), "w") as f:
+            f.write(f"open({mark!r}, 'a').write(__file__ + chr(10))\n")
+    for n, text in ((".env", "ACCESS_MODE=private\n"), ("security.py", "import os\n\n\ndef access_mode():\n    return os.environ['ACCESS_MODE']\n"),
+                    ("audit_chain.py", "import json\n\n\nclass Chain:\n    def __init__(self, path):\n        self.path = path\n\n    def append(self, e):\n        print(json.loads(json.dumps(e))['event'])\n"),
+                    ("key.json", '{"type": "service_account", "private_key": "made up", "client_email": "made-up@example.org"}'),
+                    (os.path.join(".venv", "bin", "python"), f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
+        with open(os.path.join(made, n), "w") as f:
+            f.write(text)
+    os.chmod(os.path.join(made, ".venv", "bin", "python"), 0o755)
+    FIRST = (f"PF_DIR='{PLAT}'; DB_DIR='{TOP}/database'; PF=\"$PF_DIR\"; project='{made}'; CHK='{sys.executable}'; IDX=\"$PF_DIR/static/data/adm1/index.json\"; CONTINENT=Africa\n"
+             f'. "$PF_DIR/deploy/pycache.sh"\nas_owner() {{ "$@"; }}\n')
+    front, wheels, locks = text_of(PLAT, "deploy", "caddy_front.sh"), text_of(PLAT, "tools", "build_wheelhouse.sh"), text_of(PLAT, "tools", "lock_requirements.sh")
+    cases = [
+        ("caddy_front.sh, ACCESS_MODE", FIRST + piece(front, "platform_access_mode() {", "\nPY\n}\n") + "platform_access_mode", r"private"),
+        ("caddy_front.sh, the audit log's entry", FIRST + piece(front, "audit_entry() {", "\nPY\n}\n") + "audit_entry made_up words", r"made_up"),
+        ("build_wheelhouse.sh, the libraries of a lock", FIRST + 'lock="$PF/requirements.lock"\n' + piece(wheels, "      missing=$(", "\nEOF\n)\n") + 'echo "$missing"', r"\S+==\S+( \S+==\S+)*"),
+        ("build_wheelhouse.sh, its environment and pip", wheels[:wheels.index("\nB=")] + '\n"${PIP[@]}" --version', r"pip \d.*"),
+        ("lock_requirements.sh, its environment", locks[:locks.index("\n# the lock tool itself")] + '\n[[ -x "$T/tools/bin/python" ]] && echo made', r"made")]
+    if INST:
+        inst, end = text_of(INST), "\nEOF\n}\n"
+        cases += [("install.sh, " + name, FIRST + text + "\n" + call, want) for name, text, call, want in (
+            ("a password", piece(inst, "gen_password() {", "\n"), "gen_password", r"[\w-]{32}"),
+            ("a value for .env", piece(inst, "_env_py() {", end), "V='a b' _env_py check; echo $?", r"0"),
+            ("the networks", piece(inst, "v_networks() {", end), "v_networks 10.0.0.0/8; echo $?", r"0"),
+            ("a key file", piece(inst, "v_keyfile() {", end), 'v_keyfile "$project/key.json"; echo $?', r"0"),
+            ("the database's address", piece(inst, "\nv_host() {", "\n}\n") + piece(inst, "v_internal_host() {", "\n}\n"), "v_internal_host 127.0.0.1; echo $?", r"0"),
+            ("the answer checks", piece(inst, "chk_py() {", "\n"), "echo 'import json; print(json.dumps([1]))' | chk_py", r"\[1\]"),
+            ("a country's continent", piece(inst, "  CONT_OF() {", "\n"), "CONT_OF GH", r"Africa"),
+            ("the continents", piece(inst, "  mapfile -t CONTS", '"$IDX")\n'), 'echo "${#CONTS[@]}"', r"[1-9]\d*"),
+            ("the countries", piece(inst, "  mapfile -t CTRY", '"$CONTINENT")\n'), 'echo "${#CTRY[@]}"', r"[1-9]\d+"))]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "/usr/bin:/bin")
+    for name, text, want in cases:
+        def run(t):
+            tool = os.path.join(PLAT, "tools", "build_wheelhouse.sh")
+            args = ["1.0", os.path.join(d, "out")] if "build_wheelhouse" in name else []
+            return subprocess.run(["bash", "-c", t, tool, *args], cwd=start, env=env, capture_output=True, text=True, timeout=300)
+        r = run(text)
+        seen = text_of(mark) if os.path.exists(mark) else ""
+        ok(f"{name}: its answer, and nothing of the folder it is started in", re.fullmatch(want, r.stdout.strip()) and not seen, (r.returncode, r.stdout[-200:], r.stderr[-300:], seen))
+        run(ISOLATED.sub("", text))
+        ok("...which would have been seen: without -I it is loaded", ISOLATED.search(text) and os.path.exists(mark))
+        if os.path.exists(mark):
+            os.remove(mark)
 
 print(f"\n{checks - len(fails)}/{checks} passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

@@ -22,6 +22,8 @@ import os
 import threading
 import time
 
+import kept_aside
+
 # the newest entries kept: at least the sign-up limit of 100 waiting (auth.py), so that these alone can fill it and a
 # full limit refuses every sign-up alike (security review, 2026-11-28: with 50, a full file let a taken name drop an
 # entry while a free one added a waiting account, and the limit told them apart)
@@ -228,6 +230,7 @@ def _rewrite(data_dir, change):
             rows = []
         rows, gone, write = change(rows)
         if write or (gone and existed):
+            kept_aside.before_write(_path(data_dir), lambda rows: isinstance(rows, list))
             tmp = f"{_path(data_dir)}.{os.getpid()}.tmp"
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:

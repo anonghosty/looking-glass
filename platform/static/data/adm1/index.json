@@ -165,7 +165,7 @@
     -53.601,
     -21.806
    ],
-   "bytes": 71972,
+   "bytes": 73226,
    "licence": "Creative Commons Attribution 2.5 Generic",
    "continent": "South America",
    "names": [
@@ -298,7 +298,7 @@
     17.162,
     49.019
    ],
-   "bytes": 76560,
+   "bytes": 76659,
    "licence": "Creative Commons Attribution-ShareAlike 2.0",
    "continent": "Europe",
    "names": [
@@ -355,7 +355,7 @@
     6.405,
     51.502
    ],
-   "bytes": 2645,
+   "bytes": 2832,
    "licence": "Creative Commons Attribution 4.0 (CC BY 4.0)",
    "continent": "Europe",
    "names": [
@@ -431,7 +431,7 @@
     92.691,
     26.621
    ],
-   "bytes": 34071,
+   "bytes": 34115,
    "licence": "CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
    "continent": "Asia",
    "names": [
@@ -622,7 +622,7 @@
     -34.657,
     5.18
    ],
-   "bytes": 288969,
+   "bytes": 289040,
    "licence": "Creative Commons Attribution 2.5 Generic",
    "continent": "South America",
    "names": [
@@ -774,7 +774,7 @@
     -66.418,
     -17.575
    ],
-   "bytes": 596457,
+   "bytes": 596923,
    "licence": "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)",
    "continent": "South America",
    "names": [
@@ -793,7 +793,7 @@
     134.74,
     53.571
    ],
-   "bytes": 99432,
+   "bytes": 99648,
    "licence": "Public Domain",
    "continent": "Asia",
    "names": [
@@ -1061,7 +1061,7 @@
     18.857,
     51.055
    ],
-   "bytes": 121181,
+   "bytes": 121431,
    "licence": "Creative Commons Attribution 4.0 International (CC BY 4.0)",
    "continent": "Europe",
    "names": [
@@ -1080,7 +1080,7 @@
     15.042,
     55.058
    ],
-   "bytes": 238404,
+   "bytes": 238608,
    "licence": "Data license Germany - Attribution - Version 2.0",
    "continent": "Europe",
    "names": [
@@ -1137,7 +1137,7 @@
     15.191,
     57.749
    ],
-   "bytes": 75900,
+   "bytes": 76092,
    "licence": "Creative Commons Attribution 4.0 International (CC BY 4.0)",
    "continent": "Europe",
    "names": [
@@ -1327,7 +1327,7 @@
     31.587,
     70.09
    ],
-   "bytes": 478370,
+   "bytes": 478915,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Europe",
    "names": [
@@ -1384,7 +1384,7 @@
     9.56,
     51.089
    ],
-   "bytes": 319194,
+   "bytes": 319268,
    "licence": "Etalab Open License 2.0",
    "continent": "Europe",
    "names": [
@@ -1650,7 +1650,7 @@
     29.607,
     41.748
    ],
-   "bytes": 145845,
+   "bytes": 146191,
    "licence": "Creative Commons Attribution 4.0 International (CC BY 4.0)",
    "continent": "Europe",
    "names": [
@@ -1764,7 +1764,7 @@
     -56.481,
     8.528
    ],
-   "bytes": 52432,
+   "bytes": 52480,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "South America",
    "names": [
@@ -1832,7 +1832,7 @@
    "iso2": "HR",
    "iso3": "HRV",
    "country": "Croatia",
-   "regions": 21,
+   "regions": 20,
    "kind": "regions",
    "bbox": [
     13.491,
@@ -1840,7 +1840,7 @@
     19.447,
     46.555
    ],
-   "bytes": 211609,
+   "bytes": 211605,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Europe",
    "names": [
@@ -1878,7 +1878,7 @@
     22.891,
     48.575
    ],
-   "bytes": 75194,
+   "bytes": 75239,
    "licence": "CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
    "continent": "Europe",
    "names": [
@@ -1897,7 +1897,7 @@
     141.019,
     5.907
    ],
-   "bytes": 461824,
+   "bytes": 461872,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -1992,7 +1992,7 @@
     63.333,
     39.775
    ],
-   "bytes": 239955,
+   "bytes": 239999,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -2011,7 +2011,7 @@
     48.607,
     37.334
    ],
-   "bytes": 54105,
+   "bytes": 54127,
    "licence": "CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
    "continent": "Asia",
    "names": [
@@ -2068,7 +2068,7 @@
     18.52,
     47.092
    ],
-   "bytes": 173726,
+   "bytes": 174145,
    "licence": "Creative Commons Attribution 3.0 License",
    "continent": "Europe",
    "names": [
@@ -2163,7 +2163,7 @@
     87.304,
     55.48
    ],
-   "bytes": 147444,
+   "bytes": 147913,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -2201,7 +2201,7 @@
     80.23,
     43.267
    ],
-   "bytes": 56880,
+   "bytes": 56960,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -2307,7 +2307,7 @@
    "iso2": "LA",
    "iso3": "LAO",
    "country": "Laos",
-   "regions": 18,
+   "regions": 17,
    "kind": "regions",
    "bbox": [
     100.084,
@@ -2315,7 +2315,7 @@
     107.634,
     22.502
    ],
-   "bytes": 130917,
+   "bytes": 130915,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -2497,7 +2497,7 @@
    "iso2": "LV",
    "iso3": "LVA",
    "country": "Latvia",
-   "regions": 41,
+   "regions": 43,
    "kind": "regions",
    "bbox": [
     20.962,
@@ -2505,7 +2505,7 @@
     28.241,
     58.082
    ],
-   "bytes": 157445,
+   "bytes": 157718,
    "licence": "Creative Commons Attribution 4.0 International (CC BY 4.0)",
    "continent": "Europe",
    "names": [
@@ -2581,7 +2581,7 @@
     7.44,
     43.752
    ],
-   "bytes": 745,
+   "bytes": 718,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Europe",
    "names": [
@@ -2619,7 +2619,7 @@
     50.481,
     -11.952
    ],
-   "bytes": 245727,
+   "bytes": 245740,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Africa",
    "names": [
@@ -2733,7 +2733,7 @@
     14.576,
     36.083
    ],
-   "bytes": 26125,
+   "bytes": 26178,
    "licence": "Public Domain",
    "continent": "Europe",
    "names": [
@@ -2752,7 +2752,7 @@
     101.17,
     28.543
    ],
-   "bytes": 358373,
+   "bytes": 358494,
    "licence": "Creative Commons Attribution 4.0 (CC BY 4.0)",
    "continent": "Asia",
    "names": [
@@ -2771,7 +2771,7 @@
     20.354,
     43.559
    ],
-   "bytes": 40768,
+   "bytes": 41168,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Europe",
    "names": [
@@ -3075,7 +3075,7 @@
     -82.734,
     15.027
    ],
-   "bytes": 103029,
+   "bytes": 103196,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "North America",
    "names": [
@@ -3132,7 +3132,7 @@
     31.151,
     71.185
    ],
-   "bytes": 319271,
+   "bytes": 319299,
    "licence": "Creative Commons Attribution 4.0 (CC BY 4.0)",
    "continent": "Europe",
    "names": [
@@ -3200,7 +3200,7 @@
    "iso2": "OM",
    "iso3": "OMN",
    "country": "Oman",
-   "regions": 7,
+   "regions": 8,
    "kind": "regions",
    "bbox": [
     52.0,
@@ -3208,7 +3208,7 @@
     59.839,
     26.388
    ],
-   "bytes": 50807,
+   "bytes": 51149,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -3246,7 +3246,7 @@
     -77.139,
     9.631
    ],
-   "bytes": 146232,
+   "bytes": 146466,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "North America",
    "names": [
@@ -3276,7 +3276,7 @@
    "iso2": "PE",
    "iso3": "PER",
    "country": "Peru",
-   "regions": 26,
+   "regions": 25,
    "kind": "regions",
    "bbox": [
     -81.328,
@@ -3284,7 +3284,7 @@
     -68.643,
     -0.014
    ],
-   "bytes": 106676,
+   "bytes": 106628,
    "licence": "Public Domain",
    "continent": "South America",
    "names": [
@@ -3398,7 +3398,7 @@
     130.675,
     43.011
    ],
-   "bytes": 73209,
+   "bytes": 73521,
    "licence": "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)",
    "continent": "Asia",
    "names": [
@@ -3551,7 +3551,7 @@
     191.003,
     81.859
    ],
-   "bytes": 568385,
+   "bytes": 569885,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Europe",
    "names": [
@@ -3589,7 +3589,7 @@
     55.423,
     32.135
    ],
-   "bytes": 145447,
+   "bytes": 145484,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -3779,7 +3779,7 @@
     51.416,
     11.988
    ],
-   "bytes": 42652,
+   "bytes": 42697,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Africa",
    "names": [
@@ -3817,7 +3817,7 @@
     23.006,
     46.19
    ],
-   "bytes": 116223,
+   "bytes": 117099,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Europe",
    "names": [
@@ -3931,7 +3931,7 @@
     24.15,
     69.057
    ],
-   "bytes": 355841,
+   "bytes": 356071,
    "licence": "Creative Commons Attribution 3.0 License",
    "continent": "Europe",
    "names": [
@@ -3988,7 +3988,7 @@
     56.294,
     -3.71
    ],
-   "bytes": 30659,
+   "bytes": 30635,
    "licence": "Creative Commons Attribution-ShareAlike 3.0 Unported",
    "continent": "Africa",
    "names": [
@@ -4064,7 +4064,7 @@
     1.802,
     11.136
    ],
-   "bytes": 22686,
+   "bytes": 22677,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Africa",
    "names": [
@@ -4083,7 +4083,7 @@
     105.637,
     20.465
    ],
-   "bytes": 398541,
+   "bytes": 398572,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -4140,7 +4140,7 @@
     66.66,
     42.724
    ],
-   "bytes": 18755,
+   "bytes": 18863,
    "licence": "Public Domain",
    "continent": "Asia",
    "names": [
@@ -4197,7 +4197,7 @@
     -60.518,
     11.347
    ],
-   "bytes": 26158,
+   "bytes": 26231,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "North America",
    "names": [
@@ -4266,7 +4266,7 @@
    "iso2": "TW",
    "iso3": "TWN",
    "country": "Taiwan",
-   "regions": 20,
+   "regions": 19,
    "kind": "regions",
    "bbox": [
     116.711,
@@ -4274,7 +4274,7 @@
     122.006,
     26.384
    ],
-   "bytes": 111484,
+   "bytes": 111671,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -4323,7 +4323,7 @@
    "iso2": "UA",
    "iso3": "UKR",
    "country": "Ukraine",
-   "regions": 27,
+   "regions": 26,
    "kind": "regions",
    "bbox": [
     22.137,
@@ -4331,7 +4331,7 @@
     40.228,
     52.379
    ],
-   "bytes": 223325,
+   "bytes": 223316,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Europe",
    "names": [
@@ -4388,7 +4388,7 @@
     295.435,
     71.365
    ],
-   "bytes": 462713,
+   "bytes": 462784,
    "licence": "Public Domain",
    "continent": "North America",
    "names": [
@@ -4407,7 +4407,7 @@
     73.14,
     45.581
    ],
-   "bytes": 72983,
+   "bytes": 73152,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -4589,7 +4589,7 @@
    "iso2": "YE",
    "iso3": "YEM",
    "country": "Yemen",
-   "regions": 21,
+   "regions": 22,
    "kind": "regions",
    "bbox": [
     41.815,
@@ -4597,7 +4597,7 @@
     54.534,
     19.0
    ],
-   "bytes": 111038,
+   "bytes": 111258,
    "licence": "Open Data Commons Open Database License 1.0",
    "continent": "Asia",
    "names": [
@@ -4616,7 +4616,7 @@
     32.945,
     -22.125
    ],
-   "bytes": 143312,
+   "bytes": 143362,
    "licence": "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)",
    "continent": "Africa",
    "names": [

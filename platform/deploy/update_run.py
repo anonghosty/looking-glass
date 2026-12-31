@@ -272,14 +272,15 @@ def audit(event, by, tag, detail, rid=""):
     except ImportError:
         pass
     py = os.path.join(PROJECT, ".venv", "bin", "python")
-    code = ("import os,sys,time;sys.path.insert(0,sys.argv[1]);import audit_chain;"
+    code = ("import json,os,sys,time;sys.path.insert(0,sys.argv[1]);import audit_chain;"
             "audit_chain.Chain(os.path.join(sys.argv[1],'data','audit.log')).append({'t':round(time.time(),3),"
-            "'event':sys.argv[2],'user':'Settings → Update','target':sys.argv[3],'detail':sys.argv[4]})")
+            "'event':sys.argv[2],'user':'Settings → Update','target':sys.argv[3],'detail':json.load(sys.stdin)})")
     try:
         # isolated, no compiled files beside the code (run by hand, without the unit's PYTHONPYCACHEPREFIX, this child's
-        # "import audit_chain" wrote __pycache__/audit_chain and filesig .pyc files: 2026-12-08)
+        # "import audit_chain" wrote __pycache__/audit_chain and filesig .pyc files: 2026-12-08); the text, which names who
+        # asked, over standard input (as JSON: plain ASCII in every locale), never on the command line
         subprocess.run([py if os.path.exists(py) else sys.executable, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache",
-                        "-c", code, PROJECT, event, tag or "", text], timeout=60, capture_output=True)
+                        "-c", code, PROJECT, event, tag or ""], input=json.dumps(text).encode(), timeout=60, capture_output=True)
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -830,6 +831,34 @@ def name_missing(run, top, tag):
     run.status["missing_shipped"] = gone
     return gone
 
+def new_settings(project):
+    """The settings .env.example gives a value line and .env has in no line, not even switched off with a #. Names only: no
+    value of either file leaves here."""
+    def names(name, rx):
+        held = _read_at(pfd, name)
+        if held is None:
+            raise OSError(f"{name} is no plain file that can be read")
+        return re.findall(rx, held[0].decode("utf-8"), re.M)
+    pfd = os.open(project, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        here = set(names(".env", r"^[ \t#]*(?:export[ \t]+)?([A-Z][A-Z0-9_]*)[ \t]*="))
+        return [n for n in names(".env.example", r"^([A-Z][A-Z0-9_]*)=") if n not in here]
+    finally:
+        os.close(pfd)
+
+
+def name_settings(run):
+    """Said in the log, never a failure of an update that is done. .env itself is not changed."""
+    try:
+        new = new_settings(PROJECT)
+    except (OSError, UnicodeDecodeError) as e:
+        run.say(f"whether .env lacks new settings could not be read ({type(e).__name__})")
+        return
+    if new:
+        run.say(f"{len(new)} setting(s) of this release are not in your .env, which was not changed: {', '.join(new[:60])}"
+                + (" and more" if len(new) > 60 else "") + ". What each does: docs/CONFIGURATION.md and .env.example.")
+
+
 def update(run):
     top = preflight(run)
     if not top:
@@ -1107,6 +1136,7 @@ def update(run):
         now = tag
     run.status["installed"] = now
     write_installed(now, now or tag)
+    name_settings(run)
     try:      # the update is done: naming missing files is a report only and never turns it into "failed" (Ponytail P2)
         missing = name_missing(run, top, tag)
     except Exception as e:                      # noqa: BLE001 (said, the update stands)

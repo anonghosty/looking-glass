@@ -12,6 +12,7 @@ a size or a font.
 3. A file whose name is not UTF-8: listed in plain characters; the command the page gives, run by bash as it is shown,
    moves exactly that file. Its text is judged first: anything but that one command over the throwaway folder is red, and
    is not run.
+4. An editor's temporary copy of .env: named as such, with what to do and no button; no line of it on the page.
 Needs Playwright with Chromium: without it in .venv the file runs itself again with the test tools' Python
 (~/lg-shots/venv), as tests/check_outside_text_browser.py does; without either it is skipped (exit 77), which a release
 run (LG_NO_SKIP=1) counts as a failure. Run: .venv/bin/python -B tests/check_code_check_browser.py"""
@@ -23,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+
+from sees_letters import answered
 
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ODD = os.fsdecode(b"odd\xff.py")               # a name the disk holds that is not UTF-8
@@ -37,6 +40,7 @@ def serve(base):
     sys.path[:0] = [PLAT, os.path.join(PLAT, "deploy")]
     os.environ.update(LG_QUIET="1", PIPELINE_DIR=os.path.join(base, "no-pipeline"))
     from flask import Flask
+    from template_names import say_why
     from werkzeug.serving import make_server
 
     import auth
@@ -52,6 +56,7 @@ def serve(base):
     stale_files.write_list(base, history=[])
     put(base, "tools/kept.py")
     app = Flask("code-check", static_folder=os.path.join(PLAT, "static"), static_url_path="/static")
+    say_why(app)
     app.logger.disabled = True
     logging.getLogger("werkzeug").setLevel(logging.ERROR)       # not a line a request
     app.route("/")(lambda: PAGE)
@@ -112,7 +117,7 @@ class Card:
         self.open()
 
     def open(self):
-        self.pg.goto("/")
+        answered(self.pg.goto("/"))
         self.pg.wait_for_selector("#ciBody .pp-state", timeout=20000)
 
     def text(self, where="#ciBody"):
@@ -181,6 +186,20 @@ def rows(card, tell, base):
     ok(moves, ran.returncode == 0 and not os.path.exists(odd) and os.path.exists(kept), (pasted, ran.returncode, ran.stdout[-200:], ran.stderr[-200:]))
 
 
+def env_copy_rows(card, base):
+    print("4. An editor's temporary copy of .env")
+    path = os.path.join(base, ".env.swp")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("a made-up line of the file\n")
+    card.check_now()
+    row = card.pg.locator("#ciBody tr", has_text="platform/.env.swp")
+    text = row.inner_text() if row.count() == 1 else ""
+    ok("it is listed as what it is, with what to do", "an editor's temporary copy of .env, it can hold passwords" in text and "Close the editor. If none is open, delete the file." in text, text)
+    ok("...with no button", row.count() == 1 and row.locator("button").count() == 0, text)
+    ok("...and no line of it on the page", bool(text) and "made-up line" not in card.pg.content())
+    os.remove(path)
+
+
 def main():
     top = tempfile.mkdtemp(prefix="lg-codepage-")
     base = os.path.join(top, "platform")
@@ -196,7 +215,9 @@ def main():
         port = int(srv.stdout.readline())
         with sync_playwright() as p:
             b = p.chromium.launch()
-            rows(Card(b.new_page(base_url=f"http://127.0.0.1:{port}")), tell, base)
+            card = Card(b.new_page(base_url=f"http://127.0.0.1:{port}"))
+            rows(card, tell, base)
+            env_copy_rows(card, base)
             b.close()
     finally:
         srv.stdin.close()

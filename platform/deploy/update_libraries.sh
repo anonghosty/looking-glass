@@ -30,10 +30,11 @@ elif [[ -f data/backup_public_key ]]; then
   echo "NOTE: data/backup_public_key is no longer read (the key is $project/backup_public_key); remove it once you have checked."
 fi
 # data/ holds the installation's own records: 700 (a release file unpacked over the folder may have opened it). Only
-# as the folder's user, never as root, never through a link; said when changed
+# as the folder's user, never as root, never through a link; said when changed.
+# 2700 is the same with the evidence feed set up (deploy/evidence_feed.sh)
 if [[ -L data ]]; then
   echo "WARNING: data is a symbolic link: its mode is left alone (it should be a folder of $(stat -c %U .))."
-elif [[ -d data ]] && [[ "$(stat -c %a data)" != 700 ]]; then
+elif [[ -d data ]] && [[ "$(stat -c %a data)" != 700 ]] && [[ "$(stat -c %a data)" != 2700 ]]; then
   dm="$(stat -c %a data)"
   if [[ "$(id -u)" = 0 ]]; then
     echo "NOTE: data/ is $dm, not 700: not changed as root. As $(stat -c %U .): chmod 700 $project/data"

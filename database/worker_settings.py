@@ -24,7 +24,8 @@ in the pipeline's folder, which the hardened web service cannot write. A request
 longer matches and is not applied. Unconfirmed requests are refused after CONFIRM_DAYS days. Weakening means: the
 sender check lowered (Block -> Record only -> Off), a different expected signer, the API given up for the mailbox
 (api -> email), an unzip limit loosened (more unpacked size, ratio or files, less disk space kept free), the
-quarantine kept for fewer days (QUARANTINE_KEEP_DAYS lowered: its files are purged sooner), a new Shadowserver API
+quarantine kept for fewer days (QUARANTINE_KEEP_DAYS lowered: its files are purged sooner), its records ended (sooner:
+QUARANTINE_RECORD_DAYS), a new Shadowserver API
 key, and releasing a held-back report. A change that would stop reports
 loading also waits: a different mailbox folder or label, and an unzip limit set to less than a tenth of its default
 (Disk space kept free: more than ten times its default). Every change is judged on the value validate() returns,
@@ -111,6 +112,10 @@ FIELDS = [
      "this many days, then they are purged; the record of what it was stays. A held-back report not released by then "
      "can no longer be released here (the mail server still holds the message). A shorter time is confirmed on the "
      "server (confirm_request.sh).", None),
+    ("QUARANTINE_RECORD_DAYS", "sender", "Days the quarantine keeps records", "int", "0", 0, 3650,
+     "0 keeps the record of every quarantined e-mail for good. A number from 90 deletes a record that many days after its "
+     "files are gone; how many there were each month stays. A number in place of 0, or a smaller one, is confirmed on the "
+     "server (confirm_request.sh).", None),
     ("EMAIL_DAYS", "email", "Days back per run", "int", "7", 1, 60,
      "How many days back every run looks (e-mail or API); reports already fetched are skipped.", None),
     ("IMAP_FOLDER", "email", "Mailbox folder", "folder", "inbox", None, None, "The folder holding the reports.", "imap"),
@@ -132,6 +137,7 @@ GROUPS = [("email", "Getting the reports"), ("sender", "Sender check (DKIM, e-ma
 CHOICE_LABELS = {"REPORT_SOURCE": {"email": "By e-mail (the mailbox)", "api": "Shadowserver report API"},
                  "MAIL_AUTH": {"log": "Record only", "enforce": "Block", "off": "Off"}}
 SPEC = {f[0]: f for f in FIELDS}
+OR_FROM = {"QUARANTINE_RECORD_DAYS": 90}        # 0, or at least this: nothing in between
 
 
 def validate(values, provider):
@@ -168,6 +174,9 @@ def validate(values, provider):
                 errors.append(f"{label}: a whole number from {lo:,} to {hi:,}")
                 continue
             v = str(int(v))
+            if v != "0" and int(v) < OR_FROM.get(k, lo):
+                errors.append(f"{label}: 0, or a whole number from {OR_FROM[k]:,} to {hi:,}")
+                continue
         elif kind == "choice":
             if v not in lo:
                 errors.append(f"{label}: one of {', '.join(lo)}")
@@ -377,6 +386,15 @@ def eff_keep(v):
     return n if KEEP_DAYS_RANGE[0] <= n <= KEEP_DAYS_RANGE[1] else KEEP_DAYS_DEFAULT
 
 
+def eff_record(v):
+    """QUARANTINE_RECORD_DAYS as mail_auth.record_days reads it: a whole number from 90 to 3650, anything else 0 (for good)."""
+    try:
+        n = int(str(v if v is not None else "").strip())
+    except ValueError:
+        return 0
+    return n if OR_FROM["QUARANTINE_RECORD_DAYS"] <= n <= SPEC["QUARANTINE_RECORD_DAYS"][6] else 0
+
+
 # The numbers a run cannot do without: (what counts when not set, or when the value is no number above 0; its kind).
 # WORKERS 0: as many as the processor cores, at most 6 (shadowserver_pipeline.load_settings)
 NUMBERS = {**{k: (int(SPEC[k][4]), int) for k in ("EMAIL_DAYS", "IMAP_FETCH_BATCH", "MAIL_TIMEOUT", "INSERT_CHUNK", "DOWNLOAD_THREADS")},
@@ -486,6 +504,12 @@ def weakens(req, env):
             a = max(a, eff_keep(os.environ.get("QUARANTINE_KEEP_DAYS")))
         if b < a:
             out.append(f"the quarantine kept for less time: {a} → {b} days")
+    # the records of held e-mails deleted (sooner): 0 is for good, so a number in its place is a deletion too
+    if "QUARANTINE_RECORD_DAYS" in vals:
+        kept = [eff_record(e.get("QUARANTINE_RECORD_DAYS")) for e in (env, os.environ) if e.get("QUARANTINE_RECORD_DAYS") is not None]
+        a, b = 0 if 0 in kept or not kept else max(kept), eff_record(new("QUARANTINE_RECORD_DAYS"))
+        if b and (not a or b < a):
+            out.append(f"the records of held e-mails deleted after {b} days (now: {f'{a} days' if a else 'kept for good'})")
     return out
 
 

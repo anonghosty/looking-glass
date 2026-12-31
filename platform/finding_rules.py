@@ -62,6 +62,8 @@ def can_close_none_found(item, user):
 def management_approved(item):
     """True when management approved this finding for an advisory: an accepted decision in its history, or a
     hand-over to the advisor made by management (or an administrator)."""
+    if item.get("activity"):
+        return False      # its reports are made in LG Activity, never on /advisory
     for h in item.get("history") or []:
         if h.get("kind") == "decision" and h.get("decision") == "accepted":
             return True

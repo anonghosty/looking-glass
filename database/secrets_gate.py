@@ -49,11 +49,11 @@ NAME_RX = re.compile(r"(?i)(^\.env(\.|$)|\.(pem|key|p12|pfx|jks|kdbx|keystore|ov
 CONTENT = (
     ("a private key", re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
     ("a password, secret, token or API key with a value",
-     re.compile(rb"(?m)^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:PASS(?:WORD|WD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|"
-                rb"CREDENTIALS?)[A-Z0-9_]*[ \t]*[=:][ \t]*['\"]?[^\s'\"#]{6,}")),
+     re.compile(rb"(?m)^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:PASS(?:WORD|WD)?|_PWD|SECRET|TOKEN|CREDENTIALS?|"
+                rb"(?:API|PRIVATE|LICEN[SC]E|ACCESS|SEAL|SIGNING|ENCRYPTION|MASTER)_?KEY)[A-Z0-9_]*[ \t]*[=:][ \t]*['\"]?[^\s'\"#]{6,}")),
     ("a password, secret, token or key with a value (JSON)",
-     re.compile(rb"(?i)\"(?:password|passwd|secret|client_secret|token|access_token|refresh_token|api_?key|private_key|"
-                rb"private_key_id)\"\s*:\s*\"[^\"]{6,}\"")),
+     re.compile(rb"(?i)\"(?:password|passwd|passphrase|pwd|secret|client_secret|token|access_token|refresh_token|private_key_id|"
+                rb"(?:api|private|licen[sc]e|access|seal|signing|encryption|master)_?key)\"\s*:\s*\"[^\"]{6,}\"")),
     ("a service account key", re.compile(rb"\"type\"\s*:\s*\"service_account\"")),
     ("a database address with a password in it", re.compile(rb"mongodb(?:\+srv)?://[^/\s:@\"']+:[^@\s\"']+@")),
     ("an AWS access key", re.compile(rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),

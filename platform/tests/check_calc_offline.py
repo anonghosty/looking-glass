@@ -52,6 +52,13 @@ first = getattr(M, "exposed_text", lambda *a: "")
 said = [first(*a) for a in ((1, 0, "2026-12-23"), (1, 1, "2026-12-23"), (40, 1, "2026-12-23"), (40, 5, "2026-12-23"))]
 ok("the services figures' first sentence: one host is not 'one of them (100%)'", said[0] == "1 internet-facing host in the constituency was reported on 2026-12-23; it does not have a concrete issue."
    and said[1].endswith("; it has a concrete issue.") and "1 of them (3%) has a" in said[2] and "were reported" in said[3] and "have a concrete" in said[3], said)
+try:
+    said = [first(*a) for a in ((400, 0, "2026-12-28", 356), (1, 0, "2026-12-28", 1), (40, 10, "2026-12-28", 10))]
+except TypeError as e:                                   # the sentence without the day's other records
+    said = [repr(e)] * 3
+ok("...of a selection whose hosts have their issues in the day's other records: both numbers, never '0 of them have an issue'",
+   said[0] == "400 internet-facing hosts in the constituency were reported on 2026-12-28; 356 of them (89%) have a concrete issue, 0 of them in the records selected here."
+   and said[1].endswith("it has a concrete issue in the day's other records, not in the records selected here.") and said[2].endswith("; 10 of them (25%) have a concrete issue."), said)
 levels = {s["level"] for s in M.SCALE}
 seen = {M.assess(t, w)["level"] for t, w in ((5, week0), (25, week0), (1000, [1000] * 7), (1150, [1000] * 7), (1300, [1000] * 7),
                                              (1600, [1000] * 7), (700, [1000] * 7), (400, [1000] * 7), (0, [15] * 7))}

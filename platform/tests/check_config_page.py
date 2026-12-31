@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import auth  # noqa: E402
 import config_page as C  # noqa: E402
+import source_keys  # noqa: E402
 
 ADMIN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-admin"   # this run's made-up administrator, once per run
 
@@ -105,6 +106,7 @@ atexit.register(_tmp_rm)
 
 tmp = _tmp(tempfile.mkdtemp(prefix="lg_cfg_"))
 os.makedirs(os.path.join(tmp, "data"))
+source_keys.BOX = source_keys.Box(os.path.join(tmp, "data", source_keys.FILE), {})      # never this installation's
 with open(os.path.join(tmp, "data", C.FILE), "w") as f:      # a hand-edited file trying to switch security off
     json.dump({"values": {"MFA_REQUIRED": "0", "ACCESS_MODE": "public", "LD_PRELOAD": "/tmp/x.so",
                           "HEAVY_WAIT_S": "999", "FINDING_ACT_DAYS": "45"}}, f)
@@ -132,8 +134,32 @@ ok("in use, where from and default are told", by["FINDING_ACT_DAYS"]["value"] ==
 ok("nothing waits for a restart right after a start", not snap["pending_restart"])
 text = json.dumps(snap)
 ok("a secret is never in an answer, only whether it is set", "s3cret-value" not in text and "pk.made-up" not in text
-   and by["MONGO_PASSWORD"]["set"] is True and by["NVD_API_KEY"]["set"] is False)
+   and by["MONGO_PASSWORD"]["set"] is True and by["NVD_API_KEY"]["set"] is False
+   and by["GREYNOISE_API_KEY"]["set"] is False and by["ABUSEIPDB_API_KEY"]["set"] is False)
 ok("a shown setting gives the exact .env line to change", by["MFA_REQUIRED"]["env_line"] == "MFA_REQUIRED=1" and not by["MFA_REQUIRED"]["editable"])
+there = lambda e: {k: {x: i[x] for x in ("value", "source", "env_line")} | {"where": i.get("where")} for i in C.snapshot(tmp, e)["items"] if (k := i["key"]) in ("ABUSE_LOCK", "ACTIVITY_BELL")}  # noqa: E731
+import activity_switches as W  # noqa: E402
+W.STORE.open(os.path.join(tmp, "data"))
+ok("the two switches of LG Activity: nobody switched them: off, and where they are switched", there({}) == {k: {"value": "0", "source": "default", "env_line": None, "where": W.PAGE} for k in ("ABUSE_LOCK", "ACTIVITY_BELL")}, str(there({})))
+W.STORE.set("lock", True, "made-up")
+W.STORE.set("bell", True, "made-up")
+ok("... switched on there: the lock says the line that switches it off on the server, the alerts where", there({}) == {"ABUSE_LOCK": {"value": "1", "source": W.PAGE, "env_line": "ABUSE_LOCK=0", "where": None},
+   "ACTIVITY_BELL": {"value": "1", "source": W.PAGE, "env_line": None, "where": W.PAGE}}, str(there({})))
+ok("... a value in .env wins, with its line", [(v["value"], v["env_line"], v["where"]) for v in there({"ABUSE_LOCK": "0", "ACTIVITY_BELL": "0"}).values()] == [("0", "ABUSE_LOCK=0", None), ("0", "ACTIVITY_BELL=0", None)])
+W.STORE.open("")
+import location_switch as L  # noqa: E402
+os.environ["LG_OFFLINE_NAMES_DIR"] = os.path.join(tmp, "data")      # where the choice made in Settings is kept
+place = lambda e: {i["key"]: tuple(i.get(x) for x in ("value", "source", "env_line", "where", "editable")) for i in C.snapshot(tmp, e)["items"] if i["key"] in L.NAMES}  # noqa: E731
+CARD = "Settings → General → Location data"
+ok("the location data: nobody chose: off, not changed here, and the card that switches it is named", place({}) == dict.fromkeys(L.NAMES, ("no", "default", None, CARD, False)), str(place({})))
+with open(os.path.join(tmp, "data", L.FILE), "w", encoding="utf-8") as f:
+    f.write('{"on": true}')
+L.forget()
+ok("... switched on there: said, for both", place({}) == dict.fromkeys(L.NAMES, ("yes", "Settings → General", None, CARD, False)), str(place({})))
+ok("... the installer's own lines do not stand above that choice; a person's line in .env does, and is the one to change",
+   [place({k: "no" for k in L.NAMES} | {L.MARK: by})["NETWORK_LISTS"][:4:2] for by in (L.INSTALLER, "")] == [("yes", None), ("no", "NETWORK_LISTS=no")])
+os.environ.pop("LG_OFFLINE_NAMES_DIR")
+L.forget()
 helps = {i["key"]: i["help"] for i in C.snapshot(tmp, {"MFA_REQUIRED": "false", "REGISTRATION": "maybe", "TRUST_PROXY": "0"})["items"]}
 ok("a setting that is neither on nor off says what it counts as; a clear one says nothing of it",
    helps["MFA_REQUIRED"].startswith("Neither on nor off, so it counts as on.")
@@ -164,6 +190,17 @@ c = app.test_client()
 os.environ.pop("LG_CONFIG_APPLIED", None)
 r = c.get("/api/admin/config")
 ok("an administrator reads it", r.status_code == 200 and r.get_json()["items"])
+PLANTED = {"GREYNOISE_API_KEY": "made-up-greynoise-0123456789", "ABUSEIPDB_API_KEY": "made-up-abuseipdb-0123456789",
+           "GEOLITE_ACCOUNT_ID": "918273645546", "GEOLITE_LICENSE_KEY": "made_up_maxmind_0123456789"}
+os.environ.update(PLANTED)                     # as the service has them once .env is loaded
+try:
+    r = c.get("/api/admin/config")
+finally:
+    for k in PLANTED:
+        os.environ.pop(k, None)
+said = {i["key"]: i for i in r.get_json()["items"] if i["key"] in PLANTED}
+ok("the outside sources' keys: the answer says that each is set, and its bytes hold none", r.status_code == 200
+   and all(said[k]["set"] is True for k in PLANTED) and not any(v.encode() in r.data for v in PLANTED.values()), sorted(said))
 who["perms"] = {"view"}
 ok("without the Settings permission: refused", c.get("/api/admin/config").status_code == 403
    and c.post("/api/admin/config", json={"values": {"HEAVY_WAIT_S": 30}}).status_code == 403)
@@ -267,6 +304,13 @@ tab, pane, script = _parts(tags)
 ok("the Settings page (rendered for the Settings permission) has the Configuration tab", tab, why)
 ok("...its pane, hidden until the tab is chosen", pane, why)
 ok("...and loads its script", script, why)
+os.environ.update(PLANTED)
+try:
+    page = _env.get_template("settings.html").render(lg_perms={"view", "settings", "users"}, lg_me="p-made-up").encode()
+finally:
+    for k in PLANTED:
+        os.environ.pop(k, None)
+ok("...and the page's own bytes hold none of the outside sources' keys", b"tabConfig" in page and not any(v.encode() in page for v in PLANTED.values()))
 tags, why = _render({"view"})
 ok("without the Settings permission: no tab, no pane, no script", tags and not any(_parts(tags)), why or str(_parts(tags)))
 if PH.NODE:

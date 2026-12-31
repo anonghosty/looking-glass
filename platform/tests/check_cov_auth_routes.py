@@ -5,6 +5,7 @@
 in a temporary folder (r91 coverage). No server, no database; the installation's accounts, sessions, counters, roles,
 first-run code and audit log are never touched (each store is pointed at the temporary folder, the audit log at a list).
 - the gate: the automation key from this computer only; a session used from another address is ended and written down;
+  what an open page asks by itself (auth.BY_ITSELF) is no use of the session, a press is, and only the path decides;
   a password changed after the sign-in ends the session; long sessions get a new id after 12 hours; signed out, the
   platform's files do not exist; Peace of mind closes the work pages and exports; external accounts, management,
   advisors, auditors and researchers are sent to their own portal or refused; no complete list without 'export'
@@ -20,7 +21,7 @@ first-run code and audit log are never touched (each store is pointed at the tem
   reserved), each with its refusals (own account, last administrator, wrong kind of body, unknown role or action, CSRF,
   a 'stay signed in' session older than 12 hours); sessions (auditor reads, cannot end), the audit list, roles
 Run: .venv/bin/python tests/check_cov_auth_routes.py"""
-import base64, calendar, json, os, re, secrets, shutil, sys, tempfile, time, urllib.parse
+import base64, calendar, json, os, re, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
 import lg_inproc  # noqa: E402
@@ -130,11 +131,11 @@ try:
        "fingerprinting A, 2026-12-08)",
        c.get("/static/js/app.js", headers=HD).status_code == 404 and c.get("/static/css/auth.css", headers=HD).status_code == 404)
     r = c.get("/findings?x=1", headers=HD)
-    ok("signed out, a page: to the sign-in, with the page to come back to", r.status_code == 302 and "/login?next=/findings%3Fx%3D1" in r.headers["Location"], r.headers.get("Location"))
+    ok("signed out, a page: to the sign-in, whose address does not name it", r.status_code == 302 and r.headers["Location"] == "/login", r.headers.get("Location"))
     r = c.get("/findings?q=two%20words+%C3%A9", headers=HD)
-    asked = urllib.parse.parse_qs(urllib.parse.urlsplit(r.headers["Location"]).query)["next"]
+    asked = A.AUTH["page_asked"].unseal(r.headers["Set-Cookie"].split(";")[0].split("=", 1)[1])
     ok("…a space and an accented letter in its address stay percent-encoded on the way, so the page opens as asked",
-       asked == ["/findings?q=two%20words+%C3%A9"] and auth._safe_next(asked[0]) == asked[0], r.headers["Location"])
+       asked == "/findings?q=two%20words+%C3%A9", asked)
     cA, csrfA, tokA = client(ANALYST)
     r = cA.get("/api/me", headers=HD, environ_base=FAR)
     ok("a session cookie used from another address: refused and ended", r.status_code == 401 and auth._h(tokA) not in sessions.s)
@@ -156,6 +157,69 @@ try:
     n_before = len(logged)
     ok("a session in use is not written down as timed out (negative)",
        cA.get("/api/me", headers=HD).status_code == 200 and not [x for x in logged[n_before:] if x[0] == "session_expired"])
+    # what an open page asks by itself is checked each time and is no use: the page reaches the idle end
+    def left(user, *asks, persist=False, kind="seen", ago=0.6):
+        """The answers to these questions, each asked when 0.6 of the idle time has gone by since the one before."""
+        c, _csrf, tok = client(user, persist)
+        s, out = sessions.s[auth._h(tok)], []
+        for path, more in asks:
+            s[kind] -= sessions.limits(s)[kind == "created"] * ago
+            out.append(c.get(path, headers={**HD, **more.pop("headers", {})}, **more).status_code)
+        return out
+    BELL, PRESS = "/api/notifications", "/api/me"
+    ok("a page left open with the bell alone reaches the idle end", left(ANALYST, (BELL, {}), (BELL, {})) == [200, 401])
+    ok("…a press before it renews the session", left(ANALYST, (PRESS, {}), (BELL, {})) == [200, 200] and left(ANALYST, (PRESS, {}), (PRESS, {}), (BELL, {})) == [200] * 3)
+    from flask import g
+    require_login = next(f for f in A.app.before_request_funcs[None] if f.__name__ == "_require_login")
+
+    def gate(tok, path, method="GET", gone=0.0):
+        """Is this session still signed in when the path is asked, gone of its idle time after the question before? The sign-in's own
+        question alone: no route runs, so none looks for a database."""
+        s = sessions.s.get(auth._h(tok))
+        if s:
+            s["seen"] -= sessions.limits(s)[0] * gone
+        with A.app.test_request_context(path, method=method, headers={**HD, "Cookie": f"lg_session={tok}"}, environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+            require_login()
+            return bool(g.user)
+    for path in sorted(auth.BY_ITSELF):
+        tok = client(ADMIN)[2]
+        mine = sessions.s[auth._h(tok)]
+        was = mine["seen"] = time.time() - 100
+        ok(f"{path}: no use of the session, whatever the method", gate(tok, path) and gate(tok, path, "POST") and mine["seen"] == was, mine["seen"] - was)
+    # everything these pages ask by themselves, the bell and the pages' common questions among it
+    COMMON = [BELL, "/api/settings/public"]
+    OPEN = {"the map": [*COMMON, *(f"/api/{x}" for x in ("clock", "events", "replayed", "stats", "geo", "facets", "infections"))],
+            "the services page": [*COMMON, *(f"/api/svc/{x}" for x in ("clock", "events", "replayed", "stats", "regions", "facets", "glossary"))],
+            "Task monitor": [BELL, "/api/admin/monitor"], "Update": [BELL, "/api/admin/update"]}
+
+    def round_of(tok, asks):
+        return all([gate(tok, path) for path in asks])
+    for name, asks in OPEN.items():
+        tok = client(ADMIN)[2]
+        gate(tok, asks[0], gone=0.6)
+        ok(f"{name} left open reaches the idle end", round_of(tok, asks) and not gate(tok, asks[-1], gone=0.6))
+        tok = client(ADMIN)[2]
+        gate(tok, asks[0], gone=0.6)
+        ok(f"…a press on {name} renews the session", gate(tok, PRESS) and round_of(tok, asks) and gate(tok, asks[-1], gone=0.6) and not gate(tok, asks[-1], gone=0.6))
+    tok = client(ANALYST, True)[2]
+    sessions.s[auth._h(tok)]["seen"] -= 3 * sessions.idle
+    ok("with Stay signed in the map stays past the idle time", round_of(tok, OPEN["the map"]))
+    for path in ("/api/admin/users", "/api/admin/update", "/api/settings", "/api/findings"):
+        tok = client(ADMIN)[2]
+        ok(f"a change on a path of the list ({path}): the press told /api/me, so the session goes on", gate(tok, PRESS, gone=0.6) and gate(tok, path, "POST") and gate(tok, BELL, gone=0.6))
+        tok = client(ADMIN)[2]
+        ok("…without the press the change alone would not do", gate(tok, path, "POST", gone=0.6) and not gate(tok, BELL, gone=0.6))
+        tok = client(ADMIN)[2]
+        ok("…nobody there for longer than the idle time: the press and the change come too late", not gate(tok, PRESS, gone=1.1) and not gate(tok, path, "POST"))
+    says = {"headers": {"X-LG-Use": "1", "X-LG-Poll": "0", "X-Requested-With": "press"}, "query_string": {"use": "1", "press": "1"}}
+    ok("no header or parameter makes the bell's question use", left(ANALYST, (BELL, dict(says)), (BELL, dict(says))) == [200, 401])
+    ok("…nor a press none", left(ANALYST, (PRESS, {"headers": {"X-LG-Poll": "1"}, "query_string": {"use": "0"}}), (BELL, {})) == [200, 200])
+    ok("the bell's question is checked as any other: another address, another browser and the maximum age end the session",
+       left(ANALYST, (BELL, {"environ_base": FAR}), ago=0) == [401] and left(ANALYST, (BELL, {"headers": {"User-Agent": "another"}}), ago=0) == [401]
+       and left(ANALYST, (BELL, {}), kind="created", ago=1.1) == [401])
+    c, _csrf, tok = client(ANALYST, True)
+    sessions.s[auth._h(tok)]["seen"] -= 3 * sessions.idle
+    ok("Stay signed in keeps its own limits", c.get(BELL, headers=HD).status_code == 200 and left(ANALYST, (BELL, {}), (BELL, {}), persist=True) == [200, 401])
     import audit_portal as _AP
     ok("the Audit portal files it under Sessions with its own words",
        _AP.TAB_OF.get("session_expired") == "sessions" and "timed out" in _AP.LABEL.get("session_expired", ""))
@@ -308,7 +372,7 @@ try:
     secA = users.get(ANALYST)["totp"]
     c = A.app.test_client()
     c.post("/login", data={"username": ANALYST, "password": PW}, headers=HD)
-    r = c.post("/login", data={"step": "mfa", "code": fresh_code(secA), "next": "/"}, headers=HD)
+    r = c.post("/login", data={"step": "mfa", "code": fresh_code(secA)}, headers=HD)
     ok("password and code right, but expired: the new-password step, no session", r.status_code == 200 and "lg_session=" not in r.headers.get("Set-Cookie", "")
        and any(e == "password_expired" for e, *_ in logged))
     r = c.post("/login", data={"step": "expired", "password": "short", "password2": "short"}, headers=HD)
@@ -492,22 +556,37 @@ try:
     ok("…each role's display name beside its key (researcher: Researcher/TI; others their key)",
        r.json.get("names", {}).get("researcher") == "Researcher/TI" and r.json["names"].get("admin") == "admin", r.json.get("names"))
     ok("…sessions of accounts no longer active are ended on the way", not any(v["user"] == REVOKED for v in sessions.s.values()))
-    act = lambda name, body, c=cAd, csrf=csrfAd: post_json(c, f"/api/admin/users/{name}", body, csrf)
-    ok("a change without the CSRF token: 403", cAd.post(f"/api/admin/users/{ANALYST}", json={"action": "kick"}, headers=HD).status_code == 403)
+    act = lambda name, body, c=cAd, csrf=csrfAd: post_json(c, "/api/admin/users/change", {"name": name, **body}, csrf)
+    ok("a change without the CSRF token: 403", cAd.post("/api/admin/users/change", json={"name": ANALYST, "action": "kick"}, headers=HD).status_code == 403)
     # with the CSRF header, a form body is refused as the wrong kind of body before the route runs (415)
-    ok("a change sent as a form: 415", cAd.post(f"/api/admin/users/{ANALYST}", data={"action": "kick"}, headers=dict(HD, **{"X-CSRF-Token": csrfAd})).status_code == 415)
+    ok("a change sent as a form: 415", cAd.post("/api/admin/users/change", data={"name": ANALYST, "action": "kick"}, headers=dict(HD, **{"X-CSRF-Token": csrfAd})).status_code == 415)
     # a cross-site caller: a form body with no CSRF token, or a wrong one: refused, nothing runs (the analyst's sessions
     # stay), and the answer names no account
     _before = sorted(k for k, v in sessions.s.items() if v["user"] == ANALYST)
     for _label, _hdr in (("no CSRF token", HD), ("a wrong CSRF token", dict(HD, **{"X-CSRF-Token": "not-the-token"}))):
-        _r = cAd.post(f"/api/admin/users/{ANALYST}", data={"action": "kick"}, headers=_hdr)
+        _r = cAd.post("/api/admin/users/change", data={"name": ANALYST, "action": "kick"}, headers=_hdr)
         _body = _r.get_data(as_text=True)
         ok(f"a form change with {_label}: refused (403 or 415), nothing done, the answer names no account",
            _r.status_code in (403, 415) and sorted(k for k, v in sessions.s.items() if v["user"] == ANALYST) == _before
            and ANALYST not in _body and not any(e in ("user_kick", "kicked") for e, *_ in logged[-3:]),
            (_r.status_code, _body[:200]))
-    ok("a JSON list instead of an object: 400", act(ANALYST, ["kick"]).status_code == 400)
+    ok("a JSON list instead of an object: 400", post_json(cAd, "/api/admin/users/change", ["kick"], csrfAd).status_code == 400)
     ok("no such account: 404", act("cov-nobody", {"action": "kick"}).status_code == 404)
+    tok_ = sessions.create(ANALYST, "127.0.0.1", UA)
+    kicks = lambda: [x for x in logged if x[0] == "kicked"]
+    n_kicks, held = len(kicks()), sorted(k for k, v in sessions.s.items() if v["user"] == ANALYST)
+    odd = [post_json(cAd, "/api/admin/users/" + p, b, csrfAd).status_code for p in ("change", "passkeys/reset")
+           for b in ({"action": "kick"}, *({"name": n, "action": "kick"} for n in (None, "", 5, [ANALYST], {"n": ANALYST})))]
+    ok("...no name in the body, or one of another kind: 404 at both, never a 500", odd == [404] * 12, odd)
+    # a web address ends in logs: the name is sent in the body only, and the addresses that held it are unknown ones
+    old = [post_json(cAd, f"/api/admin/users/{ANALYST}" + p, {"name": ANALYST, "action": "kick"}, csrfAd) for p in ("", "/passkeys/reset")]
+    unknown = post_json(cAd, "/api/admin/made-up-route", {}, csrfAd)
+    ok("an account's name in the web address: answered as an unknown address, nothing done, the name not repeated",
+       [(r.status_code, r.get_data()) for r in old] == [(404, unknown.get_data())] * 2 and unknown.status_code == 404 and len(kicks()) == n_kicks
+       and held and sorted(k for k, v in sessions.s.items() if v["user"] == ANALYST) == held, [(r.status_code, r.get_data(as_text=True)[:80]) for r in old])
+    sessions.end(token=tok_)
+    named = sorted(r.rule for r in A.app.url_map.iter_rules() if r.arguments & {"name", "user", "username", "person", "who", "account"})
+    ok("no route takes a person's name in its address", not named, named)
     ok("revoking your own account: 400", act(ADMIN, {"action": "revoke"}).status_code == 400)
     ok("approving an active account: 400", act(ANALYST, {"action": "approve"}).status_code == 400)
     ok("approving with an unknown role (or a list): 400", act(PENDING, {"action": "approve", "role": ["admin"]}).status_code == 400)
@@ -520,7 +599,7 @@ try:
     cAuto = A.app.test_client()
     AH = dict(HD, **{"X-LG-Automation": AKEY})
     for a_ in ("revoke", "reset_mfa", "delete"):
-        r = cAuto.post(f"/api/admin/users/{ADMIN}", json={"action": a_}, headers=AH)
+        r = cAuto.post("/api/admin/users/change", json={"name": ADMIN, "action": a_}, headers=AH)
         ok(f"{a_} on the last administrator: 400", r.status_code == 400 and "last admin" in r.json["error"])
     cX, _, tokX = client(PENDING)
     r = act(PENDING, {"action": "role", "role": "external"})
@@ -591,7 +670,7 @@ try:
     cOld, csrfOld, tokOld = client(ADMIN, persist=True)
     sessions.s[auth._h(tokOld)]["created"] -= 13 * 3600
     sessions.s[auth._h(tokOld)]["rotated"] = time.time()
-    r = post_json(cOld, f"/api/admin/users/{ANALYST}", {"action": "kick"}, csrfOld)
+    r = post_json(cOld, "/api/admin/users/change", {"name": ANALYST, "action": "kick"}, csrfOld)
     ok("a 'stay signed in' session older than 12 hours can view but not change: 403, sign in again", r.status_code == 403 and r.json.get("reauth"))
 
     print("Sessions, the audit list, roles")
@@ -609,6 +688,11 @@ try:
     ok("…by its id: ended, written down", r.status_code == 200 and auth._h(tokE) not in sessions.s and any(e == "kicked" and t == EXTERNAL for e, _, t, _ in logged))
     r = cAd.get("/api/admin/audit?limit=many&offset=x", headers=HD)
     ok("the audit list with a limit that is not a number: the default, no error", r.status_code == 200 and "rows" in r.json)
+    seek = lambda body, tok: post_json(cAd, "/api/admin/audit", body, tok)  # noqa: E731
+    r = cAd.get(f"/api/admin/audit?q={EXTERNAL}", headers=HD)
+    ok("a search of the audit list in the web address: refused, not repeated", r.status_code == 405 and EXTERNAL not in r.get_data(as_text=True), r.status_code)
+    ok("...in the body it is answered, text or not, and without the form's token refused",
+       [seek({"q": q}, csrfAd).status_code for q in (EXTERNAL, "", ["x"], 7, None)] == [200] * 5 and seek({"q": EXTERNAL}, "made-up").status_code == 403)
     ok("an analyst cannot read the audit list", cAn.get("/api/admin/audit", headers=HD).status_code == 403)
     r = cAd.get("/api/admin/roles", headers=HD)
     ok("roles: the list, which are fixed, which permissions are exclusive", r.status_code == 200 and "auditor" in r.json["fixed"]

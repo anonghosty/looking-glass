@@ -60,6 +60,8 @@ TLP and signed by your organisation; one **note** per device and report, listing
 page), records, days seen, impact, infections, CVEs, the ATT&CK suggestion with its reason and the recommended
 action; and the **address**, described as a victim, linked to its malware, CVEs and techniques.
 
+The pictures below, and those of MISP, come from test systems, with example addresses and private AS numbers.
+
 ![OpenCTI: one grouping per device and report day, marked TLP:AMBER and signed by the CSIRT](media/connectors/opencti-groupings.png)
 
 ![OpenCTI: a Looking Glass note, one fact per line](media/connectors/opencti-note.png)
@@ -117,7 +119,7 @@ Each **report day** is its own unit:
 | A new day | a new event for that day | new groupings and notes for that day |
 | The same day, changed | the same event updated | the same objects updated |
 | Something no longer true for that day | its tags removed | revoked |
-| A day the quarterly purge removed | its event deleted | revoked |
+| A day the quarterly purge removed, by its own record | its event deleted | revoked |
 
 **A new day never overwrites an earlier one.** A device seen on the 23rd and 24th is in both days; the 23rd's note
 keeps saying "seen on 8 days", the 24th's says 9: history, not a duplicate.

@@ -101,6 +101,11 @@
       const h = el("h3", null, g);
       h.append(el("span", `cf-kind ${editable ? "edit" : "ro"}`, editable ? "can be changed here" : (g === "Secrets" ? "never shown" : "shown only")));
       box.append(h);
+      if (g === "Secrets") {
+        const p = el("p", "st-hint", "The keys of outside sources are added, replaced and removed on the "), a = el("a", null, "Keys tab");
+        a.href = "#keys";      // pipeline-settings.js opens the tab
+        p.append(a, "."); box.append(p);
+      }
       for (const i of items) box.append(row(i));
       out.push(box);
     }
@@ -202,6 +207,8 @@
     });
   }
   document.addEventListener("click", (e) => {
+    const back = asks() && e.target.closest?.("#pageBack button");
+    if (back) { leaving(e, () => back.click()); return; }
     const a = asks() && e.target.closest?.("a[href]");
     if (!a || e.button !== 0) return;
     // an item in the bell's list always leaves: its own click opens the page anew, also for a place on this page

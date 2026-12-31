@@ -118,7 +118,7 @@ def compare(folder, part, listed, recorded=None):
     links = SF.checked_links(folder, part)
     twice = {ln["rel"] for ln in links if ln.get("hard")}          # named once, as a second name, below
     wc = SF.working_copy(folder)                                   # the maintainer's own paths there: SF.maintainer_path
-    files = [r for r in SF.checked_files(folder, part) if not SF.kept(r) and not SF.maintainer_path(r, listed, wc)]
+    files = [r for r in SF.checked_files(folder, part) if not SF.not_checked(r) and not SF.maintainer_path(r, listed, wc)]
     changed, added = [], []
     for rel in files:
         if rel in twice:
@@ -380,6 +380,9 @@ def as_shipped(folder, rel, sha):
         return False
 
 
+STAYS = "{key} can hold passwords, and backups/ would keep them. Delete it yourself if nobody needs it."
+
+
 def quarantine(folder, part, rel, out=print, now=None):
     """Move one code file out of the code folders, never deleting it: <folder>/backups/quarantine-<time>/<rel>, with
     moved.log there (the file's SHA-256, when). Run by an administrator, as themselves (Security → Code check gives the
@@ -423,6 +426,9 @@ def quarantine(folder, part, rel, out=print, now=None):
             return NOT_CHECKED
         out(f"Moved to quarantine: {part}/{rel} ({found[rel]['special']}) is now {dst}. Start Looking Glass again.")
         return OK
+    if not (why or link or named_twice) and os.path.isfile(src) and SF.stays(src, rel):
+        out(f"Not moved: {STAYS.format(key=f'{part}/{rel}')} Nothing was changed.")
+        return NOT_CHECKED
     if not (why or link or named_twice) and os.path.isfile(src) and not os.path.islink(src) \
             and as_shipped(folder, rel, SF.sha256_of(src)):
         out(f"Not moved: {part}/{rel} is exactly the file the release ships. Nothing was changed.")
@@ -488,14 +494,16 @@ def printable(text, stream=None):
         return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
-def links_only(folder, part, out=print):
+def links_only(folder, part, out=print, own=""):
     """--links-only: every symbolic link in the folder, every file with a second name and every entry that is neither
     a file nor a folder (SF.checked_links: any name, any depth, the libraries in .venv/ and .venvs/ included), no file
     read, no list needed: fast enough to run before the service starts (ExecCondition in
     deploy/looking-glass.service.template). An entry outside the data folders is HIGH: exit 4, one plain line per
     entry (which, where it leads, the command that moves it aside). A symbolic link inside a data folder (data/,
     logs/, backups/) is one line "starting; reported" and does not stop the start (the daily code check puts it in
-    the bell and the audit log). Exit 0 and nothing said when there is nothing."""
+    the bell and the audit log). Exit 0 and nothing said when there is nothing.
+    own (--own-account FILE, the evidence feed's unit): the account does not own the folder, so what it cannot look at
+    (SF.out_of_sight) refuses the start too, and of a refused start FILE gets one kind and one path (note_refusal)."""
     folder = os.path.abspath(folder)
     said, say = [], out
 
@@ -514,6 +522,11 @@ def links_only(folder, part, out=print):
         else:
             out(f"Looking Glass code check (starting; reported to the administrators): {SF.link_words(part, ln)}. "
                 f"If it is not yours, move it aside with: {fix}")
+    closed = SF.out_of_sight(folder, part) if own else []
+    if closed:
+        out(f"Looking Glass not started: the check cannot look at {part}/{closed[0]}"
+            + (f" and {len(closed) - 1} more" if len(closed) > 1 else "") + " with the account it runs as. Let every account "
+            "read it (a file: chmod o+r, a folder: chmod o+rx), then start it again.")
     # what Python would import from the top of the folder before any daily check runs (SF.start_refusals: top level
     # only, no file read), and compiled Python beside the code (named; the services never read it)
     held = []
@@ -546,10 +559,46 @@ def links_only(folder, part, out=print):
             "moves them aside; deploy/verify_install.py lists them all.")
     if part == "platform" and os.environ.get("LG_START_RECORD") == "1":
         record_start(folder, [ln for ln in said if ln.startswith("Looking Glass not started")] if (refused or top) else [])
-    return HIGH_LINK if (refused or top) else OK
+    if own and (refused or closed or top):
+        note_refusal(own, *first_refusal(folder, refused, closed, top))
+    return HIGH_LINK if (refused or top or closed) else OK
 
 
 START_RECORD = "start_check.json"           # data/: the last refused start, for the administrators' bell
+
+
+def first_refusal(folder, links, closed, top):
+    """(kind, path) of the first thing that refused a start, for note_refusal()."""
+    if links:
+        if links[0].get("special"):
+            return "special file", links[0]["rel"]
+        return "second name" if links[0].get("hard") else "link", links[0]["rel"]
+    if closed:
+        if closed[0] in (SF.LIST_NAME, SF.FINGERPRINTS_NAME):
+            return "closed list", closed[0]
+        return "closed folder" if os.path.isdir(os.path.join(folder, closed[0])) else "closed file", closed[0]
+    return "foreign module", top[0][0]
+
+
+def _put(d, name, what, mode=0o600):
+    """what as <d>/<name>, in one step; nothing when d is a link or cannot be written."""
+    try:
+        if os.path.islink(d) or not os.path.isdir(d):
+            return
+        tmp = os.path.join(d, f".{name}.{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(what, fh)
+            os.fchmod(fh.fileno(), mode)
+        os.replace(tmp, os.path.join(d, name))
+    except OSError:
+        pass
+
+
+def note_refusal(path, kind, rel=""):
+    """A refused start of the evidence feed's unit (--own-account), for the web service's bell and evidence_feed.sh status. Another account
+    writes it, so it holds no sentence: one of the kinds in evidence_send.REFUSED and a path. Those two write the words themselves."""
+    _put(*os.path.split(path), {"kind": kind, "path": rel[:200]}, 0o644)
 
 
 def record_start(folder, lines, now=None):
@@ -557,19 +606,8 @@ def record_start(folder, lines, now=None):
     data/start_check.json ({at, refused: [line]}), so the administrators' bell says it once the service runs again
     (code_integrity.bell); a start that goes on leaves the record as it is. Written atomically, never through a link;
     a data/ the unit cannot write is left alone. The public front door says only that Looking Glass is not running."""
-    if not lines:
-        return
-    d = os.path.join(folder, "data")
-    try:
-        if os.path.islink(d) or not os.path.isdir(d):
-            return
-        tmp = os.path.join(d, f".{START_RECORD}.{os.getpid()}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"at": now or time.time(), "refused": [ln[:600] for ln in lines[:20]]}, fh)
-        os.replace(tmp, os.path.join(d, START_RECORD))
-    except OSError:
-        pass
+    if lines:
+        _put(os.path.join(folder, "data"), START_RECORD, {"at": now or time.time(), "refused": [ln[:600] for ln in lines[:20]]})
 
 
 # ------------------------------------------------------------------------------------------------ the command
@@ -707,6 +745,9 @@ def main(argv=None):
                     help="move this code file (relative to --folder) to backups/quarantine-<time>/, never deleting it")
     ap.add_argument("--links-only", action="store_true",
                     help="only the symbolic links where code is looked for (exit 4 when one points to a writable place)")
+    ap.add_argument("--own-account", metavar="FILE", default="",
+                    help="with --links-only, for a unit whose account does not own the folder: what it cannot look at refuses the "
+                         "start too, and FILE gets what kind of thing it was and where")
     ap.add_argument("--repo", default=REPO, help=argparse.SUPPRESS)
     ap.add_argument("--allowed-signers", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--key-fingerprint", default=KEY_FINGERPRINT, help=argparse.SUPPRESS)
@@ -723,11 +764,13 @@ def main(argv=None):
         return quarantine(a.folder, part, a.quarantine, out=say)
     if a.links_only:
         try:
-            return links_only(a.folder, part)
+            return links_only(a.folder, part, own=a.own_account)
         except Exception as e:          # noqa: BLE001  (the check could not finish: the start is refused)
             print(printable(f"Looking Glass not started: the start check could not look at the code folders "
                             f"({type(e).__name__}: {e}). Run deploy/verify_install.py to see what is there, then start "
                             "Looking Glass again."))
+            if a.own_account:
+                note_refusal(a.own_account, "not finished")
             return HIGH_LINK
     return run(a.folder, part, fetch=a.fetch, tag=a.tag, repo=a.repo, signers=a.allowed_signers,
                want_fp=a.key_fingerprint, keys_url=a.keys_url, out=say)

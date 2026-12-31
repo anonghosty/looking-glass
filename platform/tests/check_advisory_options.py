@@ -13,6 +13,7 @@ made-up names), no database:
 Reading the PDFs' own text needs pypdfium2: without it the run says so and exits 77 (a failure with LG_SUITE=all).
 Usage: tests/check_advisory_options.py"""
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -147,7 +148,10 @@ for look, brand in (("plain", "Example CSIRT"), ("designed", "")):
     if t is not None:
         ok(f"…the name at the top is {brand or 'left out'}", (brand in t) if brand else ("Looking Glass" not in t), "")
 ok("the TLP label keeps its black box and colour on any look (raw)", "self._raw = True" in csrc and "def tlp_mark" in csrc)
-ok("the logo's white card stays white on the plain look", "doc._raw = True" in src)
+# the logo section is one drawing for the advisory and the activity report since p8r (2026-12-29): pdf_logo.py
+lsrc = open(os.path.join(HERE, "pdf_logo.py"), encoding="utf-8").read().partition("def logo_section(")[2]
+ok("the logo's white card stays white on the plain look", "pdf_logo.logo_section(doc, " in src
+   and re.search(r"doc\._raw = True.*?\n    try:\n.*?setFillColor\(Color\(1, 1, 1, \.96\)\).*?\n    finally:\n        doc\._raw = False\n", lsrc, re.S) is not None)
 S = os.environ.get("LG_HELD_DIR", "")
 pick = lambda name, live: os.path.join(S, name + ".new") if S and os.path.exists(os.path.join(S, name + ".new")) else live  # noqa: E731
 ojs = open(pick("organisation.js", os.path.join(HERE, "static", "js", "organisation.js")), encoding="utf-8").read()

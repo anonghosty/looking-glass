@@ -8,13 +8,16 @@ recorded in the audit log); a key that is not the certificate's, the wrong domai
 one, a weak key, a missing intermediate and an untrusted root are refused with the reason; a wildcard covers one
 label. The installer offers it, never "No HTTPS" to the internet, and asks a typed confirmation for a public self-signed
 site; the bell warns before expiry. Needs openssl. Run: .venv/bin/python tests/check_install_cert.py"""
+import http.server
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -214,6 +217,57 @@ ok("deploy/install.sh notes the service's name in .env, and reload.sh reads it",
 ok("the renewal reloads the service and checks the site with the new certificate",
    all(x in open(os.path.join(HERE, "manage", "install_cert.sh")).read() for x in ("deploy/reload.sh", "--resolve", "previous-")))
 ok("it checks itself over real HTTPS for the domain (no -k)", "--resolve" in s and "SELF_CHECK_HTTPS" in s)
+# through Caddy only 200 says that Looking Glass is up and took the caller for this computer: any other caller is sent to the sign-in, which curl -f takes for success
+through = [x for t in (s, open(os.path.join(HERE, "deploy", "caddy_front.sh"), encoding="utf-8").read()) for x in t.splitlines() if "/healthz" in x and "curl" in x and "https://127.0.0.1" not in x and "$scheme" not in x]
+only_200 = lambda x: "%{http_code}" in x and "= 200 ]]" in x  # noqa: E731
+ok("both checks through Caddy ask for 200, not for any answer; planted: curl -sf is found", len(through) == 2 and all(map(only_200, through)) and not only_200('curl -sf "https://$h/healthz" >/dev/null'), through)
+
+
+def with_curl(lines):
+    """What each line's own [[ ]] says, with this computer's curl, against a small HTTPS server here that answers 200, then 302, then is gone,
+    and against one with another name in its certificate. The script's own settings are on; TRAP: its ERR trap would have fired."""
+    for name in ("lg.example.org", "other.example.org"):
+        ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}", "-keyout", P(name + ".key"), "-out", P(name + ".pem"))
+    time.sleep(1.1)                                          # never "not yet valid"
+    got = []
+    for case, name, code in (("200", "lg.example.org", 200), ("302", "lg.example.org", 302), ("another name", "other.example.org", 200), ("closed", "", 0)):
+        class Answers(http.server.BaseHTTPRequestHandler):
+            def do_GET(self, code=code):
+                self.send_response(code)
+                self.send_header("Location", "/login")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_a):
+                pass
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+        port = web.server_address[1]
+        if name:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(P(name + ".pem"), P(name + ".key"))
+            web.socket = tls.wrap_socket(web.socket, server_side=True)
+            threading.Thread(target=web.serve_forever, daemon=True).start()
+        else:
+            web.server_close()
+        for line in lines:
+            asked = re.search(r"\[\[ .* \]\]", line)
+            script = ('set -Eeuo pipefail; trap "echo TRAP" ERR; cab=(--cacert "$CA"); ca=("${cab[@]}"); if ' + asked.group(0) + "; then echo yes; else echo no; fi") if asked else "echo no such line"
+            r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env={
+                "PATH": os.environ["PATH"], "LOG": P("probe.log"), "CA": P((name or "lg.example.org") + ".pem"), "TLS_DOMAIN": "lg.example.org", "PUBLIC_PORT": str(port),
+                "host": "lg.example.org", "h": "lg.example.org", "pport": str(port)})
+            got.append((case, r.stdout.split()))
+        if name:
+            web.shutdown()
+            web.server_close()
+    return got
+
+
+ok("curl is here for it", bool(shutil.which("curl")))
+got = with_curl(through)
+ok("…run with the real curl: 200 is taken; 302, a certificate for another name and a closed port are not, and no error trap fires",
+   got == [("200", ["yes"])] * 2 + [(c, ["no"]) for c in ("302", "another name", "closed") for _ in range(2)], got)
+said = open(P("probe.log"), encoding="utf-8").read()
+ok("…the installer's log has curl's own reason for the last two", said.count("curl: (") == 2, said[-400:])
 ok("it recommends Block for the sender check in production", "Recommended: No at first, Yes in production" in s)
 # the security retest and the checks talk to this server over HTTPS: they must accept a bought certificate's chain too,
 # not only a self-signed one (2026-11-15, the fresh install on a test machine, every retest check failed "unable to get issuer")
