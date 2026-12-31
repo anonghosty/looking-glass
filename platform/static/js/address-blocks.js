@@ -13,12 +13,14 @@
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : (many || `${one}s`)}`;
+  let waits = "";                              // the day, while its reports are awaited (the newest answer)
   const cache = new Map(), done = new Set();   // AS number -> the promise of its blocks; the ones already answered
 
   async function get(url) {
     const r = await fetch(url, { credentials: "same-origin", cache: "no-store" });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    if (d.awaited != null) waits = d.awaited;
     return d;
   }
   /** one network's blocks, asked once per page */
@@ -51,7 +53,7 @@
   /** what a block shows beside it in a network's row: its records yesterday in that network */
   function recordsText(asn, records, info) {
     const n = records != null ? records : ((info && info.nets && info.nets[String(asn)]) || 0);
-    if (!n) return "no records yesterday";
+    if (!n) return window.LGLoader.none(waits, "no records yesterday", "short");
     return info && info.part && records == null ? `in a block with ${plural(n, "record")} yesterday` : `${plural(n, "record")} yesterday`;
   }
   /** "3 of 120 blocks chosen" (the collapsed row) */
@@ -125,7 +127,7 @@
         li.append(lab); ul.append(li);
       }
       if (!hits.length) ul.append(el("li", "nb-empty muted", s ? "No block matches."
-        : "No address blocks with records yesterday. If a block of this network is yours, add it below."));
+        : `${window.LGLoader.none(waits, "No address blocks with records yesterday.")} If a block of this network is yours, add it below.`));
       more.hidden = all || hits.length <= FIRST;
       more.textContent = `Show all ${plural(hits.length, "block")}`;
       counted(shown.length, hits.length);

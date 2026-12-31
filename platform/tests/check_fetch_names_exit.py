@@ -73,7 +73,7 @@ def bad():
 F.audit = lambda *a, **k: None                    # the audit log of the temporary folder is not the point here
 F.audit_event = lambda *a, **k: None
 scheduled = []
-F.schedule = lambda on: scheduled.append(on) or 0
+F.schedule = lambda on, only="": scheduled.append(on) or 0
 
 
 def run(misp, attack, kev, argv=("--force",)):
@@ -111,13 +111,13 @@ ok("...and downloads now", rc == 0 and last.startswith("DOWNLOADED:"), (rc, last
 scheduled.clear()
 rc, last = run(bad, bad, bad, ("--force", "--schedule"))
 ok("...a failed download still fails the command", rc == 1, rc)
-F.schedule = lambda on: scheduled.append(on) or 1        # no crontab on this computer
+F.schedule = lambda on, only="": scheduled.append(on) or 1        # no crontab on this computer
 scheduled.clear()
 rc, last = run(good(10), good(20), good(30), ("--force", "--schedule"))
 ok("downloads fine but nothing scheduled (no crontab): 4, never 1 (1 is \"every download failed\")", rc == 4 and last.startswith("DOWNLOADED:"), (rc, last))
 rc, _ = run(good(10), bad, good(30), ("--force", "--schedule"))
 ok("…a failed download still says so first (3)", rc == 3, rc)
-F.schedule = lambda on: scheduled.append(on) or 0
+F.schedule = lambda on, only="": scheduled.append(on) or 0
 scheduled.clear()
 rc, _ = run(bad, bad, bad, ("--schedule",))
 ok("--schedule alone only schedules (no download)", rc == 0 and scheduled == [True], (rc, scheduled))
@@ -305,6 +305,17 @@ except urllib.error.HTTPError as exc:
     r304 = exc.code
 ok("a 304 to a request that asked for nothing conditional is an error, not \"not modified\"", r304 == 304, r304)
 SERVER[U2].pop("force304")
+far = F.AM.KEV_RAW + "mappings/kev/attack-1.0/kev-01.01.2026/enterprise/far-side-name.json"      # its listing names the file
+SERVER[far] = {"body": b"{}"}
+WHY = []
+for refused_by in ({"limit": 1}, {"want": "0" * 64}):
+    try:
+        F._fetch(far, **refused_by)
+    except RuntimeError as exc:
+        WHY.append(F.plainly(exc))
+SERVER.pop(far)
+ok("a refused download is said without the file's name or address: the far side may have chosen it",
+   len(WHY) == 2 and "larger than" in WHY[0] and "SHA-256" in WHY[1] and not any("far-side" in w or "/" in w for w in WHY), WHY)
 ok("no temporary download is left behind", not [f for f in os.listdir(TMP) if f.startswith(".lg-dl-")], os.listdir(TMP))
 
 print("== --help and wrong arguments: the help, no download, no file (n10p)")
@@ -320,7 +331,7 @@ def no_call(*a, **k):
 
 F._open = no_call
 F.fetch_misp = F.fetch_attack = F.fetch_kev = lambda *a, **k: calls.append("fetch") or {"entries": 1}
-F.schedule = lambda on: calls.append(("schedule", on)) or 0
+F.schedule = lambda on, only="": calls.append(("schedule", on)) or 0
 for argv, want in ((["--help"], 0), (["-h"], 0), (["--force", "--help"], 0), (["--hepl"], 2), (["--force", "extra"], 2),
                    (["--only"], 2), (["--only", "nope"], 2), (["--by"], 2), (["--schedule", "--bogus"], 2)):
     empty = _tmp(tempfile.mkdtemp(prefix="lg-names-help-"))
@@ -337,7 +348,7 @@ for argv, want in ((["--help"], 0), (["-h"], 0), (["--force", "--help"], 0), (["
     calls.clear()
 F.DATA = TMP
 ok("a wrong argument says which, first", F.wrong_argument(["--hepl"]) == "unknown argument: --hepl"
-   and F.wrong_argument(["--only", "x"]) == "--only takes misp, attack or kev" and F.wrong_argument(["--by"]) == "--by needs a value")
+   and F.wrong_argument(["--only", "x"]) == "--only takes misp, attack, kev, networks, regions, names or location" and F.wrong_argument(["--by"]) == "--by needs a value")
 ok("what the installer, the cron line and the Definitions page pass is still taken",
    not any(F.wrong_argument(a) for a in (["--schedule"], ["--by", "installer"], ["--status"], ["--force", "--by", "-odd-name"],
                                           ["--by", "schedule"], ["--unschedule"], ["--force", "--schedule"], ["--full", "--only", "kev"])))
@@ -358,8 +369,21 @@ for argv, want in ((["--by", "--status"], (False, "", "--status", False)),
     ok(f"{' '.join(argv)}: a refresh by {argv[argv.index('--by') + 1]!r}, the word not read as an option",
        rc == 0 and ran == [want] and not calls and "Usage:" not in out.getvalue() + err.getvalue(), (rc, ran, calls))
     ran.clear(); calls.clear()
+seen_env = []
+F.refresh = lambda force, only, by, full=False: seen_env.append((by, "LG_REFRESH_BY" in os.environ)) or 0
+for label, given, argv, want in (("no --by: the name in the environment", "made-up-name", ["--force"], "made-up-name"), ("--by wins", "made-up-name", ["--force", "--by", "schedule"], "schedule"),
+                                 ("cut as --by is", "n" * 90, ["--force"], "n" * 60), ("an option word is a name", "--unschedule", ["--force"], "--unschedule"),
+                                 ("empty: as before", "", ["--force"], "manage script")):
+    os.environ["LG_REFRESH_BY"] = given
+    seen_env.clear()
+    rc = F.main(argv)
+    ok(f"who asked, {label}; gone from the environment before anything runs", rc == 0 and seen_env == [(want, False)] and "LG_REFRESH_BY" not in os.environ, (rc, seen_env))
+os.environ["LG_REFRESH_BY"] = "made-up-name"
+with redirect_stdout(io.StringIO()):
+    F.main(["--help"])
+ok("...with --help too", "LG_REFRESH_BY" not in os.environ)
 ok("--help after a --by value still shows the help", F.parse(["--by", "x", "--help"])[2] is True
-   and F.parse(["--by", "--help"])[2] is False and F.parse(["--only", "--help"])[3] == "--only takes misp, attack or kev")
+   and F.parse(["--by", "--help"])[2] is False and F.parse(["--only", "--help"])[3] == "--only takes misp, attack, kev, networks, regions, names or location")
 F.refresh = real_refresh
 # the script itself, as a person types it: a fresh process, the data folder pointed at one that does not exist
 py = os.path.join(ROOT, ".venv", "bin", "python")

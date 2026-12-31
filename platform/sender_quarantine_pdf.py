@@ -58,8 +58,8 @@ def build(d):
            _p(f"Period {d['from']} to {d['to']} (UTC, both days included) · generated {d['generated']} by {d['by']} · read only", st["sub"]),
            Spacer(1, 6),
            _p("What this is", st["h"]),
-           _p("Every e-mail of the period that the pipeline's sender check quarantined. An e-mail neither validly signed by "
-              f"{d.get('domain') or 'shadowserver.org'} (nor a subdomain) nor sent From it is not a Shadowserver report: it is quarantined "
+           _p("Every e-mail of the period that the pipeline's sender check quarantined. A Shadowserver e-mail is validly signed by "
+              f"{d.get('domain') or 'shadowserver.org'} (or a subdomain) or sent From it. Any other e-mail is quarantined "
               "whatever the blocking setting, and no report is taken from it. With blocking on, a Shadowserver e-mail that does "
               "not pass (also one a mail gateway signed again on the way) is held back "
               "too, until an administrator releases it. Each quarantined e-mail is recorded with its attachments' names, sizes "

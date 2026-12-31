@@ -90,6 +90,9 @@ ALLOWED["1.9.3.1"] = (PRODUCT_VERSION + " (openresty/1.9.3.1, the browser check'
                       ("platform/tests/browser_checks.py",))
 ALLOWED["120.0.0.0"] = (PRODUCT_VERSION + " (a browser's user agent, Chrome/120.0.0.0)",
                         ("platform/tests/check_masked_event_fields.py",))
+for a in ("142.0.0.0", "143.0.0.0", "144.0.0.0"):
+    ALLOWED[a] = (PRODUCT_VERSION + " (a browser's user agent, Chrome/143.0.0.0, the version before and the one after)",
+                  ("platform/tests/check_sessions_end.py",))
 ALLOWED["2.0.1.3"] = ("a version as products print it: kept after a product name (Apache/2.0.1.3), masked after a "
                       "version word (version 2.0.1.3): the one value shows both rules",
                       (FINDER, "platform/tests/check_host_label_text.py", "docs/TECHNICAL_REFERENCE.md") + FINDER_TESTS)
@@ -106,6 +109,17 @@ ALLOWED["26.0.0.1"] = ("one above ip_find.PRODUCT_VERSION_MAX: an address even a
                        ("platform/tests/check_ip_find.py",))
 ALLOWED["172.32.0.1"] = ("the first address after the 172.16.0.0/12 private range: where it ends, so it must be "
                          "public", ("platform/tests/check_db_connect.py",))
+OWN, DOOR = None, os.path.join(ROOT, "platform", "deploy", "door.py")
+if os.path.isfile(DOOR):      # without it no such network is allowed, and the check reads the rest
+    with open(DOOR, encoding="utf-8") as f:
+        OWN = re.search(r"^SCANNERS_FROM = .*?\]$", f.read(), re.M | re.S)
+for a in re.findall(r'"([0-9a-f.:]+)/\d+"', OWN[0] if OWN else ""):
+    ALLOWED[a] = ("one of Shadowserver's own networks: the code itself works with it, it is no example",
+                  ("platform/deploy/door.py", "platform/visitor_memory.py"))
+for a in ("198.41.0.0", "198.41.0.4", "199.9.14.201", "192.33.4.12", "193.0.14.129", "216.218.206.1", "216.218.206.66", "162.249.71.9",
+          "199.165.159.1", "2620:24:c040::1", "224.0.0.1", "2600:1:1:a::", "2600:1:1:a::10", "2600:1:1:f::", "2600:1:1:f::1", "2600:1:1:f::9"):
+    ALLOWED[a] = ("the door shuts out public addresses only, so its test needs some (four are Shadowserver's); nothing is sent to them",
+                  ("platform/tests/check_door.py",))
 # the project's former name (rot13: this file does not write it) and where the code still recognises it
 FORMER = codecs.decode("guerngznc", "rot13")
 FORMER_H = "adf64f2deac428f066580743"                            # h(FORMER): the name above decodes as intended

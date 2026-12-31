@@ -155,9 +155,10 @@ def _asks(head, rows, S):
 
 
 def _unbroken(head, rows, S, widths):
-    """(letters, widths): the columns wide enough that no word breaks in two (a word up to a quarter of the table); the
-    room comes from the columns with the most to spare. Smaller letters only for a table whose words do not fit at the
-    normal size; where they do not fit at the smallest either, _asks' turns decide, the short words first."""
+    """(letters, widths): the columns wide enough that no word breaks in two (a word up to a quarter of the table, up to
+    half of it where the others still fit); the room comes from the columns with the most to spare. Smaller letters only
+    for a table whose words do not fit at the normal size; where they do not fit at the smallest either, _asks' turns
+    decide, the short words first."""
     total, asks = sum(widths), _asks(head, rows, S)
     for letters in LETTERS:
         floors = [0.0] * len(widths)
@@ -169,9 +170,10 @@ def _unbroken(head, rows, S, widths):
             break
     else:
         floors = [0.0] * len(widths)
+    for part in (4, 2):                                              # nothing left to give for a quarter where all fit
         for _turn, n, i in asks:
             n = n * letters / LETTERS[0] + 8.5
-            if floors[i] < n <= total / 4 and sum(floors) - floors[i] + n <= total:
+            if floors[i] < n <= total / part and sum(floors) - floors[i] + n <= total:
                 floors[i] = n
     wide = [max(w, f) for w, f in zip(widths, floors)]
     over, spare = sum(wide) - total, sum(wide) - sum(floors)
@@ -180,11 +182,19 @@ def _unbroken(head, rows, S, widths):
     return letters, [w - over * (w - f) / spare for w, f in zip(wide, floors)]
 
 
-def _at_hyphens(word, room, style):
-    """The lines of a word wider than its column, each ended after a hyphen where one fits (reportlab breaks by letters)."""
-    lines, parts = [""], word.split("-")
-    for piece in [p + "-" for p in parts[:-1]] + parts[-1:]:
-        if lines[-1] and pdfmetrics.stringWidth(lines[-1] + piece, style.fontName, style.fontSize) > room:
+_JOINT = re.compile(r"[-/._:@]")
+
+
+def _at_joints(word, room, style):
+    """The lines of a word wider than its column, each ended after a hyphen where one fits, in a part without one after
+    / . _ : or @ (reportlab breaks by letters)."""
+    def wide(s):
+        return pdfmetrics.stringWidth(s, style.fontName, style.fontSize) > room
+    lines, pieces = [""], []
+    for part in re.split(r"(?<=-)", word):
+        pieces += re.split(r"(?<=[/._:@])(?![/._:@])", part) if wide(part) else [part]
+    for piece in pieces:
+        if lines[-1] and wide(lines[-1] + piece):
             lines.append("")
         lines[-1] += piece
     return "<br/>".join(t(x) for x in lines)
@@ -193,7 +203,8 @@ def _at_hyphens(word, room, style):
 class _Rows(Table):
     """A table whose tall last row starts on the page and goes on on the next, in one step: split between two rows first,
     the rest of the page took the tall row's start with the heading a second time (2026-12-24). _calc and _splitRows are
-    reportlab's own inner names: a version without them, or with other arguments, splits as it does by itself."""
+    reportlab's own inner names: a version without them, or with other arguments, splits as it does by itself.
+    The part on the next page starts with the row's first cell again (its address or name), so it says whose it is."""
 
     def split(self, availWidth, availHeight):
         try:
@@ -201,7 +212,14 @@ class _Rows(Table):
             parts = self._splitRows(availHeight, doInRowSplit=1)
         except (AttributeError, TypeError):
             parts = None
-        return parts or super().split(availWidth, availHeight)
+        parts = parts or super().split(availWidth, availHeight)
+        if len(parts) == 2:
+            above, below, row = parts[0]._cellvalues[-1][0], parts[1]._cellvalues, self.repeatRows
+            tall = sum(getattr(f, "height", 0) for f in above) if isinstance(above, (list, tuple)) else 0
+            if not below[row][0] and 0 < tall <= 30:          # printed whole above: a name of up to three lines, not a long text
+                below[row][0] = above
+                parts[1]._argH[row] = max(parts[1]._argH[row] or 0, tall + 6)
+        return parts
 
 
 def data_table(head, rows, S, widths, zebra=True, repeat=1):
@@ -210,11 +228,11 @@ def data_table(head, rows, S, widths, zebra=True, repeat=1):
     if letters != LETTERS[0]:
         cell, cellb = (s.clone(s.name + "_small", fontSize=s.fontSize * letters / LETTERS[0], leading=s.leading * letters / LETTERS[0]) for s in (cell, cellb))
     data = [[P(t(h), cellb) for h in head]]
-    whole = functools.cache(lambda w, room: _at_hyphens(w, room, cell))      # a name or a date stands in many rows: measured once a column
+    whole = functools.cache(lambda w, room: _at_joints(w, room, cell))      # a name or a date stands in many rows: measured once a column
 
     def words(c, i):
         s = _cell(c)
-        return " ".join(whole(w, widths[i] - 8) if "-" in w else t(w) for w in s.split(" ")) if "-" in s else t(s)
+        return " ".join(whole(w, widths[i] - 8) if _JOINT.search(w) else t(w) for w in s.split(" ")) if _JOINT.search(s) else t(s)
     for r in rows:
         data.append([c if isinstance(c, Paragraph) else P(words(c, i), cell) for i, c in enumerate(r)])
     tb = _Rows(data, colWidths=widths, repeatRows=repeat, splitInRow=1)      # reportlab 4: a tall row may continue on the next page
@@ -530,12 +548,8 @@ def attack_groups(cards):
             names = by.setdefault((tid, rank, "; ".join(bits)), [])
             if name not in names:
                 names.append(name)
-        if att.get("source"):
-            s, made = f"Source: {att.get('licence') or att['source']}", att.get("mapped_with")
-            if made:                                       # the mapping can be older than the copy its names are from
-                s += f" Mapped with ATT&CK v{made}" + (f"; the names are those of v{att['version']}." if att.get("version") not in (None, "", made) else ".")
-            if s not in sources_:
-                sources_.append(s)
+        if att.get("source") and (s := attack_map.source_line(att)) not in sources_:
+            sources_.append(s)
     key = getattr(attack_map, "_code_key", lambda c: str(c))
     return [(tid, text, names) for (tid, _rank, text), names in sorted(by.items(), key=lambda kv: (key(kv[0][0]), kv[0][1]))], version, sources_
 
@@ -555,7 +569,7 @@ def attack_section(cards, S, issues=False):
         line = []
         for _id, text, names in entries:
             if line:                                   # the code, name and tactic are said: only what holds for these names
-                text = text.rpartition(" · ")[2] if " · " in text else text[max(text.find("("), 0):]
+                text = text.rpartition(" · ")[2] if " · " in text else text.partition(": ")[2] or text
             text = re.sub(r"(^|· )(Observed|Possible)\b", lambda m: f'{m.group(1)}<font color="{CERT_HEX[m.group(2)]}"><b>{m.group(2)}</b></font>', t(text))
             line.append(f"{text}. <b>Mapped for:</b> {t(', '.join(names))}.")
         out.append(P(" ".join(line), S["meta"]))
@@ -568,10 +582,12 @@ def attack_section(cards, S, issues=False):
 # ------------------------------------------------------------------ the document
 def build(spec):
     """spec: platform, platform_label, title (card), selection, day, generated_by, scope, demo, intro,
-    summary_points [str], kpis [(value, label)], hours [24], peak_hour, charts [(title, rows)], enrichment {name: card},
+    summary_points [str], kpis [(value, label)], kpis_note (a line under them), hours [24], peak_hour, charts [(title, rows)], enrichment {name: card},
     enrichment_stats {name: str}, enrichment_note, columns [[key, label]], rows [dict], total, breakdowns [(title, head, rows)],
     glossary [(title, def, url)], sources [str]."""
     S = styles()
+    issues = spec.get("enrichment_title") == "Issues explained"
+    one = "issue" if issues else "infection / category"             # what the list's entries are, as its cards say it
     buf = io.BytesIO()
     page = landscape(A4)
     W = page[0] - 30 * mm
@@ -622,6 +638,8 @@ def build(spec):
         st.append(P(t(s), S["bullet"], bulletText="•" if _FONT.get("unicode") else "-"))
     st.append(Spacer(1, 8))
     st.append(dash_tiles(spec.get("kpis") or [], W))
+    if spec.get("kpis_note"):
+        st.append(P(t(spec["kpis_note"]), S["meta"]))
     st.append(Spacer(1, 6))
     h = dash_activity(spec.get("hours"), spec.get("peak_hour"), W, "Records" if "services" in str(spec.get("platform_label", "")).lower() else "Events")
     if h:
@@ -665,7 +683,7 @@ def build(spec):
         once = Once(cards)                 # a note, definition or required action shared by several cards: printed once
         for name, x in cards:
             st.append(enrichment_block(name, x, stats.get(name), S, W, attack=False, once=once))
-        st += attack_section(cards, S, issues=spec.get("enrichment_title") == "Issues explained")
+        st += attack_section(cards, S, issues=issues)
 
     # ---- breakdowns
     charts = [(title, rows) for title, rows in (spec.get("charts") or []) if len([r for r in rows if r.get("count")]) >= 2]
@@ -694,11 +712,11 @@ def build(spec):
         st.append(P(t(f"The complete list behind this figure ({total:,} entr{'y' if total == 1 else 'ies'}: {spec.get('title', '')}) "
                       f"is in the CSV file delivered with this report, {spec['csv_name']}. Open it in a spreadsheet program "
                       "(Excel, LibreOffice Calc, Google Sheets). It has the same columns as the list on the platform"
-                      + (", plus what each infection / issue is" if any(k == "_explained" for k, _ in cols) else "")
+                      + (f", plus what each {one} is" if any(k == "_explained" for k, _ in cols) else "")
                       + "." + (" The Priorities section above shows the entries to follow up first." if spec.get("priorities") else "")), S["body"]))
         st.append(P(t("Columns: " + ", ".join(lbl for _, lbl in cols) + "."), S["meta"]))
     elif cols:
-        more = [said for k, said in (("_explained", "what each infection / category is"), ("_source", "which sources know it"), ("_attack", "its MITRE ATT&CK techniques"))
+        more = [said for k, said in (("_explained", f"what each {one} is"), ("_source", "which sources know it"), ("_attack", "its MITRE ATT&CK techniques"))
                 if any(c == k for c, _ in cols)]
         total = spec.get("total", len(rows))
         st.append(CondPageBreak(70 * mm))
@@ -732,8 +750,11 @@ def build(spec):
         bits = [f'<font color="{pill[lv]}"><b>{pdf_refs.WORD[lv].upper()}</b></font>']
         bits += [f'<font color="#ef5d6c"><b>{t(f)}</b></font>' if f == "Actively exploited" else t(f) for f in flags]
         return " · ".join(bits)
+    said = pdf_refs.intro_text(gs, missing=[ti for ti, _d, u in gl if not u])
+    top = [P("References", S["h1"]), P(t(said), S["meta"])] if said else []
+    st += [] if gs else top                                         # no page to list: which reports have none is still said
     for i, g_ in enumerate(gs):
-        head = [P("References", S["h1"]), P(t(pdf_refs.intro_text(gs, missing=[ti for ti, _d, u in gl if not u])), S["meta"])] if i == 0 else []
+        head = top if i == 0 else []
         if g_["kind"] == "name":
             e = [P(f"<b>{t(g_['title'])}</b> · {flags_html(g_['level'], g_['flags'])}", S["body"])]
             e += [link(u, S["link"]) for u in g_["refs"]]

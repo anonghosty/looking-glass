@@ -389,8 +389,8 @@ try:
     fill(t, "192.0.2.11")
     told = address_jail.bell(json.load(open(p))["told"], clock[0])
     ok("two locks and 1,500 refused tries: one message, with both numbers", len(told) == 1 and "2 locks of addresses" in told[0]["title"] and "at least 1,500 more tries" in told[0]["text"], told)
-    ok("...without an address, for administrators only, opening Locked sign-ins", "192.0.2." not in json.dumps(told) and told[0]["perms"] == ("users",)
-       and told[0]["perms_all"] == ("audit",) and told[0]["link"] == "/admin#locks", told)
+    ok("...without an address, for administrators only, opening Access locks", "192.0.2." not in json.dumps(told) and told[0]["perms"] == ("users",)
+       and told[0]["perms_all"] == ("audit",) and told[0]["link"] == "/activity#locked", told)
     key = told[0]["key"]
     knock(t, 100)
     ok("...more of them the same day: the same message, it does not ring again", [x["key"] for x in address_jail.bell(t.told, clock[0])] == [key])

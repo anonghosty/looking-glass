@@ -1899,6 +1899,20 @@ try:
     ok("…and so is a value that only starts like a place's name", "near.py" in found, sorted(found))
     for f in ("mover.py", "real.py", "near.py"):
         (p / f).unlink()
+    # each kind of key and password by its name, in a settings line and in JSON (2026-12-29: a licence key was passed over)
+    value = "made_up" + "_value_0123456789"
+    kinds = ("GEOLITE_LICENSE_KEY", "SOME_LICENCE_KEY", "SOME_ACCESS_KEY", "COPY_SEAL_KEY", "SOME_SIGNING_KEY", "SOME_ENCRYPTION_KEY", "SOME_MASTER_KEY",
+             "SOME_PWD", "SOME_PASSPHRASE", "NVD_API_KEY", "SOME_PRIVATE_KEY")
+    missed = [k for k in kinds if not SG.looks_secret(f"# made up\n{k}={value}\n".encode())]
+    ok("a line NAME=value is found for every kind of key and password", not missed, missed)
+    small = ("license_key", "licence_key", "access_key", "seal_key", "signing_key", "encryption_key", "master_key", "passphrase", "pwd", "api_key", "private_key")
+    missed = [k for k in small if not SG.looks_secret(f'{{"{k}": "{value}"}}'.encode())]
+    ok("...and in JSON", not missed, missed)
+    (p / "left.txt").write_text(f"GEOLITE_LICENSE_KEY={value}\n")
+    ok("...a file with one left in the folder is a finding", "left.txt" in {f["path"] for f in SG.check(p)["findings"]})
+    (p / "left.txt").unlink()
+    ok("no value, a placeholder, a public key and the shell's own folder are not", not any(SG.looks_secret(x.encode()) for x in (
+        "GEOLITE_LICENSE_KEY=\n", "GEOLITE_LICENSE_KEY=<your license key>\n", f"BACKUP_PUBLIC_KEY={value}\n", "PWD=/home/made-up\n", '{"license_key": ""}')))
     # documentation placeholders (2026-12-08: docs/MAIL_SETUP.md was reported for "<...>" values): not a finding; a
     # real-looking value on the same line still is. Names and values built here, so this file itself does not look like one.
     pw, cs = "IMAP_" + "PASS" + "WORD", "MS_CLIENT_" + "SEC" + "RET"

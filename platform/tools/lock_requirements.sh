@@ -36,9 +36,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-python3 -m venv "$T/tools"
+python3 -I -X "$LG_PYX" -m venv "$T/tools"
 # the lock tool itself comes from its own lock, checked like everything else
-"$T/tools/bin/python" -m pip install -q --disable-pip-version-check --require-hashes -r "$PF/tools/lock_tools.lock"
+"$T/tools/bin/python" -I -X "$LG_PYX" -m pip install -q --disable-pip-version-check --require-hashes -r "$PF/tools/lock_tools.lock"
 export CUSTOM_COMPILE_COMMAND="tools/lock_requirements.sh"
 compile() {  # FOLDER INPUT OUTPUT
   ( cd "$1" && "$T/tools/bin/pip-compile" --quiet --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url \
@@ -54,7 +54,7 @@ for d in "$PF" "$DB" "$DOCS"; do
   # every dependency of every library is in the lock, on each supported Python and processor (a dependency some Python
   # versions need and others not would otherwise be missing there)
   for py in 3.12 3.13 3.14; do for m in x86_64 aarch64; do
-    if ! "$T/tools/bin/python" -m pip install -q --disable-pip-version-check --dry-run --ignore-installed --target "$T/dry" \
+    if ! "$T/tools/bin/python" -I -X "$LG_PYX" -m pip install -q --disable-pip-version-check --dry-run --ignore-installed --target "$T/dry" \
          --require-hashes --only-binary=:all: --python-version "$py" --implementation cp \
          --platform "manylinux_2_28_$m" --platform "manylinux2014_$m" --platform "manylinux_2_17_$m" \
          -r "$d/requirements.lock" > "$T/dry.log" 2>&1; then

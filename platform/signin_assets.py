@@ -12,7 +12,8 @@ answers before sign-in (auth.PUBLIC_STATIC is empty), and the sign-in pages carr
 * on the authenticator set-up page only, the QR-code library (VENDOR: qrcode-generator 1.4.4, MIT, the file as it was
   published, checked against its pinned hash at each build; until 2026-12-11 it came from cdnjs, which then saw
   every set-up and the browser named an outside library);
-* the globe's outline (static/data/land-110m.json) as a JSON data block, checked against the hash auth-bg.js pins.
+* the globe's outline (static/data/land-110m.json) as a JSON data block, checked against the hash auth-bg.js pins; it is
+  only a drawing, so a file that is missing or not the pinned one is left out (never used) and the page is there without it.
 
 Each is built from the files on disk without comments (comment_strip.py) and with the white space taken out, and the
 platform's "lg-" names (classes, data- attributes, animation names, the scripts' globals and properties) are renamed
@@ -28,6 +29,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -53,6 +55,7 @@ NAME_RX = re.compile(r"(?:(?<![\w$-])|(?<=data-)|(?<=[^\w$]_))"
                      r"|lg\.[a-z]+(?![\w-]))")
 _WORD = re.compile(r"[A-Za-z_][\w-]*")
 _LOCK = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 class BuildError(RuntimeError):
@@ -234,14 +237,32 @@ def minify_js(js):
 def _stamp(paths):
     out = []
     for p in paths:
-        st = os.stat(p)
-        out.append((p, st.st_mtime_ns, st.st_size))
+        try:
+            st = os.stat(p)
+        except FileNotFoundError:                                # build() says whether the page can do without it
+            out.append((p, None, None))
+            continue
+        out.append((p, st.st_mtime_ns, st.st_ctime_ns, st.st_size))      # ctime: also when only the right to read it came back
     return tuple(out)
 
 
 def _read(p):
     with open(p, encoding="utf-8") as f:
         return f.read()
+
+
+def outline(path, pin):
+    """The globe's outline as JSON text; "null", said in the log, when the file cannot be read or is not the pinned one."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        log.warning("the sign-in pages are shown without the globe's outline: %s cannot be read (%s)", LAND, type(e).__name__)
+        return "null"
+    if base64.b64encode(hashlib.sha384(raw).digest()).decode() != pin:
+        log.warning("the sign-in pages are shown without the globe's outline: %s is not the file auth-bg.js pins (LAND_SRI)", LAND)
+        return "null"
+    return json.dumps(json.loads(raw), separators=(",", ":")).replace("<", "\\u003c")
 
 
 def build(base, key):
@@ -274,12 +295,10 @@ def build(base, key):
     js["auth-bg"] = js["auth-bg"].replace(url, '""')
     if any("/static/" in t for t in js.values()) or "/static/" in css:
         raise BuildError("a /static/ address left in the sign-in pages' style or scripts")
-    raw = open(os.path.join(st, LAND), "rb").read()
     pin = re.search(r'LAND_SRI\s*=\s*"sha384-([A-Za-z0-9+/=]+)"', js_src["auth-bg"])
-    if not pin or base64.b64encode(hashlib.sha384(raw).digest()).decode() != pin.group(1):
-        raise BuildError(f"{LAND} is not the file auth-bg.js pins (LAND_SRI)")
-    land = json.dumps(json.loads(raw), separators=(",", ":")).replace("<", "\\u003c")
-    return {"css": css, "js": js, "land": land}
+    if not pin:
+        raise BuildError(f"auth-bg.js pins no hash for {LAND} (LAND_SRI)")
+    return {"css": css, "js": js, "land": outline(os.path.join(st, LAND), pin.group(1))}
 
 
 def sources(base):

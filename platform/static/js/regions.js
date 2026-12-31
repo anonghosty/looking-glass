@@ -20,7 +20,8 @@
   const flat = (s) => norm(s).replace(/[^A-Z]/g, "");
   /** lookup for one country file: report region name -> map region key (or null) */
   /** chosen: the administrator's matches {report name: map key | "__country__"} (region_matches.py, Settings) */
-  function index(file, chosen) {
+  /** same: this country's pairs {name: map key} (region_outlines.py), asked last, as resolver() in region_matches.py does */
+  function index(file, chosen, same) {
     const mine = new Map(Object.entries(chosen || {}).map(([k, v]) => [norm(k), v]));
     if (file && file.whole) {                       // one area: the whole country, every record lands on it
       const only = Object.keys(file.regions || {})[0] || null;
@@ -39,11 +40,13 @@
         }
       }
     }
+    const pairs = new Map(Object.entries(same || {}).map(([k, v]) => [flat(k), v]));
     return (name) => {
       if (!name) return null;
       const n = norm(name), c = mine.get(n);
-      if (c) return c === "__country__" ? null : c;          // the administrator's choice comes first
-      return exact.get(n) || loose.get(flat(name)) || null;
+      // the administrator's choice comes first; a key the map no longer has: the region that has it as an alias now
+      if (c) return c === "__country__" ? null : exact.get(c) || c;
+      return exact.get(n) || loose.get(flat(name)) || pairs.get(flat(name)) || null;
     };
   }
   /** keep the labels that fit: items [{x, y, lines:[text...], size, prio}] -> the ones to draw (highest prio first, no overlaps) */

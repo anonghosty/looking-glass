@@ -150,7 +150,7 @@ class Rows(unittest.TestCase):
         self.assertEqual(info.get("no_time"), 1)
 
     def test_odd_line_break_characters_do_not_cut_a_row(self):
-        for ch in (" ", "\x85", "\x1c", "\x1d", "\x1e", "\x0b", "\x0c"):
+        for ch in ("\u2028", "\x85", "\x1c", "\x1d", "\x1e", "\x0b", "\x0c"):
             out, info = rows_of(HEAD + f'2026-11-20 01:02:03,192.0.2.1,23,645{ch}00\n2026-11-20 01:02:04,192.0.2.2,23,64500\n')
             self.assertEqual(len(out), 2, f"{ch!r}: two rows stay two rows")
             self.assertEqual(out[0]["asn"], f"645{ch}00", f"{ch!r}: the value is kept whole")

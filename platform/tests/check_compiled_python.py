@@ -12,13 +12,15 @@ B. The daily check and verify_install.py report compiled Python beside the code 
    included); the update's step moves it aside (never deleted).
 C. The units and the pipeline's run keep compiled Python in a private folder: every service template sets
    RuntimeDirectory=%N-pycache and PYTHONPYCACHEPREFIX=%t/%N-pycache, and gives every python -I command the same folder
-   with -X pycache_prefix; run.sh does the same with logs/.pycache, made empty at each run.
+   with -X pycache_prefix; run.sh does the same with logs/.pycache, made empty at each run. One template, by name, keeps none at
+   all: the evidence feed's folders on /run outlive a run (its status), so every Python start there gets the path under /dev/null.
 D. A forged compiled file beside an untouched module, both kinds Python trusts (a timestamp header matching the
    source's time and size; an unchecked hash-based file, flags 0b01), runs without the private folder (the control)
    and does NOT run with the units' environment (Environment= lines of the template) nor with -I -X pycache_prefix.
 E. The release builder ships no compiled Python (tools/make_release.py: the maintainer's copy only).
 Run: .venv/bin/python tests/check_compiled_python.py"""
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -140,15 +142,29 @@ try:
     print("\nC. The units and the pipeline's run keep compiled Python in a private folder")
     tdir = os.path.join(PLAT, "deploy")
     temps = sorted(f for f in os.listdir(tdir) if f.endswith(".service.template"))
-    bad = []
+    none, nowhere = "looking-glass-evidence.service.template", "-I -X pycache_prefix=/dev/null/looking-glass-no-pycache @PROJECT@/"
+
+    def keeps_none(t):
+        """Every Python start of this unit, with -I or not, keeps no compiled file, and no other folder for them is named."""
+        starts = [ln for ln in t.splitlines() if re.match(r"Exec\w+=", ln) and re.search(r"python|\.py\b", ln)]
+        return bool(starts) and all(re.fullmatch(r"Exec\w+=-?@PROJECT@/\.venv/bin/python " + re.escape(nowhere) + r"[^;]+", ln) for ln in starts) \
+            and "PYTHONPYCACHEPREFIX" not in t and "-pycache" not in t.replace(nowhere, "")
+    bad = [] if none in temps else [f"{none}: not there"]
     for f in temps:
         t = open(os.path.join(tdir, f), encoding="utf-8").read()
+        if f == none:
+            bad += [] if keeps_none(t) else [f"{f}: a Python start that could keep or read compiled files"]
+            continue
         if "RuntimeDirectory=%N-pycache" not in t or "Environment=PYTHONPYCACHEPREFIX=%t/%N-pycache" not in t:
             bad.append(f"{f}: no private folder")
         for ln in t.splitlines():
             if re.search(r"python3?\s+-I\b", ln) and "-X pycache_prefix=%t/%N-pycache" not in ln:
                 bad.append(f"{f}: {ln.strip()[:80]}")
-    ok(f"every service template ({len(temps)}) sets the private folder, and every python -I gets it", temps and not bad, bad)
+    ok(f"every service template ({len(temps)}) sets the private folder, and every python -I gets it; the evidence feed's keeps none at all", temps and not bad, bad)
+    t = open(os.path.join(tdir, none), encoding="utf-8").read()
+    ok("...and that rule sees a start without it, one more without it, a folder of its own and a variable", keeps_none(t) and not any(map(keeps_none, (
+        t.replace(nowhere, "-I @PROJECT@/"), t.replace(nowhere, "@PROJECT@/"), t + "\nExecStartPre=/usr/bin/python3 -I @PROJECT@/x.py\n",
+        t.replace(nowhere, nowhere.replace("/dev/null/looking-glass-no-pycache", "%t/%N/x")), t + "\nRuntimeDirectory=%N-pycache\n", t + "\nEnvironment=PYTHONPYCACHEPREFIX=%t/%N\n"))))
     rs = None
     ok("an empty LG_PIPELINE_DIR names no run.sh (never /run.sh)", "/run.sh" not in run_sh_places({"LG_PIPELINE_DIR": ""})
        and run_sh_places({"LG_PIPELINE_DIR": "/x/p"})[-1] == "/x/p/run.sh", run_sh_places({"LG_PIPELINE_DIR": ""}))
@@ -212,6 +228,8 @@ try:
         out2, ran2 = run({}, ("-I", "-X", "pycache_prefix=" + os.path.join(W, "run", "x-pycache")))
         ok(f"{kind}: with -I -X pycache_prefix (the units' python -I commands): the forged file does not run",
            out2 == "source" and not ran2, (out2, ran2))
+        out3, ran3 = run({}, ("-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache"))
+        ok(f"{kind}: with the path under /dev/null (the evidence feed): the forged file does not run", out3 == "source" and not ran3, (out3, ran3))
     root = layout("d_start")
     os.makedirs(os.path.join(root, "__pycache__"))
     shutil.copy2(os.path.join(mod, "__pycache__", f"auth.{TAG}.pyc"), os.path.join(root, "__pycache__", f"auth.{TAG}.pyc"))
@@ -443,6 +461,9 @@ try:
     rec = os.path.join(root, "data", "start_check.json")
     ok("the refused start is written to data/start_check.json", os.path.isfile(rec)
        and "json" in open(rec).read(), os.listdir(os.path.join(root, "data")))
+    told = os.path.join(W, "told.json")
+    ok("a unit with an account of its own: the kind and the place alone, in its own file", VI.links_only(root, "platform", out=lambda _line: None, own=told) == 4
+       and json.load(open(told, encoding="utf-8")) == {"kind": "foreign module", "path": "json"})
     try:
         import code_integrity as CI  # noqa: E402
         items = [a for a in CI.bell(root) if a["key"].startswith("code-integrity-start-refused:")]

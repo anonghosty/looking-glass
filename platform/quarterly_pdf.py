@@ -303,8 +303,8 @@ def _read_me(R, X, W, running):
                      + ", ".join(f"{r['label']} ({shares.count(r['records'], 'record')})" for r in X["not_on_portal"]) + ".")
     # the findings note stays the last one (the advisor's report leaves it out: _read_me(...)[:-1])
     notes.append(f"Findings count each finding or case once ({fmt(W['opened'])} opened, {fmt(W['cases'])} of them {'a case' if W['cases'] == 1 else 'cases'}). "
-                 f"Management decides once per organisation of a case, so there can be more decisions ({fmt(W['reviews'])}) "
-                 "than findings.")
+                 f"Management is asked once per organisation of a case, so there can be more decisions asked ({fmt(W['reviews'])}, "
+                 f"{fmt(W['waiting'])} of them waiting) than findings.")
     if R["failed"]:
         notes.insert(0, "Collections that could not be read: " + ", ".join(sorted(R["failed"])) + ".")
     notes.insert(0, f"Counted for: {(R.get('constituency') or {}).get('label') or 'the whole country'}. Every figure in this "
@@ -350,8 +350,8 @@ def write_management(path, R, X, W, A, status, made):
                    (fmt(T["networks"]), "Networks", "companies with records (Unknown network not counted)", xp.TEAL),
                    (fmt(T["reports"]), "Reports with data", "of the Shadowserver reports received", xp.SLATE),
                    (fmt(A["sends"]), "Advisories sent", f"to {xp.units(len(A['to']), 'recipients')}", xp.AMBER),
-                   (fmt(W["opened"]), "Findings opened", f"{fmt(W['still_open'])} still open · {xp.units(W['reviews'], 'decisions')} "
-                                                          "(one per organisation of a case)", xp.RED)])
+                   (fmt(W["opened"]), "Findings opened", f"{fmt(W['still_open'])} still open · {xp.units(W['reviews'], 'decisions')} asked"
+                                                          + (f", {fmt(W['waiting'])} waiting" if W["waiting"] else ""), xp.RED)])
     ch = 200
     _month_chart(d, R, X, M, y, cw, ch)
     top2 = d.card(x2, y, cw, ch, "Report families", "Unique addresses per family (an address in two families counts in each)")

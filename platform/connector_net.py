@@ -12,6 +12,8 @@ runs, and nothing else.
 - The certificate is always checked: the system's trusted authorities, plus the organisation's own authority when
   CONNECTOR_CA_FILE in .env names its certificate. A direct IP address works when the certificate lists that address.
 - No redirect is followed; 20 seconds at most; an answer is read up to 1 MB.
+- outside_sources.py asks servers on the Internet through it (public=True): then a private address is refused too, and
+  only the system's authorities count.
 Every failure comes back as plain words saying what to fix (Test connection shows them).
 """
 import http.client
@@ -20,6 +22,8 @@ import json
 import os
 import socket
 import ssl
+import threading
+import time
 from urllib.parse import urlsplit
 
 import user_words
@@ -81,8 +85,9 @@ def allowed_ip(ip):
     return None
 
 
-def resolve(host, port):
-    """The one address to connect to: an IP as given, or the name looked up once; refused when it is not allowed."""
+def resolve(host, port, public=False):
+    """The one address to connect to: an IP as given, or the name looked up once; refused when it is not allowed.
+    public: a private or reserved address is refused too."""
     try:
         ips = [ipaddress.ip_address(host)]
     except ValueError:
@@ -91,16 +96,16 @@ def resolve(host, port):
         except (socket.gaierror, UnicodeError):
             raise Refused("dns", f"The server's name {host} could not be found: check the address and this server's DNS.") from None
     for ip in ips:
-        why = allowed_ip(ip)
+        why = allowed_ip(ip) or ("not a public address" if public and not normalised(ip).is_global else None)
         if why:
             raise Refused("address", f"{host} leads to {ip}, {why}: Looking Glass does not send there.")
     return str(ips[0])
 
 
-def context():
+def context(public=False):
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ca = (os.environ.get("CONNECTOR_CA_FILE") or "").strip()
+    ca = "" if public else (os.environ.get("CONNECTOR_CA_FILE") or "").strip()
     if ca:
         try:
             ctx.load_verify_locations(cafile=ca)
@@ -112,27 +117,61 @@ def context():
 class _Pinned(http.client.HTTPSConnection):
     """HTTPS to one fixed address, with the certificate checked for the host name."""
 
-    def __init__(self, host, port, ip, ctx):
+    def __init__(self, host, port, ip, ctx, until=None):
         super().__init__(host, port, timeout=TIMEOUT, context=ctx)
-        self._ip = ip
+        self._ip, self.until = ip, until
+        self._raw, self.over = None, False
 
     def connect(self):
-        sock = socket.create_connection((self._ip, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        sock = socket.create_connection((self._ip, self.port), self.left())
+        if self.until is not None:
+            self.sock = sock                                     # so that close() reaches it when the time ends here
+            sock.settimeout(self.left())
+        self.sock = self._raw = self._context.wrap_socket(sock, server_hostname=self.host)
+        if self.until is not None:
+            self.sock.settimeout(self.left())
+
+    def left(self):
+        """The seconds the next step may take; TimeoutError when the whole request's time is over."""
+        if self.until is None:
+            return self.timeout
+        left = self.until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        return min(self.timeout, left)
+
+    def end(self):
+        """The time for the whole request is over, also for a server that sends a little at a time."""
+        self.over = True
+        if self._raw is not None:
+            try:
+                self._raw.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
-def request(method, address, headers=None, body=None):
-    """(status, answer bytes, response headers). Raises Refused with plain words."""
+def request(method, address, headers=None, body=None, public=False, seconds=None):
+    """(status, answer bytes, response headers). Raises Refused with plain words. public: only a public address, only the
+    system's authorities. seconds: the most the whole request may take, not only each step of it: from before the name is looked up,
+    and asked again after each step until the connection stands."""
+    until = time.monotonic() + seconds if seconds else None
     host, port, path = parse(address)
-    ip = resolve(host, port)
-    conn = _Pinned(host, port, ip, context())
+    ip = resolve(host, port, public) if public else resolve(host, port)
+    conn, clock = _Pinned(host, port, ip, context(public), until), None
+    slow = f"{host} did not answer on port {port} within {seconds or TIMEOUT} s: check the firewall or proxy."
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     try:
+        if seconds:
+            clock = threading.Timer(conn.left(), conn.end)       # looking up the name may have taken all of it
+            clock.daemon = True
+            clock.start()
         conn.request(method, path, body=data, headers={"User-Agent": "Looking Glass connector", **(headers or {})})
         r = conn.getresponse()
         answer = r.read(MAX_ANSWER + 1)
         if len(answer) > MAX_ANSWER:
             answer = answer[:MAX_ANSWER]
+        if conn.over:
+            raise TimeoutError
         return r.status, answer, dict(r.getheaders())
     except ssl.SSLCertVerificationError as e:
         why = getattr(e, "verify_message", "") or str(e)
@@ -142,13 +181,19 @@ def request(method, address, headers=None, body=None):
         raise Refused("certificate", f"The certificate of {host} is not trusted ({why}). If it comes from your organisation's "
                       "own authority, set CONNECTOR_CA_FILE in .env to that authority's certificate.") from None
     except ssl.SSLError as e:
+        if conn.over:
+            raise Refused("port", slow) from None
         raise Refused("tls", f"The secure connection to {host} failed ({e.reason or e}).") from None
     except (TimeoutError, socket.timeout):
-        raise Refused("port", f"{host} did not answer on port {port} within {TIMEOUT} s: check the firewall or proxy.") from None
+        raise Refused("port", slow) from None
     except ConnectionRefusedError:
         raise Refused("port", f"{host} refused the connection on port {port}: is the platform running, and the port right?") from None
     except OSError as e:
+        if conn.over:
+            raise Refused("port", slow) from None
         raise Refused("port", f"This server could not reach {host} on port {port} ({e.strerror or e}): check the firewall "
                       "or proxy.") from None
     finally:
+        if clock:
+            clock.cancel()
         conn.close()

@@ -19,18 +19,18 @@
   // the administrator's own password, asked in a small window; resolves to the password or null
   function askPassword(title, text) {
     return new Promise((resolve) => {
-      const back = el("div", "st-modal-back"), m = el("section", "st-modal wk-modal");
-      m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true");
-      m.append(el("h2", null, title), el("p", "st-hint", text));
+      const back = el("div", "pop-back"), m = el("section", "pop pop-s pop-in wk-modal"), { head, x } = window.LGDialogs.head({ kind: "Security", title, id: "ppPwT", icon: "lock" });
+      m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); m.setAttribute("aria-labelledby", "ppPwT");
       const f = el("form", "wk-pw"); const inp = el("input", "wk-in"); inp.type = "password"; inp.autocomplete = "current-password"; inp.required = true;
       inp.placeholder = "Your password";
       const go = el("button", "lg-btn primary", "Confirm"); go.type = "submit";
       const no = el("button", "pill-btn", "Cancel"); no.type = "button";
-      f.append(inp, go, no); m.append(f);
-      const close = (v) => { back.remove(); m.remove(); resolve(v); };
-      no.addEventListener("click", () => close(null)); back.addEventListener("click", () => close(null));
+      const foot = el("div", "pop-foot"), parts = el("div", "pop-body"), field = el("div", "wk-ask");
+      foot.append(no, go); field.append(inp); parts.append(el("p", "st-hint", text), field); f.append(parts, foot); m.append(head, f);
+      const close = (v) => { inp.value = ""; window.LGDialogs.leave(m, back); resolve(v); };
+      for (const b of [no, x]) b.addEventListener("click", () => close(null)); back.addEventListener("click", () => close(null));
       f.addEventListener("submit", (ev) => { ev.preventDefault(); close(inp.value); });
-      document.body.append(back, m); inp.focus();
+      window.LGDialogs.show(m, back); inp.focus();
     });
   }
 
@@ -60,7 +60,7 @@
         text: `Every account will have to choose a new password at its next sign-in, then every ${days.value} days.` })) return;
       const pw = await askPassword("Your password", "Confirm the password policy change with the password you sign in with.");
       if (pw == null) return;
-      save.disabled = true;
+      save.disabled = true; say("");
       try { P = await api("/api/password-policy", { enabled: on.checked, days: Number(days.value), password: pw }); draw(); say(turningOn ? "Saved: every account chooses a new password at its next sign-in." : "Saved."); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); save.disabled = false; }
     });
@@ -70,7 +70,7 @@
         text: "Make EVERY account (yours too) choose a new password at its next sign-in?\n\nUse it for example after a suspected leak. People keep working until they next sign in." })) return;
       const pw = await askPassword("Your password", "Confirm with the password you sign in with.");
       if (pw == null) return;
-      force.disabled = true;
+      force.disabled = true; say("");
       try { P = await api("/api/password-policy/force", { password: pw }); draw(); say("Done: every account chooses a new password at its next sign-in."); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); force.disabled = false; }
     });
@@ -128,7 +128,7 @@
         : { title: "Go back to the authenticator code?", yes: "Use the authenticator code", careful: true,
           text: "People sign in with the code from their authenticator app; passkeys they registered still work for high-value actions." };
       if (!await window.LGConfirmList.ask(sure)) return;
-      save.disabled = true;
+      save.disabled = true; say("");
       try { C = await api({ mode: want }); draw(); say(`Saved: ${C.words[C.mode]}.`); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); save.disabled = false; }
     });
@@ -174,7 +174,7 @@
           text: "Everyone who opens the sign-in page sees it, including internet scanners if the site is on the internet." }
         : { title: "Show no name on the sign-in pages?", yes: "Show no name", text: "They will show only \"Sign in\"." };
       if (!await window.LGConfirmList.ask(sure)) return;
-      save.disabled = true;
+      save.disabled = true; say("");
       try { N = await api({ name: want }); draw(); say(N.name ? `Saved: the sign-in pages show "${N.name}".` : "Saved: the sign-in pages show no name."); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); save.disabled = false; }
     });

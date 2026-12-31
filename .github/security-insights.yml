@@ -3,8 +3,8 @@
 # OpenSSF Security Insights 2.2.0 (https://github.com/ossf/security-insights-spec)
 header:
   schema-version: 2.2.0
-  last-updated: '2026-12-27'
-  last-reviewed: '2026-12-20'
+  last-updated: '2026-12-30'
+  last-reviewed: '2026-12-30'
   url: https://raw.githubusercontent.com/anonghosty/looking-glass/main/.github/security-insights.yml
   comment: >-
     This file contains all possible information for both project and repository,
@@ -230,11 +230,11 @@ repository:
     assessments:
       self:
         evidence: https://www.bestpractices.dev/projects/16699
-        date: '2026-12-21'
+        date: '2026-12-30'
         comment: >-
           OpenSSF Best Practices badge, project 16699: Passing level achieved
           (100%); Silver 98%; Gold 83%; OpenSSF Baseline levels 1 and 2 at 100%,
-          level 3 at 81%. The only Silver criterion not met is
+          level 3 at 90%. The only Silver criterion not met is
           access continuity, because the project has a single maintainer today;
           the plan to add a second maintainer is stated openly. Gold
           additionally needs a second person (bus factor, two-person review) and

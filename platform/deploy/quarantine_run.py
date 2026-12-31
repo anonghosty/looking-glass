@@ -147,6 +147,10 @@ def main(argv):
             print(f"Not moved: {key} is exactly the file the release ships.")
             bad += 1
             continue
+        elif not os.path.islink(path) and os.path.isfile(path) and verify_install.SF.stays(path, rel):
+            print(f"Not moved: {verify_install.STAYS.format(key=key)}")
+            bad += 1
+            continue
         if dry:
             print(f"Would move: {key}")
             moved += 1

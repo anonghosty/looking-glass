@@ -13,7 +13,7 @@ stays the operator's: keep the platform off the open internet (VPN, a firewall a
   libraries, is sent to signed-in people only); the authenticator set-up's QR-code library is in that page itself
   (signin_assets.VENDOR, 2026-12-11), so no page before sign-in names an outside script.
 * /healthz answers this computer only (the installer, deploy/reload.sh and monitoring on the server use it); anyone
-  else gets the plain "not found".
+  else is sent to the sign-in (auth.py), or gets the plain "not found" once signed in.
 * No logo on the sign-in pages, and no tab icon (the user, 2026-11-19: the globe and the card's motion carry the page;
   "it eradicates the image fingerprint"). /login/logo and /login/mark.svg are gone (the plain "not found");
   data/signin_look.json, from the earlier logo choice, is no longer read.

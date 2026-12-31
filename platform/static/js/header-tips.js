@@ -37,8 +37,9 @@
   // an Escape that closes a window over a button makes the browser send a mouseover to that button though the mouse did not
   // move: no label then either, or the next Escape would close the label instead of the layer under it
   const spot = (e) => `${e.clientX},${e.clientY}`;
-  let mouse = "", rest = "";                       // where the mouse is; where it was at the last Escape
+  let mouse = "", rest = "";                       // where the mouse is; where it was at the last Escape or press
   document.addEventListener("mousemove", (e) => { mouse = spot(e); }, { capture: true, passive: true });
+  document.addEventListener("click", () => { rest = mouse; }, true);      // nor for what a press puts under the mouse, such as a window's Close
   document.addEventListener("mouseover", (e) => {
     mouse = spot(e);
     if (mouse === rest) return;

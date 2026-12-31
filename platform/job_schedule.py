@@ -38,6 +38,7 @@ PIPELINE_CHOICES = ("*/5 * * * *", "*/10 * * * *", "*/15 * * * *", "*/20 * * * *
                     "30 6 * * *")
 PIPELINE_TYPICAL_MAX_MIN = 15                     # 683 runs (live, 6-21 Nov 2026): median 3 s, longest 8 min
 NAMES_CRON = "17 4 * * 1"                         # manage/fetch_offline_names.py --schedule (Mondays 04:17)
+REGIONS_CRON = "47 5 * * 1"                       # ...--only regions --schedule (Mondays 05:47)
 # the daily backup (deploy/looking-glass-backup.timer.template: OnCalendar this time, RandomizedDelaySec=20min)
 BACKUP_CRON = "40 4 * * *"
 BACKUP_TIME = "04:40"
@@ -78,6 +79,8 @@ JOBS = [
          {"every_s": 86400, "after_start_s": 180}, 10, False, notes="reads the code files only (code_integrity.daily)"),
     _job("names_refresh", "Offline name sources and ATT&CK refresh", "platform (user crontab)", "Mondays 04:17",
          {"cron": NAMES_CRON}, 10, False, quiet=True, notes="downloads and small JSON files; no database (a full one: 23 s)"),
+    _job("regions_refresh", "Region file refresh", "platform (user crontab)", "Mondays 05:47, only where the malware name lists were skipped (install.sh)",
+         {"cron": REGIONS_CRON}, 10, False, quiet=True, notes="one download, no database; elsewhere names_refresh brings it"),
     _job("day_reload", "Days in memory checked / reloaded", "platform service",
          "checked every 10 minutes, reloaded in full at least hourly (DAY_RELOAD_SECONDS, DAY_MAX_AGE_SECONDS)",
          {"every_s": 600, "after_start_s": 0}, 5, False, notes="reads; made to run beside loads"),
@@ -126,7 +129,7 @@ JOBS = [
     _job("hostpat_read", "Organisational patterns: report days read, patterns, abnormal issue counts and asks", "its own timer (hostpat_worker.py)",
          "every hour (plus up to 5 minutes), once installed (deploy/hostpat_timer.sh)", {"every_s": 3600, "after_start_s": 900}, 30, False,
          notes="reads only new or changed days of the last 15; HOSTPAT_MAX_SECONDS stops a run early (the day is read again next run)"),
-    _job("backup", "Backup: the platform folder and the report database (manage/backup.sh --with-db --prune)",
+    _job("backup", "Backup: the platform folder, the report database and the pipeline's settings (manage/backup.sh --with-db --with-pipeline --prune)",
          "its own timer (deploy/backup_timer.sh)", f"daily at {BACKUP_TIME} UTC plus up to 20 minutes, once installed",
          {"cron": BACKUP_CRON}, BACKUP_MAX_MIN, False,
          notes=("writes encrypted archives to BACKUP_DIR and prunes its older ones; reads the platform folder and the "

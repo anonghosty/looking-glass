@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* Pointing at things, for any page that loads this file and js/motion.js: a part that is pointed at comes forward a little, and one
+   small window beside the pointer says what it is. After app.css. Nothing depends on it (touch, keyboard, screen reader), and
+   nothing moves with reduced motion or in the Lite display. */
+
+/* the window beside the pointer (motion.js); position: fixed, so it takes no room */
+.lg-tip { position: fixed; left: 0; top: 0; z-index: 90; width: max-content; min-width: 132px; max-width: min(230px, calc(100vw - 24px)); padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, .1); border-radius: 9px; background: rgba(21, 22, 30, .97); color: var(--text); box-shadow: 0 8px 22px rgba(0, 0, 0, .38);
+  pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 130ms, visibility 130ms; }
+.lg-tip.on { opacity: 1; visibility: visible; }
+.lg-tip-t { margin: 0; font-size: 11.5px; font-weight: 550; line-height: 1.35; color: rgba(237, 240, 250, .88); overflow-wrap: anywhere; }
+.lg-tip .sub { margin: 1px 0 0; font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+.lg-tip .big { display: flex; align-items: baseline; gap: 5px; margin: 3px 0 0; font-size: 10.5px; color: var(--muted); }
+.lg-tip .big b { font-size: 14px; font-weight: 600; line-height: 1.1; color: rgba(255, 255, 255, .92); font-variant-numeric: tabular-nums; }
+.lg-tip dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; margin: 5px 0 0; padding-top: 5px; border-top: 1px solid rgba(255, 255, 255, .06); font-size: 10.5px; }
+.lg-tip dt { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+.lg-tip dt i { flex: none; width: 6px; height: 6px; border-radius: 2px; }
+.lg-tip dd { margin: 0; text-align: right; font-weight: 500; color: rgba(237, 240, 250, .82); font-variant-numeric: tabular-nums; }
+.lg-tip .act { margin: 5px 0 0; font-size: 10.5px; color: rgba(169, 195, 255, .8); }
+
+/* a soft light that follows the pointer: class lg-lit on the card; --tone is its colour */
+.lg-lit { position: relative; overflow: hidden; }
+.lg-spot { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 220ms;
+  background: radial-gradient(150px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--tone, #5b8def) 11%, transparent), transparent 70%); }
+
+/* a table row that opens (class go): the whole row can be pressed */
+tr.go { cursor: pointer; }
+
+.pill-btn, .demo-btn, .icon-btn, .chip, .seg button, .nav-menu-item { transition: background-color 170ms, border-color 170ms, color 170ms, opacity 170ms, transform 170ms var(--ease-out); }
+.seg button { position: relative; }
+.seg button::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: 0; height: 1.5px; border-radius: 2px; background: var(--accent); opacity: .65; transform: scaleX(0); transition: transform 220ms var(--ease-out); }
+
+@media (hover: hover) {
+  .lg-lit:hover > .lg-spot { opacity: 1; }
+  .pill-btn:hover:not(:disabled), .demo-btn:hover:not(:disabled), .icon-btn:hover, .chip:hover { border-color: rgba(124, 156, 255, .36); }
+  .seg button:hover { color: var(--text); background-color: rgba(255, 255, 255, .03); }
+  .seg button:hover::after { transform: scaleX(1); }
+  tr.go:hover td { background: rgba(255, 255, 255, .03); }
+  table:not(.row-cards) tr.go:hover > td:first-child { box-shadow: inset 2px 0 0 rgba(124, 156, 255, .6); }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .pill-btn:hover:not(:disabled), .demo-btn:hover:not(:disabled), .icon-btn:hover, .chip:hover { transform: translateY(-1px); }
+  .pill-btn:active, .demo-btn:active, .icon-btn:active, .chip:active { transform: scale(.97); transition-duration: 60ms; }
+}
+@media (prefers-reduced-motion: reduce) { .lg-tip, .lg-spot, .seg button::after { transition: none; } }
+.lite :is(.lg-tip, .lg-spot, .pill-btn, .demo-btn, .icon-btn, .chip, .seg button::after) { transition: none; transform: none; }
+.lite .lg-spot { display: none; }

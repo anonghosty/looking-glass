@@ -63,8 +63,11 @@ ok("LGLoader.errorText(e, action), lost(e), ask(url, opts, onWait) and the plain
    "errorText(e, action) {" in L and "    lost,\n" in L and "async ask(url, opts, onWait)" in L
    and f'const UNREACH = "{UNREACH}";' in L and "NOT_DONE:" in L and "Trying again…" in L)
 ok("a read is tried again on its own after 2, 4, 8 and 15 s, then the line offers Retry",
-   "const WAITS = [2000, 4000, 8000, 15000];" in L and "await sleep(WAITS[i]);" in L and 'b.textContent = "Retry";' in L
+   "const WAITS = [2000, 4000, 8000, 15000];" in L and "await sleep(busy ? (busy + Math.random()) * 1000 : WAITS[i]);" in L and 'b.textContent = "Retry";' in L
    and "netLine(UNREACH, true)" in L)
+ok("…the shorter wait is only for the answer 'too many requests' that names one or two seconds, never for one that did not come",
+   'const s = r.status === 429 ? Number(r.headers.get("Retry-After")) : 0; return s > 0 && s <= 2 ? s : 0;' in L
+   and "let failed = null, busy = 0;" in L)
 ok("…only a read (GET or HEAD): an action is never sent again on its own",
    'const again = (method === "GET" || method === "HEAD") && opts.lgRetry !== false;' in L
    and "if (!again || !lost(e) || opts.signal?.aborted) throw e;" in L)

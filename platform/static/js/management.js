@@ -91,6 +91,16 @@
     const n = spot.id ? document.getElementById(spot.id) : [...(document.getElementById(spot.host)?.querySelectorAll(FOCUSABLE) || [])][spot.i];
     n?.focus({ preventScroll: true });
   }
+  // come back to (page-back.js): never a network's name, and of the rest only what the figures know: a filter that came
+  // back and is in none of the day's lists is let go once they are in, and the figures are read again without it
+  const came = new Set();                 // the platforms whose filters came back and are not checked yet
+  const keepable = (plat, f) => Object.fromEntries(FILTERS[plat].map(([k]) => [k, f?.[k]]).filter(([k, v]) => k !== "network" && v && typeof v === "string"));
+  function dropUnknown(d) {
+    const f = state.filters[state.plat], lists = { ...d.facets, icombo: d.multi?.combos, rcombo: d.cross?.combos, scombo: d.cross?.combos };
+    const gone = Object.keys(f).filter((k) => k !== "code" && !(lists[k] || []).some((o) => (o.value ?? o) === f[k]));
+    for (const k of gone) delete f[k];
+    return gone.length > 0;
+  }
   async function load(big, quiet = false) {
     const seq = ++loadSeq;
     // quiet: the 7-day baseline finished more days in the background; refresh the figures without the loaders
@@ -111,6 +121,7 @@
       const d = await r.json();
       if (seq !== loadSeq) return;        // a newer load started: it draws
       if (!r.ok) throw new Error(d.error || r.statusText);
+      if (came.delete(state.plat) && dropUnknown(d)) { await load(big, quiet); return; }
       state.data = d;
       const spot = quiet ? focusSpot() : null;
       render();
@@ -175,11 +186,15 @@
     if (f[k] === v || !v) delete f[k]; else f[k] = v;
     void load();
   }
-  const empty = (box, text = "Nothing for this selection.") => box.replaceChildren(el("p", "mg-empty", text));
+  // the day's reports are still awaited (the server says so): an empty list is not "nothing", a 0 not counted yet
+  const waits = () => (state.data || {}).awaited || "";
+  const figure = (n) => (waits() && !n ? "–" : fmt(n));
+  const empty = (box, text = "Nothing for this selection.") => box.replaceChildren(el("p", "mg-empty", window.LGLoader.none(waits(), text)));
 
   // ---------------- charts
   function areaChart(box, hours, peak) {
     box.replaceChildren();
+    if (waits() && !hours.some(Boolean)) { empty(box); return; }
     const W = 760, H = 210, L = 38, B = 26, T = 14, max = Math.max(1, ...hours);
     const x = (i) => L + (i * (W - L - 8)) / 23, y = (v) => T + (H - T - B) * (1 - v / max);
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "mg-area", role: "img", "aria-label": "Events per hour" });
@@ -408,7 +423,7 @@
     state.mapMismatch = null;
     if (!country) { if ($("mgMapNote")) $("mgMapNote").hidden = true; return; }
     if (state.shapesFor !== country) {           // load once; every map drawn meanwhile waits for the same download
-      state.shapesFor = country; state.mapWhole = false;
+      state.shapesFor = country; state.mapWhole = false; state.mapView = {};
       state.shapesP = fetch(`/static/data/adm1/${country}.json`).then((r) => {
         if (r.status === 404) return null;         // a country without a map: kept, not asked for again
         if (!r.ok) throw new Error(`Looking Glass answered ${r.status}`);
@@ -453,87 +468,30 @@
         note.querySelector("a").hidden = !canSet;
       }
     }
-    const max = Math.max(1, ...[...byKey.values()].map((r) => r.hosts || r.count));
-    // the frame: where the records are when that is clearly smaller than the whole country (islands far apart:
-    // Seychelles, Kiribati), as the services map and the PDF do; the note under the map switches to the whole country
-    const fb = !state.mapWhole && window.LGRegions.focusBox
-      ? window.LGRegions.focusBox(shapes, Object.fromEntries([...byKey].map(([k, r]) => [k, r.hosts || r.count]))) : { bbox: shapes.bbox, zoomed: false };
-    const [x0, y0, x1, y1] = fb.bbox, W = 520, H = 420;
-    const kx = Math.cos((((y0 + y1) / 2) * Math.PI) / 180), s = Math.min((W - 20) / ((x1 - x0) * kx), (H - 20) / (y1 - y0));
-    const ox = (W - (x1 - x0) * kx * s) / 2, oy = (H - (y1 - y0) * s) / 2, P = (lo, la) => [ox + (lo - x0) * kx * s, oy + (y1 - la) * s];
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    const clip = sv("clipPath", { id: "mgClip" }); clip.append(sv("rect", { x: 0, y: 0, width: W, height: H }));
-    const defs = sv("defs", {}); defs.append(clip); svg.append(defs);
-    const details = state.data.region_details || {}, comms = state.plat === "comms", labels = [];
-    const tip = $("mgMapTip"), wrap = svg.closest(".mg-mapwrap");
-    const showTip = (ev, reg, r) => {
+    const details = state.data.region_details || {}, comms = state.plat === "comms", size = (r) => r.hosts || r.count;
+    const fillTip = (tip, reg, r) => {
       const d = r ? details[r.value] || {} : null;
-      tip.replaceChildren(el("b", null, window.LGRegions.shortName(reg.name)));
-      if (!r) tip.append(el("p", "muted", "Nothing reported in this region."));
-      else {
-        tip.append(el("p", "big", `${window.LGShare.count(d.devices ?? r.hosts, comms ? "device" : "host")} · ${window.LGShare.count(d.events ?? r.count, comms ? "event" : "record")} · ${pct(r.share, 1)}`));
-        // each short list with "and N more" when the region has more than it names (2026-11-26)
-        const list = (label, rows, total, noun) => {
-          if (!rows?.length) return;
-          tip.append(el("h5", null, label)); const ul = el("ul");
-          for (const [n, c] of rows) { const li = el("li"); li.append(el("span", null, n), el("b", null, fmt(c))); ul.append(li); }
-          const more = (Number(total) || 0) - rows.length;
-          if (more > 0) ul.append(el("li", "muted", `and ${fmt(more)} more ${more === 1 ? (noun === "cities" ? "city" : noun.replace(/s$/, "")) : noun}`));
-          tip.append(ul);
-        };
-        list("Cities", d.cities, d.cities_total, "cities"); list(comms ? "Top infections" : "Top issues", d.top, d.top_total, comms ? "infections" : "issues");
-        if (!comms) list("Services", d.services, d.services_total, "services");
-        list("Networks", d.networks, d.networks_total, "networks");
-        tip.append(el("p", "muted", "Click to focus every chart on this region"));
-      }
-      tip.hidden = false;
-      const box = wrap.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
-      let x = ev.clientX - box.left + 16, y = ev.clientY - box.top + 12;
-      if (x + tw > box.width) x = ev.clientX - box.left - tw - 16;
-      if (y + th > box.height) y = Math.max(0, box.height - th);
-      tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+      tip.append(el("b", null, window.LGRegions.shortName(reg.name)));
+      if (!r) { tip.append(el("p", "muted", window.LGLoader.none(waits(), "Nothing reported in this region."))); return; }
+      tip.append(el("p", "big", `${window.LGShare.count(d.devices ?? r.hosts, comms ? "device" : "host")} · ${window.LGShare.count(d.events ?? r.count, comms ? "event" : "record")} · ${pct(r.share, 1)}`));
+      // each short list with "and N more" when the region has more than it names (2026-11-26)
+      const list = (label, rows, total, noun) => {
+        if (!rows?.length) return;
+        tip.append(el("h5", null, label)); const ul = el("ul");
+        for (const [n, c] of rows) { const li = el("li"); li.append(el("span", null, n), el("b", null, fmt(c))); ul.append(li); }
+        const more = (Number(total) || 0) - rows.length;
+        if (more > 0) ul.append(el("li", "muted", `and ${fmt(more)} more ${more === 1 ? (noun === "cities" ? "city" : noun.replace(/s$/, "")) : noun}`));
+        tip.append(ul);
+      };
+      list("Cities", d.cities, d.cities_total, "cities"); list(comms ? "Top infections" : "Top issues", d.top, d.top_total, comms ? "infections" : "issues");
+      if (!comms) list("Services", d.services, d.services_total, "services");
+      list("Networks", d.networks, d.networks_total, "networks");
+      tip.append(el("p", "muted", "Click to focus every chart on this region"));
     };
-    svg.onmouseleave = () => { tip.hidden = true; };
-    for (const [k, reg] of Object.entries(shapes.regions)) {
-      let d = "";
-      for (const poly of reg.polys) for (const ring of poly) d += ring.map(([a, b], i) => { const [x, y] = P(a, b); return `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`; }).join("") + "Z";
-      const r = byKey.get(k), v = r ? r.hosts || r.count : 0, t = v / max;
-      const p = sv("path", { d, class: `rg${r ? "" : " none"}${r && state.filters[state.plat].region === r.value ? " on" : ""}` });
-      p.style.fill = r ? `rgba(${Math.round(91 + 148 * t)}, ${Math.round(141 - 70 * t)}, ${Math.round(239 - 162 * t)}, ${0.28 + 0.65 * t})` : "";
-      p.addEventListener("mousemove", (ev) => showTip(ev, reg, r));
-      p.addEventListener("mouseleave", () => { tip.hidden = true; });
-      if (r) p.addEventListener("click", () => setFilter("region", r.value));
-      p.setAttribute("role", "img");
-      p.setAttribute("aria-label", `${window.LGRegions.shortName(reg.name)}: ${r ? window.LGShare.count(v, comms ? "device" : "host") : "nothing reported"}`);
-      p.setAttribute("clip-path", "url(#mgClip)");
-      svg.append(p);
-      const bb = p.getBBox(), lab = reg.label ? P(reg.label[0], reg.label[1]) : [bb.x + bb.width / 2, bb.y + bb.height / 2];
-      if (r && bb.width < 7 && bb.height < 7) {    // a region too small to see (small islands): a dot that works like it
-        const dot = sv("circle", { cx: (bb.x + bb.width / 2).toFixed(1), cy: (bb.y + bb.height / 2).toFixed(1), r: 5, class: `rg dot${state.filters[state.plat].region === r.value ? " on" : ""}` });
-        dot.style.fill = p.style.fill; dot.setAttribute("clip-path", "url(#mgClip)");
-        dot.addEventListener("mousemove", (ev) => showTip(ev, reg, r)); dot.addEventListener("mouseleave", () => { tip.hidden = true; });
-        dot.addEventListener("click", () => setFilter("region", r.value));
-        svg.append(dot);
-      }
-      labels.push({ x: lab[0], y: lab[1], lines: [window.LGRegions.shortName(reg.name), ...(r ? [fmt(v)] : [])], size: Object.keys(shapes.regions).length > 12 ? 9 : 10.5,
-        prio: (r ? 1e9 + v : 0) + bb.width * bb.height });
-    }
-    // every region named where it fits (the busiest first); the rest on hover
-    const placed = window.LGRegions.placeLabels ? window.LGRegions.placeLabels(labels, { x0: 0, x1: W, y0: 0, y1: H }) : labels;
-    for (const it of placed) {
-      const figure = it.lines[1];      // the room a label takes holds its figure too, so no other name lies on it
-      const t = sv("text", { x: it.x, y: it.y + it.size * (figure == null ? 0.35 : -0.35), class: "rl", "text-anchor": "middle" }); t.style.fontSize = `${it.size}px`; t.textContent = it.lines[0];
-      svg.append(t);
-      if (figure != null) { const c = sv("text", { x: it.x, y: it.y + it.size * 0.85, class: "rn", "text-anchor": "middle" }); c.style.fontSize = `${it.size - 0.5}px`; c.textContent = figure; svg.append(c); }
-    }
-    // which frame: a small link under the map switches between where the records are and the whole country
-    if (fb.zoomed || state.mapWhole) {
-      const a = sv("text", { x: 8, y: H - 8, class: "rn mg-frame", role: "button", tabindex: "0" }); a.style.fontSize = "10px";
-      a.textContent = state.mapWhole ? "Whole country · show where the records are" : "Zoomed to the regions with records · show the whole country";
-      const flip = () => { state.mapWhole = !state.mapWhole; drawMap(svg, rows, country); };
-      a.addEventListener("click", flip); a.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
-      svg.append(a);
-    }
+    // the drawing itself: region-map.js, shared with the activity reports
+    window.LGRegionMap.draw(svg, { shapes, byKey, none: window.LGLoader.none(waits(), "nothing reported"), tip: $("mgMapTip"), size, fill: fillTip, whole: state.mapWhole, view: state.mapView, on: (r) => state.filters[state.plat].region === r.value,
+      pick: (r) => setFilter("region", r.value), word: (r) => window.LGShare.count(size(r), comms ? "device" : "host"),
+      flip: () => { state.mapWhole = !state.mapWhole; drawMap(svg, rows, country); } });
   }
 
   // ---------------- explain an infection or an issue: card() draws the explanation under its row (the list's own
@@ -713,6 +671,8 @@
   }
 
   // ---------------- render everything
+  // the figures are of a selection: the server's line under them (management.py selection_note)
+  function selectionNote(d) { const p = $("mgSelNote"); p.textContent = d.selection_note || ""; p.hidden = !d.selection_note; }
   function kpiTiles(d) {
     const k = d.kpis, box = $("mgKpis");
     const tiles = d.platform === "comms" ? [
@@ -724,7 +684,8 @@
       ["events", k.events, "Events", `${pct(k.share_of_day, 1)} of the day`, "slate"],
     ] : [
       ["hosts", k.hosts, "Internet-facing hosts", `${window.LGShare.count(k.services, "service")} exposed`, "blue"],
-      ["vulnerable_hosts", k.vulnerable_hosts, "Hosts with an issue", `${pct(k.vulnerable_hosts / Math.max(1, k.hosts))} of the hosts`, "amber"],
+      ["vulnerable_hosts", k.vulnerable_hosts, "Hosts with an issue",
+        k.vulnerable_day > k.vulnerable_hosts ? `in these records; ${fmt(k.vulnerable_day)} in all of the day's` : `${pct(k.vulnerable_hosts / Math.max(1, k.hosts))} of the hosts`, "amber"],
       ["kev_hosts", k.kev_hosts, "Actively exploited", `${window.LGShare.count(k.kev_cves, "CVE")} in CISA KEV`, "red"],
       ["critical_cves", k.critical_cves, "Critical CVEs", "CVSS 9 or more", "violet"],
       ["multi_issue", k.multi_issue, "Several issues", "largest attack surface", "teal"],
@@ -735,8 +696,8 @@
     tiles.forEach(([id, v, label, sub, tone], i) => {
       let t = box.children[i];
       if (!t) { t = el("div", `mg-kpi ${tone}`); t.append(el("span", "mg-kpi-label"), el("b", "mg-kpi-v", "0"), el("span", "mg-kpi-sub"), el("div", "mg-kpi-trend")); box.append(t); }
-      t.className = `mg-kpi ${tone}`; t.querySelector(".mg-kpi-label").textContent = label; t.querySelector(".mg-kpi-sub").textContent = sub;
-      countUp(t.querySelector(".mg-kpi-v"), v);
+      t.className = `mg-kpi ${tone}`; t.querySelector(".mg-kpi-label").textContent = label; t.querySelector(".mg-kpi-sub").textContent = window.LGLoader.none(v ? "" : waits(), sub, "short");
+      countUp(t.querySelector(".mg-kpi-v"), v, figure);
       // against the 7-day baseline: a small trend line (7 days and the report day) and the change on the average
       const tr = t.querySelector(".mg-kpi-trend"); tr.replaceChildren();
       const vals = b && b.kpis[id];
@@ -848,10 +809,10 @@
       state.day = d.day;
     }
     $("mgEyebrow").textContent = `${comms ? "Infections & attacks" : "Exposure & vulnerabilities"} · ${new Date(`${d.day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}`;
-    $("mgHeadline").textContent = d.findings[0] || "Nothing was reported for this selection.";
-    filterBar(d); kpiTiles(d);
+    $("mgHeadline").textContent = d.findings[0] || window.LGLoader.none(waits(), "Nothing was reported for this selection.");
+    filterBar(d); kpiTiles(d); selectionNote(d);
     const findings = $("mgFindings"); findings.replaceChildren(...d.findings.slice(1).map((t) => el("li", null, t)));
-    if (!findings.children.length) findings.append(el("li", null, "No further findings for this selection."));
+    if (!findings.children.length) findings.append(el("li", null, window.LGLoader.none(waits(), "No further findings for this selection.")));
     areaChart($("chTrend"), d.hours, d.peak_hour);
     baselineCard(d); pollBaseline(d);
     const pk = d.peak_hour != null ? Date.parse(`${d.day}T00:00:00Z`) + d.peak_hour * 3600000 : null;
@@ -869,7 +830,7 @@
     // every report of the selection, ranked by devices (hosts), none left out; a click focuses the page on it
     const reps = d.reports || [];
     bars($("chReports"), reps, { key: comms ? "report" : "service", unit: comms ? "devices" : "hosts", n: Infinity });
-    $("tReports").textContent = `${reps.length === 1 ? "The one report" : `All ${fmt(reps.length)} reports`} with data in this selection, ranked by ${comms ? "devices" : "hosts"} · click one to focus on it`;
+    $("tReports").textContent = window.LGLoader.none(reps.length ? "" : waits(), `${reps.length === 1 ? "The one report" : `All ${fmt(reps.length)} reports`} with data in this selection, ranked by ${comms ? "devices" : "hosts"} · click one to focus on it`);
     devNote("tX1", comms);                                 // only this card links reports by device on comms
     if (comms) {
       $("tX1Title").textContent = "Devices in two reports"; $("tX1").textContent = "The same device seen by different sensors";
@@ -891,15 +852,15 @@
   // ---------------- deeper insight: the analyst figures, aggregated
   function hero(box, items) {
     // a figure counts up; a share (text, LGShare.pct) is shown as it is, never "0%" for a part that has some
-    box.replaceChildren(...items.map(([v, l, tone]) => { const d = el("div", `mg-hero-stat ${tone || ""}`); const b = el("b", null, typeof v === "string" ? v : "0");
+    box.replaceChildren(...items.map(([n, l, tone]) => { const v = waits() && (!n || n === pct(0)) ? "–" : n; const d = el("div", `mg-hero-stat ${tone || ""}`); const b = el("b", null, typeof v === "string" ? v : "0");
       d.append(b, el("span", null, l)); if (typeof v !== "string") countUp(b, v); return d; }));
   }
   function steps(box, rows, unit) {
     box.replaceChildren();
     const max = Math.max(1, ...rows.map((r) => r.count));
     for (const r of rows) {
-      const s = el("div", "mg-step"), col = el("i"); s.append(el("b", null, fmt(r.count)), el("span", "col"), el("small", null, r.label));
-      s.querySelector(".col").append(col); s.title = `${window.LGShare.count(r.count, window.LGShare.one[unit], unit)} with ${r.label}`;
+      const s = el("div", "mg-step"), col = el("i"); s.append(el("b", null, figure(r.count)), el("span", "col"), el("small", null, r.label));
+      s.querySelector(".col").append(col); s.title = window.LGLoader.none(r.count ? "" : waits(), `${window.LGShare.count(r.count, window.LGShare.one[unit], unit)} with ${r.label}`);
       requestAnimationFrame(() => { col.style.height = `${Math.max(4, (100 * r.count) / max)}%`; });
       box.append(s);
     }
@@ -957,8 +918,8 @@
       comboList($("chPairs"), d.cross.combos, d.cross.combinations, "devices", "rcombo");
       $("tX3Title").textContent = "Repeat behaviour"; $("tX3").textContent = "Devices that call home again and again (beaconing)";
       hero($("sX3"), [[d.beacon.repeating, "seen three times or more", "violet"], [d.beacon.regular, "at a regular rhythm", "amber"]]);
-      $("chX3").replaceChildren(el("p", "mg-note", d.beacon.typical ? `Typical repeat interval: ${d.beacon.typical}. A regular rhythm points to automated malware check-ins.` : "Not enough repeated contacts to measure a rhythm."));
-      $("tX4Title").textContent = "C2 / sinkhole domains"; $("tX4").textContent = `${window.LGShare.count(d.c2.domains, "domain")} and ${window.LGShare.count(d.c2.destinations, "destination server")} contacted · devices per domain`;
+      $("chX3").replaceChildren(el("p", "mg-note", d.beacon.typical ? `Typical repeat interval: ${d.beacon.typical}. A regular rhythm points to automated malware check-ins.` : window.LGLoader.none(waits(), "Not enough repeated contacts to measure a rhythm.")));
+      $("tX4Title").textContent = "C2 / sinkhole domains"; $("tX4").textContent = window.LGLoader.none(d.c2.domains ? "" : waits(), `${window.LGShare.count(d.c2.domains, "domain")} and ${window.LGShare.count(d.c2.destinations, "destination server")} contacted · devices per domain`);
       bars($("chX4"), d.c2.top, { metric: "hosts", unit: "devices", n: 8, total: d.c2.domains, noun: "domains" });
     } else {
       $("tMultiTitle").textContent = "Hosts with several issues"; $("tMulti").textContent = "The largest attack surface: one host, more than one issue";
@@ -1032,24 +993,24 @@
   function mapWarning() {
     return new Promise((done) => {
       const canSet = document.body.dataset.settings === "1", mm = state.mapMismatch;
-      const back = el("div", "mg-dlg-back"), dlg = el("div", "mg-dlg");
+      const back = el("div", "pop-back mg-dlg-back"), dlg = el("section", "pop pop-s pop-in mg-dlg");
       dlg.setAttribute("role", "alertdialog"); dlg.setAttribute("aria-modal", "true"); dlg.setAttribute("aria-labelledby", "mgDlgT");
-      const t = el("h3", null, "The data does not match the map"); t.id = "mgDlgT";
+      const { head, x } = window.LGDialogs.head({ kind: "Executive report", title: "The data does not match the map", id: "mgDlgT", icon: "warn", tone: "warn" });
       const p1 = el("p", null, `${mm.n === 1 ? "The one region in these reports is not" : `None of the ${mm.n} regions in these reports are`} on ${mm.country}'s map, so the report's map would be empty.`);
       const p2 = el("p", "muted", canSet
         ? "You can generate the report without the map (the regions and their cities are still listed), or select the right country in Settings first."
         : "Please contact your administrator to troubleshoot this (the country chosen in Settings does not match these reports). Meanwhile you can generate the report without the map; the regions and their cities are still listed.");
-      const acts = el("div", "mg-dlg-acts");
-      const close = (v) => { back.remove(); document.removeEventListener("keydown", key); done(v); };
+      const acts = el("div", "pop-foot");
+      const close = (v) => { window.LGDialogs.leave(dlg, back); document.removeEventListener("keydown", key); done(v); };
       const key = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(null); } };
-      const bt = (label, cls, v) => { const x = el("button", cls, label); x.type = "button"; x.addEventListener("click", () => close(v)); return x; };
+      const bt = (label, cls, v) => { const b = el("button", cls, label); b.type = "button"; b.addEventListener("click", () => close(v)); return b; };
       acts.append(bt("Cancel", "mg-link", null),
         canSet ? bt("Select the right map", "mg-link", "settings") : bt("Contact the administrator", "mg-link", "admin"),
         bt("Generate without the map", "mg-dlg-go", "nomap"));
-      dlg.append(t, p1, p2, acts); back.append(dlg);
-      back.addEventListener("click", (e) => { if (e.target === back) close(null); });
+      const parts = el("div", "pop-body"); parts.append(p1, p2); dlg.append(head, parts, acts);
+      for (const b of [back, x]) b.addEventListener("click", () => close(null));
       document.addEventListener("keydown", key);
-      document.body.append(back); acts.lastChild.focus();
+      window.LGDialogs.show(dlg, back); acts.lastChild.focus();
     });
   }
   $("mgReport").addEventListener("click", async () => {
@@ -1153,6 +1114,17 @@
     }
     // a day given in the address (a review's drill-down opens on its own last reported day)
     if (/^\d{4}-\d{2}-\d{2}$/.test(qs.get("day") || "")) state.day = qs.get("day");
+    // come back to: the day, the filters of both sides and demo mode as they were left (page-back.js)
+    const kept = (f) => ({ comms: keepable("comms", f?.comms), services: keepable("services", f?.services) });
+    window.LGBack?.keep("shown", () => ({ plat: state.plat, day: state.day, demo: state.demo, filters: kept(state.filters) }), (v) => {
+      if (!Object.keys(FILTERS).includes(v?.plat)) return;
+      Object.assign(state, { plat: v.plat, day: /^\d{4}-\d{2}-\d{2}$/.test(v.day) ? v.day : "", demo: v.demo === true, filters: kept(v.filters) });
+      for (const [plat, f] of Object.entries(state.filters)) {
+        if (f.code && !f.code.split(",").every((x) => KNOWN.test(x))) delete f.code;
+        came.add(plat);
+      }
+      $("mgDemo").setAttribute("aria-pressed", String(state.demo));
+    });
     void load(true);
     // its cards at the bottom used to appear after the page: the page's logo now waits for them (2026-11-15)
     if (qs.get("embed") !== "1" && !code) (window.LGLoader?.wait || ((p) => p))(intelligence());

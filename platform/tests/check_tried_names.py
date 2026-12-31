@@ -69,10 +69,13 @@ def tend(later=0):
         N.STORE.tend(audit, A.app.logger, now=time.time() + later)
 
 
-def listed(role="auditor", **more):
+def listed(role="auditor", search="", **more):
+    """search: sent in the body, as the page sends it: in the web address it is refused (audit_portal.py, searched())."""
     """{address: list} as the Suspicious list gives it."""
     q = "&".join(["tab=auth", "suspicious=1", *(f"{k}={v}" for k, v in more.items())])
-    rows = (cl[role][0].get(f"/api/audit/events?{q}", headers=UA).json or {}).get("rows") or []
+    c, csrf = cl[role]
+    r = c.post(f"/api/audit/events?{q}", json={"q": search}, headers={**UA, "X-CSRF-Token": csrf or ""}) if search else c.get(f"/api/audit/events?{q}", headers=UA)
+    rows = r.json["rows"] if search else (r.json or {}).get("rows") or []      # a refused search is no empty one
     return {t["ip"]: t for r in rows for t in (r.get("suspicious") or {}).get("tried") or []}
 
 
@@ -116,7 +119,7 @@ try:
     ok("... with how many tries used a password that breaks the rules: 5 of 6", (mine.get("weak"), mine.get("tries")) == (5, 6), mine)
     ok("four names: none is written down", FEW not in got)
     ok("an address of a network somebody signs in from: none is written down", HOME not in got)
-    ok("the list is found by its address in a search too", list(listed(q=ATTACK)) == [ATTACK], listed(q=ATTACK))
+    ok("the list is found by its address in a search too", list(listed(search=ATTACK)) == [ATTACK], listed(search=ATTACK))
 
     print("2. What could be a password")
     ODD = "192.0.2.140"
@@ -165,7 +168,7 @@ try:
         found = [n for n in ("oracle", "Backup", STRONG, "=cmd", *([] if place == "the accounts file" else [WEAK])) if n in text]
         ok(f"{place}: no name and no password", len(text) > 1 - (place == "the service log") and not found, found)
     ok("the CSV has the line itself, so it was looked at", "names that do not exist here" in elsewhere["the CSV of the list"])
-    ok("a search for a name finds no entry", listed(q="oracle") == {})
+    ok("a search for a name finds no entry", listed(search="oracle") == {})
     if N:
         with open(FILE, encoding="utf-8") as fh:
             text = fh.read()

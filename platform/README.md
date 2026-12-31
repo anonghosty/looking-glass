@@ -68,7 +68,7 @@ The browser needs WebGL 2 (any browser from about 2021 on).
 ## Third-party data and services
 
 - Data: the Shadowserver Foundation (mappings, report definitions), https://www.shadowserver.org
-- Region boundaries: geoBoundaries gbOpen ADM1, CC BY 4.0, https://www.geoboundaries.org.
+- Region boundaries: geoBoundaries gbOpen ADM1, https://www.geoboundaries.org, each country under its own open licence.
 - Map tiles and place look-ups: Mapbox. 3D arcs: deck.gl. Network names: RIPEstat. Malware look-ups: Malpedia.
 - Audit portal: CIS Critical Security Controls® v8.1 safeguard numbers and titles (CIS's official mapping to NIST SP
   800-53 Rev. 5, in control_map.py), © Center for Internet Security, Inc., CC BY-NC-ND 4.0, not under AGPL.

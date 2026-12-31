@@ -17,6 +17,7 @@
   <link href="{{ url_for('static', filename='css/pipeline-settings.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/task-monitor.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/quarterly.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/source-keys.css') }}" rel="stylesheet">
 </head>
 <body class="settings-page" data-user="{{ lg_me }}"{% if "users" in lg_perms %} data-admin="1"{% endif %}>
   <header class="hud">
@@ -38,6 +39,7 @@
       <button type="button" role="tab" data-st-tab="quarterly" aria-selected="false">Quarterly</button>
       <button type="button" role="tab" data-st-tab="config" aria-selected="false">Configuration</button>
       <button type="button" role="tab" data-st-tab="connectors" aria-selected="false">Connectors</button>
+      <button type="button" role="tab" data-st-tab="keys" aria-selected="false">Keys</button>
       <button type="button" role="tab" data-st-tab="monitor" aria-selected="false">Task monitor</button>
       <button type="button" role="tab" data-st-tab="update" aria-selected="false">Update</button>
     </nav>
@@ -144,6 +146,16 @@
     </section>
     {% endif %}
 
+    {# the location data: one switch for DB-IP City Lite and the two network lists (location_data.py, location-data.js) #}
+    {% if "settings" in lg_perms %}
+    <section class="st-card" id="cardLocation">
+      <h2>Location data <span class="st-for">hosts that attack Looking Glass</span></h2>
+      <p class="st-hint">Shows the network, country and region of an attacking host, always as an estimate. Downloaded to this
+        server, so no look-up leaves it.</p>
+      <div id="locationData"><p class="st-hint">Loading…</p></div>
+    </section>
+    {% endif %}
+
     {# the sign-in page name, the sign-in check, the password policy, the code check and the service files are on
        the Security page (security_page.py, templates/security.html; item 8 phase 1, 2026-12-08) #}
 
@@ -213,6 +225,14 @@
       <div id="cnBody" class="st-loading">Loading the connectors…</div>
     </section>
 
+    {# Keys: the keys of the outside sources, tested before they are saved (key_box.py, source-keys.js) #}
+    <section class="st-card kx-pane" id="tabKeys" hidden>
+      <h2>Keys <span class="st-for">outside sources</span></h2>
+      <p class="st-hint">Skipped a key during the installation? Add it here when you have it. Each key is tested first, saved only when it
+        works, and never shown again.</p>
+      <div id="kxBody" class="st-loading">Loading the keys…</div>
+    </section>
+
     {# Update: a signed release, with a backup and a way back (platform_update.py, deploy/update_run.py, platform-update.js) #}
     <section class="st-card up-pane" id="tabUpdate" hidden>
       <h2>Update <span class="st-for">Looking Glass on this server</span></h2>
@@ -266,10 +286,11 @@
 
   <div class="tip" id="tip" role="tooltip" hidden></div>
   {# Identify networks: progress of the background look-up #}
-  <div class="st-modal-back" id="idBack" hidden></div>
-  <section class="st-modal" id="idModal" role="dialog" aria-modal="true" aria-labelledby="idTitle" hidden>
-    <div class="st-modal-head"><h2 id="idTitle">Identifying networks</h2><button class="icon-btn" id="idClose" type="button" aria-label="Close">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></div>
+  <div class="pop-back" id="idBack" hidden></div>
+  <section class="pop pop-m pop-in" id="idModal" role="dialog" aria-modal="true" aria-labelledby="idTitle" hidden>
+    <header class="m-head"><span class="pop-ic" data-ic="globe"></span><div class="m-title"><div class="m-kicker">Constituency</div><h2 id="idTitle">Identifying networks</h2></div><button class="icon-btn" id="idClose" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></header>
+    <div class="pop-body">
     <p class="st-hint" id="idIntro">Company names and types come from PeeringDB and RIPEstat (free public sources; only AS numbers are sent). Networks already identified are skipped, and names you corrected by hand are never changed. It runs on the server: you can close this window.</p>
     <div class="id-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i id="idBar"></i></div>
     <div class="id-stats">
@@ -280,6 +301,7 @@
     <div class="id-now mono" id="idNow"></div>
     <ol class="id-log mono" id="idLog"></ol>
     <p class="id-msg" id="idMsg"></p>
+    </div>
   </section>
   <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
@@ -301,7 +323,10 @@
   <script src="{{ url_for('static', filename='js/task-monitor.js') }}"></script>
   <script src="{{ url_for('static', filename='js/config-page.js') }}"></script>
   <script src="{{ url_for('static', filename='js/asn-ranges.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/mp-cards.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/location-data.js') }}"></script>
 <script src="{{ url_for('static', filename='js/connectors-admin.js') }}"></script>
+<script src="{{ url_for('static', filename='js/source-keys.js') }}"></script>
 <script src="{{ url_for('static', filename='js/platform-update.js') }}"></script>{% endif %}
 </body>
 </html>

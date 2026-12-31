@@ -66,7 +66,7 @@ PAGE = b"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 QUESTION = b"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="/static/css/app.css"><link rel="stylesheet" href="/static/css/settings.css">
 <link rel="stylesheet" href="/static/css/intel.css"><title>Question</title></head><body class="settings-page">
-<section class="kbn-modal" id="notes" role="dialog" aria-modal="true" aria-label="Notes">
+<section class="pop kbn-modal" id="notes" role="dialog" aria-modal="true" aria-label="Notes">
 <button type="button" class="icon-btn" aria-label="Close">x</button><button type="button" id="remove">Remove</button></section>
 <script src="/static/js/loader.js"></script><script src="/static/js/confirm-list.js"></script><script>
 const notes = document.getElementById('notes'), answers = [];
@@ -139,7 +139,7 @@ def questions(pg, origin):
         walk.append(pg.evaluate(ASKED)["focus"])
     ok("...Tab stays inside it", walk == ["Remove the note", "Close", "Cancel"], walk)
     pg.keyboard.press("Escape")
-    pg.wait_for_timeout(150)
+    pg.wait_for_timeout(300)      # a window that closes is seen for 150 ms more
     st = pg.evaluate(ASKED)
     ok("...Escape closes it alone (No), the focus back on the button that asked",
        not st["open"] and st["notes"] and st["answers"] == [False] and st["focus"] == "remove", st)
@@ -148,13 +148,14 @@ def questions(pg, origin):
     st = pg.evaluate(ASKED)
     ok("...a double click on that button opens one question and does not answer it", st["open"] and st["answers"] == [False], st)
     pg.click(".cl-foot button:last-child")
-    pg.wait_for_timeout(150)
+    pg.wait_for_timeout(300)
     st = pg.evaluate(ASKED)
     ok("...its own button answers Yes, once", not st["open"] and st["answers"] == [False, True], st)
     pg.evaluate("() => { const d = document.createElement('dialog'); d.textContent = 'made up'; document.body.append(d); d.showModal(); question('Over a dialog?'); }")
     pg.wait_for_selector("dialog.cl-top[open]")
     ok("a question over a <dialog>: on top of it", pg.evaluate(ASKED)["top"])
     pg.keyboard.press("Escape")
+    pg.wait_for_timeout(300)
     pg.set_viewport_size({"width": 360, "height": 640})
     pg.evaluate("() => { document.querySelector('dialog').remove(); question(`Delete ${'x'.repeat(120)}?`); }")
     pg.wait_for_selector("dialog.cl-top[open]")
@@ -163,17 +164,17 @@ def questions(pg, origin):
     pg.evaluate("() => { window.LGStepUp.ask({ stepup: 'code' }, {}); }")
     pg.wait_for_function("() => window.LGDialogs.open().at(-1)?.classList.contains('lg-stepup')")
     walk = []
-    for _ in range(3):
+    for _ in range(4):
         pg.keyboard.press("Tab")
         walk.append(pg.evaluate("() => { const a = document.activeElement; return a.closest('dialog.lg-stepup') && a.tagName; }"))
-    ok("the fresh check above a question: Tab stays in the fresh check", walk == ["BUTTON", "BUTTON", "INPUT"], walk)
+    ok("the fresh check above a question: Tab stays in the fresh check", walk == ["BUTTON", "BUTTON", "BUTTON", "INPUT"], walk)
     pg.keyboard.press("Escape")
-    pg.wait_for_timeout(150)
+    pg.wait_for_timeout(300)
     now = pg.evaluate(ASKED)
     ok("...Escape closes it alone, the question stays unanswered",
        pg.locator("dialog.lg-stepup").count() == 0 and now["open"] and now["answers"] == st["answers"], now)
     pg.keyboard.press("Escape")
-    pg.wait_for_timeout(150)
+    pg.wait_for_timeout(300)
     now = pg.evaluate(ASKED)
     ok("...the next Escape is the question's No", not now["open"] and now["answers"] == st["answers"] + [False], now)
 
@@ -221,7 +222,7 @@ def label_in_question(pg, origin):
     st = pg.evaluate(LABEL)
     ok("...and with Tab", st == ["Close", True], st)
     pg.keyboard.press("Escape")
-    pg.wait_for_timeout(150)
+    pg.wait_for_timeout(300)
     ok("...Escape still closes the question, and the label goes with it", pg.locator("dialog.cl-top").count() == 0 and pg.evaluate(LABEL) is None)
     pg.keyboard.press("Escape")
     pg.wait_for_timeout(100)

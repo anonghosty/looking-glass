@@ -352,10 +352,11 @@ finally:
     SP.ACROSS_SHOW_HOST_FINGERPRINTS = False
 ok("NEGATIVE: a refused value in a tuple changes the number (caught)", few6f == dict(FEW6, **{H[0]: 4}), few6f)
 
-# who holds the tuples on their way: every function of the platform that names one of these, by its own name
+# who holds the tuples on their way: every function of the platform that names one of these, by its own name.
+# activity_patterns.py has a _shared of its own: it groups the web log's rows for LG Activity and reads no report and no value group
 WAY6 = {"seen_of": {"services_intel.py:facts"}, "'best'": {"services_intel.py:as_day", "services_intel.py:fold", "services_intel.py:_put", "combos.py:__init__"},
         "'_marked'": {"combos.py:__iter__", "combos.py:marked_items", "combo_review.py:kept_records"},
-        "marked_items": {"combos.py:across", "combo_review.py:kept_records"}, "_shared": {"combos.py:_beside", "combos.py:across"}, "_beside": {"combos.py:across"}}
+        "marked_items": {"combos.py:across", "combo_review.py:kept_records"}, "_shared": {"combos.py:_beside", "combos.py:across", "activity_patterns.py:found"}, "_beside": {"combos.py:across"}}
 
 
 def on_the_way(sources):

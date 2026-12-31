@@ -21,7 +21,7 @@ try:
     import reference_data  # noqa: E402
 except ImportError:                                   # an older layout: the reference files in data/
     class reference_data:                             # noqa: N801
-        NAMES = ("attack_rules.json", "infections.json", "issues.json", "pattern_fields.json", "product_rules.json",
+        NAMES = ("activity_weights.json", "attack_rules.json", "infections.json", "issues.json", "pattern_fields.json", "product_rules.json",
                  "report_impact.json", "report_map_rules.json", "report_map_snapshot.json", "service_reports.json")
 
         @staticmethod

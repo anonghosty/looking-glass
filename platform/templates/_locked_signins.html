@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- The locked sign-ins with Unlock (lockouts.py), and the names an attack tried (tried_names.py). Filled by static/js/admin-locks.js.
+    Administrators only; the page includes it in a section of its own. -#}
+{% if "users" in lg_perms %}
+<h2>Locked sign-ins</h2>
+<p class="muted" id="locksRule"></p>
+<div class="table-wrap"><table class="hosts adm-table keep-last" id="locksTable"><thead><tr>
+  <th>What is locked</th><th>Address</th><th>Account</th><th>Failed tries</th><th>Unlocks by itself in</th><th></th></tr></thead><tbody></tbody></table></div>
+{% if "audit" in lg_perms %}
+<div id="tried" hidden>
+  <h2>Tried names</h2>
+  <p class="muted">What an attack typed as names, as Suspicious on the Audit portal lists it. Each list goes after 30 days; remove one at once when a name could be a password.</p>
+  <div class="table-wrap"><table class="hosts adm-table keep-last" id="triedTable"><thead><tr>
+    <th>Address</th><th>Last try (UTC)</th><th>Names</th><th></th></tr></thead><tbody></tbody></table></div>
+</div>
+{% endif %}
+{% endif %}

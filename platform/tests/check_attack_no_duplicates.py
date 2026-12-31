@@ -157,7 +157,7 @@ two = {"version": "20.1", "techniques": [
     {"id": "T1078", "name": "Valid Accounts", "certainty": "possible", "kind": "how attackers exploit it", "cve": "CVE-2022-41082"}]}
 line = AM.attack_lines(two)[0]
 ok("a CVE's technique in two roles: once, with both roles (the release check found T1059.001 twice on one line)",
-   line.count("T1059.001") == 1 and "T1059.001 PowerShell (what attackers gain first; how attackers exploit it)" in line, line)
+   line.count("T1059.001") == 1 and "T1059.001 PowerShell: what attackers gain first, how attackers exploit it; T1078 Valid Accounts: how attackers exploit it." in line, line)
 
 both = {"version": "2.0", "software": "Quietbot", "groups": ["Example Group"],
         "techniques": [tech("T1071.001"), tech("T1071.001", cert="known"), tech("T1071.004", cert="known")]}
@@ -199,6 +199,10 @@ roles = [(c, {"attack": {"version": "2.0", "source": "x", "techniques": [dict(te
 said = {names[0]: text for i, text, names in RP.attack_groups(roles)[0] if len(names) == 1}
 ok("…two CVEs with a role each: each only after its own role", all(k in said.get(c, "") and said[c].count("attackers") == 1 for c, k in
    (("CVE-2099-0001", "how attackers exploit it"), ("CVE-2099-0002", "what attackers gain first"))), said)
+printed = " ".join(p.getPlainText() for p in RP.attack_section(roles, RP.styles()) if hasattr(p, "getPlainText") and "T1190" in p.getPlainText())
+ok("…printed: the technique's name once, then each role with its CVE, no bracket (L115b)", printed.count("T1190") == 1
+   and all(f"{role}. Mapped for: {cve}." in printed for cve, role in (("CVE-2099-0001", "how attackers exploit it"), ("CVE-2099-0002", "what attackers gain first")))
+   and "(how" not in printed and "(what" not in printed, printed)
 sent = APDF.group_techniques([tech("T1071.001", "Report A"), tech("T1071.001", "Report B", cert="possible")])
 ok("the advisory's list: no name in the technique's heading, each source's own reason below it", len(sent) == 1
    and not any("Report" in str(sent[0].get(k)) for k in ("name", "certainty_label")) and [r in " ".join(sent[0]["whys"]) for r in ("Report A", "Report B")] == [True, True], sent)

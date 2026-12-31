@@ -1,0 +1,94 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* LG Activity: the host profile, the pattern profile, the data sources, Access locks, Abuse protection and External sources.
+   After app.css, settings.css, audit.css, activity.css and motion.css. */
+
+/* the parts of a profile: score, assessment, exploits and techniques side by side, the outside sources under them */
+.lga-intel { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.lga-intel > div { padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); min-width: 0; }
+.lga-intel h3 { margin: 0 0 10px; font-size: 13px; }
+.lga-intel ul { margin: 8px 0; padding-left: 18px; font-size: 12.5px; line-height: 1.55; color: var(--text-2); }
+.lga-intel .lga-chips2 { margin-top: 8px; }
+.lga-intel > .lga-outs { grid-column: 1 / -1; }
+#pHost[aria-busy="true"] { opacity: .6; }      /* the profile from before, until the new one is read */
+.lga-verdict { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.lga-big { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
+.lga-big b { font-size: 34px; font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.lga-big b.bad { color: #ff9aa4; } .lga-big b.warn { color: #ffd38a; }
+.lga-big span { font-size: 12.5px; color: var(--muted); }
+.lga-meter { height: 6px; margin-bottom: 12px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.lga-meter i { display: block; height: 100%; background: var(--accent); }
+.lga-meter.warn i { background: #f5b54a; } .lga-meter.bad i { background: #e5484d; }
+
+.lga-chips2 { display: grid; gap: 6px; } .lga-chips2 + .au-sub { margin-top: 10px; }
+.lga-tag { display: flex; gap: 10px; align-items: baseline; min-width: 0; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, .04); color: var(--text-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.lga-tag.flat { cursor: default; }
+.lga-tag b { font: 600 12px var(--mono); color: #c9bcff; white-space: nowrap; } .lga-tag > span { min-width: 0; overflow-wrap: anywhere; }
+
+.lga-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 18px; margin: 0; font-size: 12.5px; }
+.lga-dl dt { color: var(--muted); } .lga-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* a row that opens and closes: a CVE, a service, a report */
+.lga-cves { display: grid; gap: 8px; } .lga-cves > .pill-btn { justify-self: start; }
+.lga-cve { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: rgba(255, 255, 255, .03); }
+.lga-cve > summary { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 11px 13px; cursor: pointer; list-style: none; }
+.lga-cve > summary::-webkit-details-marker { display: none; }
+.lga-cve > summary::before { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .18s; }
+.lga-cve[open] > summary::before { transform: rotate(45deg); }
+.lga-cve > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
+.lga-cvet { display: grid; flex: 1 1 130px; gap: 2px; min-width: 0; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.lga-cvet b { font: 600 12.5px var(--mono); color: #c9bcff; }
+.lga-cvebody { padding: 2px 13px 14px; border-top: 1px solid var(--border); font-size: 13px; }
+.lga-cvebody > p { margin: 10px 0; } .lga-cvebody > .lga-acts { margin-top: 12px; }
+.lga-cvebody h5 { margin: 14px 0 0; font-size: 12px; color: var(--muted); } .lga-cvebody h5 + p { margin-top: 4px; }
+.lga-cvebody a.pill-btn { text-decoration: none; }
+
+.lga-likely { display: grid; gap: 8px; margin-top: 20px; } .lga-likely h3, .lga-likely h4, .lga-likely p { margin: 0; }
+.lga-likely h4 { font-size: 12px; font-weight: 600; color: var(--muted); } .lga-likely .lga-cvebody > p { margin: 10px 0 0; }
+
+
+/* how far a report is, and whom it goes to */
+.pp-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin: 10px 0 4px; }
+.pp-codes .lga-tag { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 10px 12px; }
+.pp-codes .lga-tag > span:last-child { grid-column: 1 / -1; } .pp-codes .lga-tag b { font-family: inherit; color: var(--text); white-space: normal; }
+.pp-grid { margin-top: 14px; }
+
+.lga-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 10px 0 14px; } .lga-facts b { overflow-wrap: anywhere; }
+.lgp-ax { width: 158px; }
+.lgp-mark { cursor: pointer; } .lgp-mark:hover, .lgp-mark:focus-visible { fill-opacity: 1; stroke: #fff; stroke-width: 1; outline: none; }
+.lgp-hole { fill: rgba(255, 255, 255, .08); }
+.lgp-read { min-height: 18px; margin: 6px 0 0; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+
+/* how a host behaved here, the signs behind it, and the story it is linked in: in its window and its profile (activity-names.js) */
+.nm-host { display: grid; gap: 12px; margin: 14px 0; } .nm-host:empty { display: none; }
+.nm-box { --tone: #8b8d98; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--tone) 34%, transparent); border-left: 3px solid var(--tone); border-radius: 12px; background: color-mix(in srgb, var(--tone) 7%, var(--surface-2)); font-size: 13px; }
+.nm-box b { font-size: 17px; } .nm-box p { flex-basis: 100%; margin: 0; color: var(--text-2); overflow-wrap: anywhere; } .nm-box code { font: 600 12px var(--mono); color: #c9bcff; } .nm-box .dz-pill { margin: 0; }
+.nm-sign { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); font-size: 13px; }
+.nm-sign.go { cursor: pointer; } .nm-sign.go:hover { border-color: var(--border-strong); } .nm-sign > :first-child { font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.nm-n { color: var(--text-2); white-space: nowrap; } .nm-sign > :is(small, .nm-items, .st-hint) { grid-column: 1 / -1; margin: 0; color: var(--muted); } .nm-items { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; } .nm-items > * { min-width: 0; text-align: left; overflow-wrap: anywhere; }
+
+/* data sources, switches */
+.lga-health > summary { min-height: 24px; font-size: 13.5px; cursor: pointer; list-style-position: inside; } .lga-health[open] > summary { margin-bottom: 10px; }
+.lga-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 14px 0; } .lga-three .au-card { margin: 0; }
+.lgp-act { display: flex; flex-direction: column; gap: 10px; --t: #9db4d8; } .lgp-act.on { --t: #46c98b; } .lgp-act.off { --t: #ffc53d; border-color: rgba(255, 197, 61, .34); }
+.lgp-act-h { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; } .lgp-act-h h3 { margin: 0; font-size: 15px; } .lgp-act-h .dz-pill { margin: 0; }
+.lgp-act .au-sub { flex: 1; margin: 0; } .lgp-act > .muted { margin: 0; font-size: 12.5px; } .lgp-act > .lg-btn { width: 100%; min-height: 42px; } .lgp-act > .lg-btn:disabled { opacity: .45; cursor: not-allowed; }
+.lgp-ic { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border: 1px solid color-mix(in srgb, var(--t) 28%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--t) 14%, transparent); color: var(--t); }
+.lgp-ic svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.lga-switch { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+
+/* the window of a data source */
+.lgp-win .i-body { display: grid; gap: 12px; }
+.lgp-win .m-sec dd { font-family: inherit; font-size: 13px; } .lgp-win .m-sec p { margin: 0 0 8px; font-size: 13px; }
+.lgp-say { position: fixed; left: 50%; bottom: 24px; z-index: 60; max-width: min(560px, calc(100vw - 32px)); padding: 11px 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: #1d1d22; color: var(--text); font-size: 13px; transform: translateX(-50%); }
+.lgp-say[hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .lga-cve > summary::before { transition: none; } }
+@media (max-width: 1180px) { .lga-intel { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .lga-three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .lga-intel { grid-template-columns: minmax(0, 1fr); } .lga-dl { gap: 5px 12px; } }
+@media (pointer: coarse) { .lga-tag, .lga-cve > summary, .lga-health > summary { min-height: 44px; } }
+.lgp-sort { min-height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; text-transform: inherit; cursor: pointer; } .lgp-sort:hover { color: var(--text); }
+.lgp-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.lgp-bar { display: flex; gap: 10px; align-items: center; } .lgp-bar .lga-meter { flex: 1 1 60px; min-width: 40px; max-width: 110px; margin: 0; } .lgp-bar b { min-width: 24px; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .nm-items > .lga-link { min-height: 44px; } .lgp-sort { min-height: 44px; } }

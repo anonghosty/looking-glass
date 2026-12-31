@@ -43,6 +43,33 @@ def _parse(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 
 
+def never_awaited(*_days):
+    """For a part that runs without the clock (a test's stand-in): no day is awaited."""
+    return ""
+
+
+AWAITED_SUB = "reports still awaited"      # under a figure that is not known yet
+UNKNOWN = "–"
+
+
+def awaited_words(day, some=False):
+    """What every page and file says of a day whose reports are still awaited (loader.js none(): the same words).
+    some: a part of the reports is in."""
+    if some:
+        return f"The reports of {day} are still awaited: these figures hold only what has arrived so far."
+    return f"Nothing yet: the reports of {day} are still awaited."
+
+
+def figure(text, awaited):
+    """A figure as shown: a 0 of an awaited day is not counted yet, so it is "–"."""
+    return UNKNOWN if awaited and text in ("0", "0%") else text
+
+
+def note_row(day, some, width):
+    """The last row of a CSV made while the day's reports are awaited: the words, then empty cells."""
+    return [awaited_words(day, some)] + [""] * (width - 1)
+
+
 class ReplaySchedule:
     def __init__(self, path, offset_hours, settle_seconds, has_data, now=_utcnow, logger=None):
         self.path = path
@@ -131,6 +158,14 @@ class ReplaySchedule:
                 # Operations start: the day held back and why (the pages' banner: "not complete yet")
                 "awaiting": dict(self.awaiting) if self.awaiting else None,
             }
+
+    def awaited(self, *days):
+        """The day whose reports are still awaited ("2026-12-30"), or "" when none is: a page then says so, never that the
+        day has nothing. days: a date, a time, "2026-12-30" or a list of them: only when that day is among them."""
+        with self.lock:
+            iso = "" if self.day is None or self.started is not None else self.day.date().isoformat()
+        asked = {str(d)[:10] for x in days for d in (x if isinstance(x, (list, tuple, set)) else (x,))}
+        return iso if not days or iso in asked else ""
 
     # ------------------------------------------------------------------ transitions
     def tick(self, now=None):

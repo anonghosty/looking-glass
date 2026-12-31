@@ -41,6 +41,7 @@ import app as A  # noqa: E402
 import auth  # noqa: E402
 import secrets  # noqa: E402
 import services as SV  # noqa: E402
+import services_api  # noqa: E402
 import warm_views  # noqa: E402
 from flask import g  # noqa: E402
 from werkzeug.datastructures import MultiDict  # noqa: E402
@@ -143,6 +144,94 @@ ok("the made-up day exercises the cut lists, the empty values and the several-va
    w["others"].get("city", 0) > 0 and w["others"].get("issue", 0) > 0 and w["unrecorded"].get("vendor", 0) > 0
    and w["no_address"] > 0 and w["unknowns"].get("region", {}).get("records", 0) > 0,
    f"others city {w['others'].get('city')}, issue {w['others'].get('issue')}; vendor unrecorded {w['unrecorded'].get('vendor')}")
+
+print("1b. Hosts with an issue, of a selection: which records are counted, and what the day's other records hold")
+on_day = {e["ip"] for e in events if e["ip"] and e["issues"]}
+
+
+def said_of(sel):
+    """(the analysis's sentence on issues, the drill-down's introduction or empty text) of a selection."""
+    told_ = next((x for x in as_viewer(False, lambda: core(MultiDict(sel), False))["findings"] if "concrete issue" in x), "")
+    with A.app.test_request_context("/api/svc/drill", query_string={**sel, "metric": "vulnerable"}):
+        g.user = {"user": ADMIN, "role": "admin", "perms": {"view", "export", "unmasked"}, "csrf": None, "automation": True}
+        d_ = json.loads(A.app.view_functions[A.app.url_map.bind("localhost").match("/api/svc/drill")[0]]().get_data(as_text=True))
+    return told_, d_["intro"] if d_["total"] else d_["empty"]
+
+
+def hosts_of(label):
+    """(the hosts of a report, those with an issue in its own records)"""
+    return tuple({e["ip"] for e in events if e["service"] == label and e["ip"] and (e["issues"] or every)} for every in (True, False))
+
+
+# a report whose hosts have issues in the day's other records too (in some every record is an issue: nothing more to say there)
+label1 = next((s["label"] for s in SRCS if len(hosts_of(s["label"])[1]) < len(hosts_of(s["label"])[0] & on_day)), label0)
+part, own_ = hosts_of(label1)
+more_ = f" {len(part & on_day):,} hosts of this selection ("
+ok("a report: 'in these records', and how many of its hosts have one in all of the day's", len(own_) < len(part & on_day)
+   and all("in these records" in x and more_ in x and x.endswith("have one in all of the day's records.") for x in said_of({"service": label1})), said_of({"service": label1}))
+ok("the whole day: neither", all("concrete issue" in x and "in these records" not in x and "of this selection" not in x for x in said_of({})), said_of({}))
+by_min = {}
+for e in events:
+    by_min.setdefault((int((e["_t"] - start.timestamp()) // 60), e["service"]), []).append(e)
+none_ = next(({"time": f"{m}+1", "service": s_}, {e["ip"] for e in v}) for (m, s_), v in by_min.items()
+             if all(e["ip"] in on_day and not e["issues"] for e in v))
+ok("records without an issue of hosts that have one elsewhere: said, never passed over", all(
+    x.startswith(f"No host has a concrete issue in these records. {len(none_[1])} host") and x.endswith("one in all of the day's records.") for x in said_of(none_[0])), said_of(none_[0]))
+
+print("1c. The number of hosts: the figure, the sentence over the list, and the events counted again; a record without an address is no host")
+FIGURE = {"hosts": "hosts", "vulnerable": "vulnerable_hosts", "multi": "multi_issue_hosts", "cross": "cross_report_hosts"}
+facts = {}
+for e in events:
+    x = facts.setdefault(e["ip"], (set(), set()))
+    x[0].update(e["issues"])
+    x[1].add(e["service"])
+true_ = {"hosts": set(facts), "vulnerable": {i for i, x in facts.items() if x[0]}, "multi": {i for i, x in facts.items() if len(x[0]) > 1},
+         "cross": {i for i, x in facts.items() if len(x[1]) > 1}}
+
+
+def listed(**asked):
+    with A.app.test_request_context("/api/svc/drill", query_string=asked):
+        g.user = {"user": ADMIN, "role": "admin", "perms": {"view", "export", "unmasked"}, "csrf": None, "automation": True}
+        return json.loads(A.app.view_functions[A.app.url_map.bind("localhost").match("/api/svc/drill")[0]]().get_data(as_text=True))
+
+
+def counted(**more):
+    """metric: (the analysis's figure, the number the list's sentence begins with, the rows of the list), of the whole day."""
+    a, got = as_viewer(False, lambda: core(MultiDict(), False)), {}
+    for m, figure in FIGURE.items():
+        d_ = listed(metric=m, **more)
+        got[m] = (a[figure], int(re.match(r"[\d,]+", d_["intro"]).group(0).replace(",", "")), d_["total"])
+    return got
+
+
+def chosen(severity):
+    """filter: (the hosts it shows, its records without an address, the rows of the list it is pressed on), of the records of a severity."""
+    got = {}
+    for m in ("multi", "cross"):
+        a = as_viewer(False, lambda m=m: core(MultiDict({"severity": severity, m: "1"}), False))
+        got[m] = (a["hosts"], a["no_address"], listed(metric=m, severity=severity)["total"])
+    return got
+
+
+def agree(got):
+    return all(hosts == rows > 0 and not without for hosts, without, rows in got.values())
+
+
+want = {m: (len(v - {""}), len(v - {""}), len(v - {""} if m in ("multi", "cross") else v)) for m, v in true_.items()}
+ok("hosts, with issues, with multiple issues, in several reports: figure and sentence say the same; the first two lists keep the records without an address",
+   all("" in v for v in true_.values()) and counted() == want, (counted(), want))
+seen = chosen("high")
+ok("the filters 'multiple issues' and 'several reports' show the hosts of their list, and no record without an address", agree(seen), seen)
+right = services_api.hosts_in, services_api.several
+# planted: the empty address counted as a host, as before 2026-12-29
+services_api.hosts_in, services_api.several = len, lambda ips, by: [ip for ip in ips if len(by.get(ip, ())) > 1]
+try:
+    planted = counted(all="1")                   # all=1: an answer of its own, not the kept one
+    planted_filter = chosen("medium")            # a selection not asked before, for the same reason
+finally:
+    services_api.hosts_in, services_api.several = right
+ok("...planted: the empty address counted as a host is found, in each of the four lists", all(planted[m][1] == want[m][1] + 1 for m in FIGURE), planted)
+ok("...and in each of the two filters", all(without for _hosts, without, _rows in planted_filter.values()) and not agree(planted_filter) and agree(chosen("low")), planted_filter)
 
 print("TIMING (whole day, this machine)")
 day.__dict__.pop("_host_reports", None)
@@ -329,6 +418,11 @@ told = next((s for s in as_viewer(False, lambda: RD._insight_core(mday, "filters
 three = sum(1 for v in times.values() if len(v) >= 3)
 ok("the repeat interval is said of the hosts it is counted over: those seen at three or more different times", told.startswith("Hosts seen at three or more different times")
    and f"of these {three:,} hosts" in told and three < sum(1 for v in times.values() if len(v) > 1), (three, told))
+some = as_viewer(False, lambda: RD._insight_core(mday, "time", "600+240", False))["insights"]
+lists = [as_viewer(False, lambda k=k, v=v: AN._drill_core(mday, k, v, "interval", False)) for k, v in (("time", "600+240"), ("filters", ""))]
+ok("...of a selection it says that only its events are counted, in the analysis and in the list; of the whole day not",
+   any(s.startswith("Hosts seen at three or more different times in these events typically") for s in some)
+   and [("times in these events." in x["intro"], "enough in these events (" in x["empty"]) for x in lists] == [(True, True), (False, False)], [x["intro"] for x in lists])
 import followup_signs  # noqa: E402
 hosts_ = as_viewer(False, lambda: AN._drill_core(mday, "filters", "", "hosts", False))
 strong = [r for r in hosts_["rows"] if r["score"] >= 2]

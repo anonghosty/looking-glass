@@ -10,7 +10,8 @@ temporary audit log (the real data/audit.log is never written by this check):
   archives on rotation, retention that removes old archives without breaking the chain, the old .1 copy adopted;
 * evidence: CSV (formula-safe) and the PDF report, each export logged.
 Run: .venv/bin/python tests/check_auditor_portal.py"""
-import gzip, io, json, os, re, secrets, shutil, sys, tempfile, time
+import gzip, io, json, os, re, secrets, shutil, sys, tempfile, threading, time
+from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
@@ -123,7 +124,7 @@ try:
     ok("cannot change roles", c.post("/api/admin/roles", json={"roles": {}}, headers=W).status_code == 403)
     ok("cannot change settings", c.post("/api/settings", json={"country": "GH"}, headers=W).status_code in (401, 403))
     ok("cannot end a session", c.post("/api/admin/sessions/0000000000000000/end", json={}, headers=W).status_code == 403)
-    ok("cannot change an account", c.post(f"/api/admin/users/{AUD}", json={"action": "revoke"}, headers=W).status_code == 403)
+    ok("cannot change an account", c.post("/api/admin/users/change", json={"name": AUD, "action": "revoke"}, headers=W).status_code == 403)
 
     print("The log, by tab")
     now = time.time()
@@ -161,8 +162,11 @@ try:
     # it; FAILS on the old code, which ignored selftests=)
     import csv as _csv
 
-    def csv_rows(q):                                     # each CSV requested once: [{column: value}]
-        return list(_csv.DictReader(io.StringIO(c.get(f"/api/audit/export.csv?{q}&{P}", headers=H).data.decode("utf-8-sig"))))
+    def asked(url, find=""):                             # a search goes in the body, as the page sends it
+        return c.post(url, json={"q": find}, headers=W) if find else c.get(url, headers=H)
+
+    def csv_rows(q, find=""):                            # each CSV requested once: [{column: value}]
+        return list(_csv.DictReader(io.StringIO(asked(f"/api/audit/export.csv?{q}&{P}", find).data.decode("utf-8-sig"))))
     csv_plain, csv_ticked = csv_rows("tab=auth&selftests=0"), csv_rows("tab=auth&selftests=1")
     ok("…the CSV of the Authentication tab without the tick leaves it out, as the tab does",
        len(csv_plain) == len(d["rows"]) and not any(x.get("self_test") == "yes" for x in csv_plain),
@@ -173,14 +177,20 @@ try:
     # ...and its "alerts only" tick and search box, as the tab's list (review 2026-11-30; FAILS on the old code, which
     # ignored alerts= and q= and sent the whole tab)
 
-    def same(q, label):
-        lst = c.get(f"/api/audit/events?{q}&limit=1000&{P}", headers=H).json["rows"]
-        got = csv_rows(q)
+    def same(q, label, find=""):
+        lst = asked(f"/api/audit/events?{q}&limit=1000&{P}", find).json["rows"]
+        got = csv_rows(q, find)
         ok(label, len(lst) < len(dst["rows"]) and len(got) == len(lst)
            and sorted((x["event_code"], x["address"]) for x in got) == sorted((r["event"], r["ip"]) for r in lst),
            f"{len(got)} CSV rows, the tab {len(lst)}, the whole tab {len(dst['rows'])}")
     same("tab=auth&selftests=1&alerts=1", "…with 'alerts only' ticked, the CSV holds only the tab's alerts")
-    same("tab=auth&selftests=1&alerts=0&q=203.0.113.5", "…with a search, the CSV holds only the entries the search finds")
+    same("tab=auth&selftests=1&alerts=0", "…with a search, the CSV holds only the entries the search finds", "203.0.113.5")
+    for path in ("/api/audit/events", "/api/audit/export.csv"):
+        old = c.get(f"{path}?tab=auth&{P}&q=203.0.113.5", headers=H)
+        ok(f"…{path}: a search in the web address is not allowed, and not repeated", old.status_code == 405 and "203.0.113" not in old.get_data(as_text=True) + str(old.headers), old.status_code)
+        ok(f"…{path}: a search without the form's token, or with a wrong one: refused",
+           [c.post(f"{path}?tab=auth&{P}", json={"q": "203.0.113.5"}, headers=h).status_code for h in (H, dict(H, **{"X-CSRF-Token": "made-up"}))] == [403, 403])
+    ok("…a search that is no text finds everything, as an empty one", c.post(f"/api/audit/events?tab=auth&{P}", json={"q": ["x"]}, headers=W).json["total"] == len(d["rows"]))
     ok("…readable, with failures marked", any(r["label"] == "Failed sign-in" and r["alert"] for r in d["rows"]))
     tabs = {t: [r["event"] for r in c.get(f"/api/audit/events?tab={t}&{P}", headers=H).json["rows"]] for t in ("accounts", "config", "data", "workflow", "sessions", "system")}
     ok("Accounts and access: the role change", tabs["accounts"] == ["user_role"], str(tabs["accounts"]))
@@ -191,7 +201,7 @@ try:
     ok("System and self-test: the self-test's events (and unknown events)", "login" in tabs["system"] and "detail_formula" in tabs["system"])
     ok("the counts per tab", d["counts"].get("auth") == 5 and d["counts"].get("accounts") == 1, str(d["counts"]))
     ok("a period without events shows none", c.get("/api/audit/events?tab=auth&from=2001-01-01&to=2001-01-31", headers=H).json["total"] == 0)
-    ok("search within a tab", c.get(f"/api/audit/events?tab=auth&{P}&q=203.0.113.5", headers=H).json["total"] == 3)
+    ok("search within a tab", asked(f"/api/audit/events?tab=auth&{P}", "203.0.113.5").json["total"] == 3)
 
     print("The dashboard and the control checks")
     o = c.get(f"/api/audit/overview?{P}", headers=H).json
@@ -280,8 +290,8 @@ try:
        and not any(w in x["evidence"].lower() for x in o["checks"] for w in ("passed", "attention", "within normal")))
     writes = sorted({(m, r.rule) for r in A.app.url_map.iter_rules() if r.rule.startswith(("/audit", "/api/audit")) for m in r.methods} - {
         (m, r.rule) for r in A.app.url_map.iter_rules() for m in ("GET", "HEAD", "OPTIONS")})
-    ok("LG-05: the auditor role is fixed and the portal only reads: its one request that is no GET is the leak trace, which looks up what it is given",
-       "holds exactly 'audit'" in C["LG-05"]["evidence"] and "only reads" in C["LG-05"]["evidence"] and writes == [("POST", "/api/audit/trace")], writes)
+    ok("LG-05: the auditor role is fixed and the portal only reads: its requests that are no GET look up what their body holds (a search, the locked visitors, one visitor, the leak trace)",
+       "holds exactly 'audit'" in C["LG-05"]["evidence"] and "only reads" in C["LG-05"]["evidence"] and writes == [("POST", "/api/audit/" + p) for p in ("events", "export.csv", "trace", "visitors/locks", "visitors/requests")], writes)
     ok("LG-05: nothing is said of every request that is not so", "every request" not in C["LG-05"]["evidence"], C["LG-05"]["evidence"])
     ia1 = C["LG-06"]
     ok("LG-06 (AC-7): the tries refused while locked, the address and day that failed most, against the alert level", f" {o['kpis']['lockouts']} refused while locked;" in ia1["evidence"] and o["kpis"]["lockouts"]
@@ -852,6 +862,37 @@ try:
     ok("both need the audit permission", A.app.test_client().get("/api/audit/proof.zip").status_code in (302, 401, 403)
        and A.app.test_client().get(f"/api/audit/continuity?earlier={earlier}").status_code in (302, 401, 403))
     ok("…and the chain is still whole", audit.chain.verify()["ok"])
+    ok("no damaged line, none listed", c.get("/api/audit/verify", headers=H).json["damaged_lines"] == [])
+    piece = '{"t": 1, "event": "logo'
+    with open(audit.path, "a", encoding="utf-8") as fh:
+        fh.write(piece)
+    audit.add("logout", user=EDITOR, ip="", ua="")
+    d = c.get("/api/audit/verify", headers=H).json
+    ok("a line cut off: its place and SHA-256 as the server reads them, not known", [(x["entry"], x["sha256"], x["known"]) for x in d["damaged_lines"]]
+       == [(d["damaged"][0]["entry"], hashlib.sha256(piece.encode()).hexdigest(), None)] and d["damaged_lines"][0]["found"], json.dumps(d["damaged_lines"]))
+    line = d["damaged_lines"][0]
+    audit.add("audit_damage_known", user=EDITOR, target=f"entry {line['entry']}", detail=f"SHA-256 {line['sha256']}: made up")
+    known = c.get("/api/audit/verify", headers=H).json["damaged_lines"][0]["known"]
+    ok("...recorded: when, by whom as every page names people, never the sign-in name, and at which entry", known["by"] == A.people.name(EDITOR) and EDITOR not in json.dumps(known)
+       and known["at"].endswith(" UTC") and known["entry"] > line["entry"], json.dumps(known))
+
+    read, writers, waited, gone = AP2.audit_known.read, [], [], len(audit.chain.removed())
+
+    def rotated_first(*a):
+        """The damaged lines are read after another request's entry, which rotates the log and lets the retention take what was archived."""
+        audit.chain.rotate_bytes, audit.chain.retention_days = 1, 0
+        writers.append(threading.Thread(target=audit.add, args=("logout",), kwargs={"user": EDITOR, "ip": "", "ua": ""}))
+        writers[0].start()
+        writers[0].join(2)
+        waited.append(writers[0].is_alive())
+        return read(*a)
+    with mock.patch.object(AP2.audit_known, "read", rotated_first):
+        d = c.get("/api/audit/verify", headers=H).json
+    for t in writers:
+        t.join(30)
+    ok("a rotation comes between the check and the damaged lines: it waits, and place and SHA-256 are those of the check", waited == [True]
+       and [(x["entry"], x["sha256"]) for x in d["damaged_lines"]] == [(d["damaged"][0]["entry"], line["sha256"])], json.dumps([waited, d["damaged"], d["damaged_lines"]]))
+    ok("...and it is made afterwards", writers and not writers[0].is_alive() and len(audit.chain.removed()) > gone, (len(writers), gone))
 
     print("The admin page and the nav")
     def rd(p):

@@ -14,9 +14,14 @@ sign-in; a signed-out services.css is refused.
 3. the pages, signed out: no /static/ address, no "lg-" name, one <style>, it and every script with the page's nonce, the
    outline's block named as auth-bg.js looks for it, the country list's class as lg-select.js looks for it;
 4. the files, signed out: every one refused (404), services.css and the ten the pages loaded before included;
-   signed in they are served as before.
+   signed in they are served as before;
+5. the names every template gets: a test's own server gives them all (template_names.py), called where the app's are
+   called; the pages those servers draw open with them, for every role; one that breaks off says why at once. A test that
+   draws pages without a server has them too, with Flask's own.
 The real app is only read from (GET), in a temporary copy of the platform.
 Usage: tests/check_signin_inline.py"""
+import base64
+import hashlib
 import json
 import os
 import re
@@ -111,12 +116,23 @@ try:
         shutil.copy2(f, os.path.join(tmp, os.path.relpath(f, HERE)))
     with open(os.path.join(tmp, "static", SA.LAND), "a", encoding="utf-8") as fh:
         fh.write(" ")
-    try:
-        SA.build(tmp, K1)
-        refused = False
-    except SA.BuildError:
-        refused = True
-    ok("an outline that is not the file auth-bg.js pins is refused (BuildError)", refused)
+    told = []
+    SA.log.addFilter(lambda r: bool(told.append(r.getMessage())))
+    other = SA.build(tmp, K1)
+    ok("an outline that is not the file auth-bg.js pins is never used: the page is there without it, and the log says so",
+       other == {**b1, "land": "null"} and len(told) == 1 and "is not the file" in told[0], (other["land"][:80], told))
+    os.remove(os.path.join(tmp, "static", SA.LAND))
+    told.clear()
+    gone = SA.build(tmp, K1)
+    ok("...and so when the file is missing", gone == {**b1, "land": "null"} and len(told) == 1 and "cannot be read" in told[0]
+       and len(SA._stamp(SA.sources(tmp))) == len(SA.sources(tmp)), (gone["land"][:80], told))
+    SA.log.filters.clear()
+    sly = os.path.join(tmp, "sly.json")
+    with open(sly, "w", encoding="utf-8") as fh:
+        json.dump({"a": "</script><b>"}, fh)
+    with open(sly, "rb") as fh:
+        text = SA.outline(sly, base64.b64encode(hashlib.sha384(fh.read()).digest()).decode())
+    ok("an outline with a closing script tag in it cannot end the block it stands in", "<" not in text and json.loads(text) == {"a": "</script><b>"}, text)
     shutil.copy2(os.path.join(HERE, "static", SA.LAND), os.path.join(tmp, "static", SA.LAND))
 
     print("2. Where it lives: in memory")
@@ -138,6 +154,10 @@ try:
     with fa.test_request_context("/login"):
         two = render_template_string("{{ signin_css() }}")
     ok("a changed source file is picked up at the next page", ".made-up-check-rule{color:red}" in two and two != one)
+    was = SA._stamp([p])
+    time.sleep(0.05)
+    os.chmod(p, 0o600)
+    ok("...and so is a file whose rights alone changed: one that could not be read is read again", SA._stamp([p]) != was and SA._stamp([p])[0][1] == was[0][1])
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
@@ -194,6 +214,78 @@ if key:
     ok("signed in, they are served as before", all(v == 200 for v in got.values()), {k: v for k, v in got.items() if v != 200})
 else:
     ok("signed in, they are served as before: needs data/automation.key in the platform copy (none here)", False)
+
+print("5. The names every template gets")
+import types
+
+import sees_letters
+import template_names
+from flask import g, render_template
+from jinja2 import Environment
+
+
+def given(app):
+    """{name: is it called} of what this app gives a template over Flask's own."""
+    with app.test_request_context("/login"):
+        g.user = {"user": "", "role": "", "perms": set()}
+        names = dict(app.jinja_env.globals)
+        for f in app.template_context_processors[None]:
+            names.update(f())
+    return {n: callable(v) for n, v in names.items()}
+
+
+bare, made = Flask("bare"), Flask("made-up", template_folder=os.path.join(HERE, "templates"), static_folder=os.path.join(HERE, "static"))
+who = {"user": "lg-test-check", "role": "", "perms": set(), "csrf": "check"}
+template_names.give(made, lambda: who)
+own = given(bare)
+real, ours = ({n: c for n, c in given(a).items() if n not in own} for a in (A.app, made))
+ok(f"a test's own server gives the {len(real)} names the app gives, each called or read as there", real == ours and len(real) > 15,
+   sorted(set(real.items()) ^ set(ours.items())))
+broke = []
+for role, perms in auth.DEFAULT_ROLES.items():
+    who.update(role=role, perms=set(perms))
+    for page in ("activity", "combinations", "findings", "unusual"):
+        with made.test_request_context("/"):
+            g.user = {"key": "c" * 64}
+            try:
+                render_template(f"{page}.html")
+            except Exception as e:      # said in the row, the other pages are still drawn
+                broke.append(f"{page}, {role}: {e!r}")
+ok("...the pages those servers draw open with them, for every role", not broke, broke)
+alone = [f for f in sorted(os.listdir(os.path.join(HERE, "tests"))) if f.endswith(".py")
+         for text in [open(os.path.join(HERE, "tests", f), encoding="utf-8").read()]
+         if "make_server(" in text and "render_template" in text and not re.search(r"template_names\.give\(|import visitor_reports_made_up", text)]
+ok("...and every server of a test that draws the app's templates takes them from there", not alone, alone)
+
+
+def lacks(env):
+    """The names a page of the app has, Flask's own too, that this plain drawing has not, or not of that kind."""
+    return sorted(n for n, called in given(A.app).items() if n not in env.globals or callable(env.globals[n]) != called)
+
+
+plain = Environment(autoescape=True)
+before = lacks(plain)
+template_names.fill(plain)
+ok("a drawing without a server has them all, Flask's own too", not lacks(plain) and {"g", "request", "lg_external"} <= set(before), lacks(plain) or before)
+alone = [f for f in sorted(os.listdir(os.path.join(HERE, "tests"))) if f.endswith(".py")
+         for text in [open(os.path.join(HERE, "tests", f), encoding="utf-8").read()]
+         if "Environment(loader=" in text and "DEFAULT_ROLES" in text and "template_names.fill(" not in text]
+ok("...and every test that draws the app's templates by role that way takes them from there", not alone, alone)
+
+
+@made.route("/breaks")
+def breaks():
+    return render_template_string("{{ lg_role() }}")
+
+
+made.logger.disabled = True      # the planted error is not for this check's output
+r = made.test_client().get("/breaks")
+try:
+    sees_letters.answered(types.SimpleNamespace(status=r.status_code, url="/breaks", headers={k.lower(): v for k, v in r.headers}))
+    said = ""
+except RuntimeError as e:
+    said = str(e)
+ok("a page that answers 500 is said at once, with the error's own last line", "/breaks answered 500: TypeError: 'str' object is not callable (" in said, said)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

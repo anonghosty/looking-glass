@@ -57,17 +57,17 @@ def kev_action(kv):
 
 def intro_text(gs, of="this report", reports="the Shadowserver reports in this selection", missing=()):
     """The sentence under the References heading: only the parts that are there, what a level is, and the reports
-    (missing) no page is known for."""
+    (missing) no page is known for; "" when there is neither."""
     names, reps = any(g["kind"] == "name" for g in gs), any(g["kind"] == "reports" for g in gs)
     said = (["each explained name with its references"] if names else []) + ([reports] if reps else [])
     levels = (["a name's level is the highest severity of the records that carry it, a CVE's that of its CVSS score"] if names else []) \
         + (["a report's level is Shadowserver's own rating of that report"] if reps else [])
     missing = list(dict.fromkeys(str(m) for m in missing if m))
-    text = f"The sources behind {of}: {', then '.join(said)}, the most critical first."
+    text = f"The sources behind {of}: {', then '.join(said)}, the most critical first." if said else ""
     if levels:
         levels = "; ".join(levels)
         text += f" {levels[0].upper()}{levels[1:]}."
-    return text + (f" No page is known for: {', '.join(missing)}." if missing else "")
+    return (text + (f" No page is known for: {', '.join(missing)}." if missing else "")).strip()
 
 
 def level(v):
@@ -267,8 +267,9 @@ def report_entries(names, base_dir=None, missing=None):
 # ------------------------------------------------------------------ drawn on the canvas PDFs (combination, advisory,
 # Executive): one page flow, a group heading with its criticality flag, then its numbered links
 def draw(doc, gs, intro, title="References"):
-    """The References pages on a canvas document (executive_pdf.Doc and its children): every group, never cut."""
-    if not gs:
+    """The References pages on a canvas document (executive_pdf.Doc and its children): every group, never cut; without
+    any group, the intro alone where it says something (which reports no page is known for)."""
+    if not gs and not intro:
         return
     from reportlab.lib.utils import simpleSplit
     from executive_pdf import AMBER, BLUE, DIM, M, MUTE, RED, SLATE, TXT, W

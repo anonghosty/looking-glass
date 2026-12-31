@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 74
+# files: 76
 .env.example
 .gitignore
 README.md
@@ -31,6 +31,7 @@ safe_libraries.py
 secrets_gate.py
 shadowserver_pipeline.py
 shared_files.py
+special_copies.py
 store_mongo_admin.sh
 switches.py
 tests/fuzz_readers.py
@@ -66,6 +67,7 @@ tests/test_retention.py
 tests/test_sender_readiness.py
 tests/test_settings_written.py
 tests/test_shared_files.py
+tests/test_special_copies.py
 tests/test_throwaway_target.py
 tests/test_web_settings.py
 tests/test_worker_settings_effective.py

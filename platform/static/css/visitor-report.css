@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* Looking Glass · the activity reports' pages (activity_report.html) and the window on LG Activity (visitor-report.js).
+   The parts are those of the review, the advisory and the Executive page (.rv-*, .av-*, .mg-*); here is only what they need
+   to stand together. .mgx: a box with the Executive page's look, which that page has on its body. */
+.mgx { --mg-bg: #070a12; --mg-card: rgba(18, 23, 38, .72); --mg-card-b: rgba(120, 140, 190, .14); --mg-text: #eef2fb; --mg-dim: #9aa6bf; --mg-mute: #8791ab;
+  --mg-blue: #5b8def; --mg-violet: #8b5cf6; --mg-teal: #22c3a6; --mg-amber: #f5b54a; --mg-red: #ef5d6c; color: var(--mg-text); }
+.mgx, .mgx > *, .mgx .mg-grid > * { min-width: 0; }
+.mgx .mg-headline h3 { margin: 0; font-size: clamp(17px, 1.6vw, 22px); line-height: 1.35; font-weight: 700; color: #fff; overflow-wrap: anywhere; }
+.mgx .mg-hero, .mgx .mg-filters, .mgx .mg-kpis { margin-bottom: 0; }
+.rv-card.rp-views { background: #0a0d17; gap: 16px; }
+.rp-views > * { transition: opacity .15s; } .rp-views.rp-busy > * { opacity: .55; }
+.rp-wide { grid-column: 1 / -1; margin: 0; }
+
+/* the map of regions, one country at a time */
+.rp-regions { display: grid; gap: 10px; min-width: 0; }
+.rp-lands { display: flex; flex-wrap: wrap; gap: 6px; }
+.rp-lands .mg-mini { white-space: normal; text-align: left; }
+.rp-lands .mg-mini[aria-pressed="true"] { border-color: rgba(139, 160, 255, .6); background: rgba(91, 141, 239, .2); color: #fff; }
+.rp-regions .mg-mapwrap.nomap .mg-map { display: none; }
+.rp-credit { margin: 0; font-size: 11.5px; line-height: 1.5; color: #9aa6bf; } .rp-credit a { color: #9cb7ff; }
+.mg-tree-row:disabled { cursor: default; } .mg-tree-row:disabled:hover { background: none; }
+
+/* tables: they scroll in their own box, never the page */
+.rp-wrap { max-width: 100%; } .rp-wrap:focus-visible { outline: 2px solid #9cb7ff; outline-offset: 2px; }
+.rp-wrap .av-ips td:nth-child(n) { min-width: 0; max-width: 340px; white-space: normal; }
+.rp-wrap .av-ips td:first-child { white-space: nowrap; }
+.rp-lines { display: grid; gap: 2px; } .rp-lines span { overflow-wrap: anywhere; }
+.rp-link { padding: 0; border: 0; background: none; color: #9cb7ff; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.rp-link:focus-visible { outline: 2px solid #9cb7ff; outline-offset: 2px; }
+.rp-facts { display: grid; grid-template-columns: minmax(120px, 220px) minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
+.rp-facts dt { color: var(--muted); } .rp-facts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.rp-host { display: grid; gap: 10px; margin-top: 14px; min-width: 0; } .rp-host h3, .rp-host h4, .rp-host p, .rp-host ul { margin: 0; }
+.rp-host h3 { font-size: 15px; } .rp-host h4 { font-size: 13px; color: var(--text-2); margin-top: 6px; } .rp-host p, .rp-host li { font-size: 13px; overflow-wrap: anywhere; }
+.rp-note { margin: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(245, 181, 74, .45); background: rgba(245, 181, 74, .08); color: #f5d9a8; font-size: 13px; }
+.rp-low { margin: 0; }
+
+/* the advisor's page */
+.rp-mark { background: #15182a; } .rp-mark img { height: 56px; }
+.rp-rep { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; cursor: pointer; } .rp-rep > span { display: grid; gap: 2px; } .rp-rep input { margin-top: 2px; accent-color: var(--accent); }
+
+/* management's decision: a row for each receiver */
+.rc-rows { display: grid; gap: 10px; }
+.rc-row { display: grid; grid-template-columns: minmax(240px, 2fr) minmax(180px, 1.3fr) minmax(170px, 1fr) minmax(170px, 1fr) auto; gap: 10px 14px; align-items: start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: rgba(255, 255, 255, .02); }
+.rc-row.off { opacity: .7; } .rc-row > * { min-width: 0; }
+.rc-who { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; cursor: pointer; } .rc-who input { margin-top: 3px; accent-color: var(--accent); }
+.rc-who span { display: grid; gap: 3px; } .rc-who b { font-size: 13.5px; color: var(--text); overflow-wrap: anywhere; } .rc-who small { font-size: 12px; line-height: 1.45; color: var(--text-2); }
+.rc-ext { display: grid; gap: 4px; } .rc-ext .check-row { margin: 0; }
+.rc-apart { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .rc-apart .lgs { width: auto; max-width: 100%; }
+@media (max-width: 1100px) { .rc-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rc-who { grid-column: 1 / -1; } }
+@media (max-width: 1000px) { .mgx .mg-hero { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 620px) {
+  .rc-row, .rp-facts { grid-template-columns: minmax(0, 1fr); } .rp-facts dt { margin-top: 6px; }
+  .mgx .mg-switch { display: grid; } .rp-rep, .rp-host { min-width: 0; } .av-reps:has(.rp-rep), .av-tlp-pick { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .rp-views > * { transition: none; } }
+
+/* the window on LG Activity */
+.vr-land { display: grid; gap: 6px; margin-bottom: 12px; min-width: 0; } .vr-land .check-row { font-weight: 600; color: var(--text); }
+.vr-wrong { margin: 0; color: #ffb4b6; } .vr-wrong:empty { display: none; }

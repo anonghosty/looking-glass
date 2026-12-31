@@ -7,7 +7,7 @@
 2. The service's start writes one audit entry about it, named in the Audit portal.
 3. manage/unlock_signin.py: list tells the damage and ends with an error; unlock lifts a lock that can still be read,
    keeps the damaged file aside and audits both; nothing readable: nothing changed.
-4. Admin > Locked sign-ins: a wrong name, or a name while the ADDRESS is what is locked, is an error and no
+4. LG Activity > Access locks: a wrong name, or a name while the ADDRESS is what is locked, is an error and no
    login_unlocked entry; an account's lock lifted under a locked address says the person still waits.
 5. A start while data/users.json cannot be read: once it can, without a restart, an account's lock is still that
    account's; a typed name an older version kept as typed is shown to nobody and leaves the file.

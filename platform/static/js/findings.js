@@ -14,11 +14,10 @@
   // nobody waits for the list: one that was read but could not be shown says so in its place
   const showList = () => window.LGLoader.later(load(), (words) => { window.LGLoader.ready(); $("fdList").replaceChildren(el("p", "fd-empty", `Could not show the findings: ${words}`)); });
   async function load(quiet) {
-    const seq = ++loadSeq;
+    const seq = ++loadSeq, atWork = quiet && busy();      // at work already: the person asked for it themselves ("Show the changes")
     // the searching logo whenever the list is read (first open, Open / All, after an action), not only the first time;
     // quiet: someone else changed a finding (findings-live.js), redrawn in place without the logo
-    if (quiet) watchP = null;                 // its "over time" line read again too
-    else if (!$("fdList").querySelector(".st-loading")) {
+    if (!quiet && !$("fdList").querySelector(".st-loading")) {
       const w = el("div", "st-loading fd-loading", state === "open" ? "Reading the open findings…" : "Reading every finding…");
       if (data.findings.length) $("fdList").prepend(w); else $("fdList").replaceChildren(w);
     }
@@ -36,11 +35,22 @@
       if (quiet) return;                      // a failed background read keeps what is on the page
       $("fdList").replaceChildren(el("p", "fd-empty", d.error || `Could not load (HTTP ${r.status})`)); window.LGLoader?.ready(); return;
     }
+    // a code's meaning is still being worked out behind the page: read again until it is in, never over what is being typed
+    const again = () => { if (seq === loadSeq) { if (busy()) setTimeout(again, 4000); else window.LGLoader.later(load(true)); } };
+    let spot = null;
+    if (quiet) {      // the "over time" lines are read again first, so the cards are drawn whole and the page keeps its height
+      const lines = readWatch(); await lines;
+      if (seq !== loadSeq) return;
+      if (windowOpen() || (!atWork && busy())) { setTimeout(again, 4000); return; }      // a window opened, or a reply begun, meanwhile: the page stands still
+      watchP = lines; spot = readerAt();
+    }
     // quiet: the cards that changed flash, so the person sees what moved
     const before = quiet ? new Map(data.findings.map((f) => [f.id, `${f.status}|${f.history.length}|${(f.advisories || []).map((a) => a.status).join(",")}`])) : null;
     data = d; draw(); window.LGLoader?.ready();
-    // a code's meaning is still being worked out behind the page: read again until it is in, never over what is being typed
-    const again = () => { if (seq === loadSeq) { if (busy()) setTimeout(again, 4000); else window.LGLoader.later(load(true)); } };
+    if (spot) {
+      await watchP;      // read already; the cards, which wait for it too, have put the lines in by now
+      keepAt(spot);
+    }
     if (d.looking) setTimeout(again, 4000);
     if (quiet) {
       for (const f of data.findings) {
@@ -51,6 +61,33 @@
     }
     const want = location.hash.match(/^#f(\d+)$/);
     if (want) { const c = $(`f${want[1]}`); if (c) { c.classList.add("flash"); c.scrollIntoView({ block: "center" }); } }
+  }
+  const windowOpen = () => (window.LGDialogs?.open().length || 0) > 0;
+  // the card the reader looks at, and where it stands on the screen: the first that begins in the window, else the last that began above it
+  // (one in a closed fold has no height)
+  function readerAt() {
+    let above = null;
+    for (const c of document.querySelectorAll("#fdList .fd-card")) {
+      const { top, height } = c.getBoundingClientRect();
+      if (!height || top >= innerHeight) continue;
+      if (top >= 0) return { id: c.id, top };
+      above = { id: c.id, top };
+    }
+    return above;
+  }
+  // it stays there also when a part of a card comes later (the decoded beacons), until the reader moves, a window opens or 5 seconds have gone
+  let keeper = null;
+  const letGo = () => { keeper?.disconnect(); keeper = null; };
+  for (const e of ["wheel", "touchmove", "pointerdown", "keydown"]) addEventListener(e, letGo, { passive: true, capture: true });
+  function keepAt(spot) {
+    const back = () => {
+      if (windowOpen()) { letGo(); return; }      // behind a window the page is not scrolled
+      const by = ($(spot.id)?.getBoundingClientRect().top ?? spot.top) - spot.top;
+      if (by) window.scrollBy({ top: by, behavior: "instant" });
+    };
+    letGo(); back();
+    const mine = keeper = new ResizeObserver(back); mine.observe($("fdList"));
+    setTimeout(() => { if (keeper === mine) letGo(); }, 5000);
   }
   function draw() {
     const q = $("fdQ").value.trim().toLowerCase();
@@ -271,8 +308,8 @@
   // ---------------- over time (2026-11-14): when its records were reported, how many of its devices the latest report
   // shows again, and the day its time to act runs out (finding_watch.py; counts only, never an address)
   let watchP = null, watchT = null;
-  const watchOf = () => (watchP ||= fetch("/api/findings/watch", { cache: "no-store" }).then((r) => (r.ok ? r.json() : {}))
-    .then((d) => d.findings || {}).catch(() => ({})));
+  const readWatch = () => fetch("/api/findings/watch", { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})).then((d) => d.findings || {}).catch(() => ({}));
+  const watchOf = () => (watchP ||= readWatch());
   const dayTxt = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
   const n0 = (n) => Number(n || 0).toLocaleString("en-US");
   function watchLine(f) {
@@ -289,6 +326,8 @@
         parts.push(s);
       } else if (x.state === "ready" && x.devices) {
         parts.push(el("span", "fd-w-again", `${n0(x.devices)} device${x.devices === 1 ? "" : "s"}, reported in the latest report (${dayTxt(x.latest)})`));
+      } else if (x.state === "awaited") {
+        parts.push(el("span", "fd-w-again", window.LGLoader.none(x.awaited, "")));
       } else if (x.state === "counting" || x.state === "not_loaded") {
         parts.push(x.state === "counting" ? el("span", "fd-w-again lg-loading", "Comparing with the latest report…")
           : el("span", "fd-w-again", `The ${x.missing} of ${dayTxt(x.latest)} are not loaded yet: not compared`));
@@ -382,7 +421,8 @@
     // decoded beacons handed over: at this viewer's level (records for analysts, counts for the rest; beacon-handover.js)
     if (f.beacon && window.LGBeaconHandover) c.append(window.LGBeaconHandover.block(f));
     if (f.origin === "analyst" && !f.parent) meta.prepend(el("span", "fd-origin", "From an analyst"));
-    if (f.kind === "case") {
+    if (f.activity) c.append(window.LGFindingActivity.box(f, data, showList));      // an activity report has its own pages (finding-activity.js)
+    else if (f.kind === "case") {
       c.classList.add("fd-case");
       c.append(subsBlock(f));
     } else if (f.review) {
@@ -454,7 +494,7 @@
     // a review: the views and the decision are on the review page (/review/<id>); the card says where it stands
     // only while it is with management and not decided yet: once it is with an analyst, a researcher or an advisor, the
     // decision was made (or it was never management's to make), so there is nothing to decide
-    const deciding = data.can_decide && f.open && !f.review && f.kind !== "case" && (f.status === "management" || f.status === "new")
+    const deciding = data.can_decide && f.open && !f.review && !f.activity && f.kind !== "case" && (f.status === "management" || f.status === "new")
       && !(f.history || []).some((h) => h.kind === "decision");
     if (deciding) {
       const dec = el("div", "fd-decide");
@@ -564,11 +604,17 @@
     if (e.target.dataset?.draft) drafts.set(e.target.dataset.draft, e.target.value);
   });
   const busy = () => {
+    if (windowOpen()) return true;
     const a = document.activeElement;
     if (a && $("fdList").contains(a) && a.matches("textarea, input, select")) return true;
     for (const t of typed) { if (!document.body.contains(t)) typed.delete(t); else if (t.value.trim()) return true; }
     return [...document.querySelectorAll("#fdList .fd-to")].some((t) => !t.hidden);
   };
   window.LGFindingsLive?.watch({ refresh: () => load(true), busy });
+  window.LGBack?.keep("list", () => ({ state, closed: closedPeriod }), (v) => {
+    if (v?.state === "all") state = "all";
+    if (["week", "month", "quarter"].includes(v?.closed)) closedPeriod = v.closed;
+    for (const x of document.querySelectorAll(".fd-tabs button")) x.setAttribute("aria-selected", String(x.dataset.state === state));
+  });
   showList();
 })();

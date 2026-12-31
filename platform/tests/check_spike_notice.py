@@ -7,7 +7,8 @@ in stand-in platforms (no MongoDB needed):
 2. communications: the cause is the infections that grew, with their report; services: the reports that grew
 3. a day is counted as the platform shows it (external review of v2026.11.17): through the platform's own day reader
    (file-name day, never a scan of the whole history), inside the constituency, from memory when the day is held there
-4. never counted while a page waits: in the background, once per change, kept while nothing changed
+4. never counted while a page waits: in the background, once per change, kept while nothing changed; after a failure not again
+   at every ask
 5. the answer holds counts and names only (no address), and features.py installs it
 6. who may ask: the platforms, management, researchers and admins; nobody else
 Run: .venv/bin/python tests/check_spike_notice.py"""
@@ -190,6 +191,27 @@ for _ in range(100):                                   # the new day's counts ru
         break
     time.sleep(0.05)
 
+broken = Platform(comms.data, COMMS, True)
+bp, down, log = broken.parts(), {"is": True}, mock.Mock()
+bp["signature"] = lambda s: (_ for _ in ()).throw(OSError("made up: the database does not answer")) if down["is"] else broken.signature(s)
+tries = []
+sp3 = SN.Spikes({"platforms": {"comms": bp}, "day_of": lambda p: DAY, "logger": log})
+once = sp3.refresh
+sp3.refresh = lambda *a: (tries.append(a), once(*a))[1]
+for _ in range(20):
+    sp3.get(wait=True)
+ok("a refresh that fails is not started again at every ask: 20 asks, one try", len(tries) == 1, len(tries))
+if hasattr(sp3, "failed"):
+    sp3.failed["comms"] -= SN.RETRY_S + 1
+sp3.get(wait=True)
+ok("... after RETRY_S one more; the log has the traceback once, then one line",
+   (len(tries), log.exception.call_count, log.error.call_count) == (2, 1, 1), (len(tries), log.exception.call_count, log.error.call_count))
+down["is"] = False
+if hasattr(sp3, "failed"):
+    sp3.failed["comms"] -= SN.RETRY_S + 1
+ok("... and once the database answers, the notice is there and nothing is kept of the failure",
+   sp3.get(wait=True).get("comms", {}).get("kind") == "spike" and getattr(sp3, "failed", None) == {})
+
 print("5. Counts and names only")
 ok("no address in the answer", "192.0.2." not in json.dumps(a1))
 
@@ -217,7 +239,7 @@ settings = type("S", (), {"restricted": False, "version": 1, "in_scope": staticm
 core = {"db": None, "registry": type("R", (), {"get": staticmethod(lambda: COMMS)})(), "store": Store(comms), "settings": settings,
         "svc": {"registry": type("R", (), {"get": staticmethod(lambda: SVC)})(), "store": Store(svc)},
         "replay_now": lambda: DAY + timedelta(hours=14), "day_start": lambda dt: dt.replace(hour=0, minute=0, second=0, microsecond=0),
-        "AUTH": {"has_perm": lambda p: p in g.user["perms"]}, "app_logger": None}
+        "AUTH": {"has_perm": lambda p: p in g.user["perms"], "page_asked": None, "csrf_ok": lambda: True}, "app_logger": None}
 inst = features.install(app, core)
 ok("features.py installs it (app.py only calls features.install)", "spikes" in inst
    and "spike_notice" not in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py"), encoding="utf-8").read())

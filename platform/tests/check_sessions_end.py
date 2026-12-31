@@ -9,7 +9,8 @@
    after setting up the authenticator, the first administrator, an account made by a sign-up link, all in one second
 4. a sign-in after a change stays; a session of an older version stays until its account changes
 5. where no authenticator is asked for (MFA_REQUIRED=0), a session carries it too
-6. what decides it is in no answer (every GET, and every change made above), log line or audit entry
+6. a phone or tablet that asks for the desktop site goes on; every other text ends the session and is misuse, as before
+7. what decides it is in no answer (every GET, and every change made above), log line or audit entry
 In-process on a temporary copy of the platform with made-up accounts; the commands run beside it; no database, no network.
 Run: ./tests/check_sessions_end.py"""
 import contextlib
@@ -34,10 +35,13 @@ lg_no_db_fast.apply(PLAT)     # no database: decided before app is imported
 import app as A  # noqa: E402
 import stepup  # noqa: E402
 stepup.harness_off()   # the fresh check before high-value actions is tested in check_stepup.py
+import audit_disk  # noqa: E402
+import audit_portal  # noqa: E402
 import auth  # noqa: E402
 import first_administrator  # noqa: E402
 import passkeys  # noqa: E402
 import person_code  # noqa: E402
+import same_browser  # noqa: E402
 import signin_assets  # noqa: E402
 import signin_check  # noqa: E402
 from flask import Flask  # noqa: E402
@@ -157,7 +161,7 @@ def post(c, path, body):
 
 def by_admin(action, **more):
     c, _ = sign_in(ADMIN)
-    return post(c, f"/api/admin/users/{WHO}", {"action": action, **more}).status_code == 200
+    return post(c, "/api/admin/users/change", {"name": WHO, "action": action, **more}).status_code == 200
 
 
 def own_password(_c):
@@ -342,9 +346,9 @@ try:
     c, r = sign_in(name, NEW)
     carries("...its first sign-in", c, r)
     boss, _ = sign_in(ADMIN)
-    done = post(boss, f"/api/admin/users/{name}", {"action": "role", "role": "external"}).status_code == 200
+    done = post(boss, "/api/admin/users/change", {"name": name, "action": "role", "role": "external"}).status_code == 200
     ok("...and a change in the same second ends it", done and not alive(c), done)
-    done = post(boss, f"/api/admin/users/{WHO}", {"action": "reset_mfa"}).status_code == 200
+    done = post(boss, "/api/admin/users/change", {"name": WHO, "action": "reset_mfa"}).status_code == 200
     older, r = first_step()
     first = (re.search(rb"secret=([A-Z2-7]{16,})", r.data) or [b"", b""])[1].decode()
     newer, r = first_step()
@@ -355,13 +359,16 @@ try:
 finally:
     auth.profile_problem = kept
 
-made = []
+made, asked_by = [], []
 for folder, _dirs, names in os.walk(os.path.dirname(HERE)):
     if os.sep + "tests" not in folder and os.sep + ".venv" not in folder:
         for n in (n for n in names if n.endswith(".py")):
             with open(os.path.join(folder, n), encoding="utf-8") as fh:
-                made += [n for line in fh if re.search(r"\bsessions\.create\(|\bsessions\.s\[[^\]]+\] = ", line)]
+                text = fh.read()
+            made += [n for line in text.splitlines() if re.search(r"\bsessions\.create\(|\bsessions\.s\[[^\]]+\] = ", line)]
+            asked_by += [n for _ in re.findall(r"""\bsessions(?:["']\])?\.check\(""", text)]
 ok("one place in the program makes a session (auth.start_session)", made == ["auth.py"], made)
+ok("one place asks for a session's check, the one that writes its first change of browser form down", asked_by == ["auth.py"], asked_by)
 
 print("4. A session of an older version, without these fields")
 reset()
@@ -412,7 +419,127 @@ made = [(s.get("changed"), s.get("mark")) for s in there["sessions"].s.values()]
 ok("no authenticator asked for (MFA_REQUIRED=0): the session carries it too", has_session(r)
    and made == [(marked["changed"], marked["sessions_mark"])], (r.status_code, made))
 
-print("6. It stays inside")
+print("6. A phone or tablet that asks for the desktop site is the same browser (same_browser.py)")
+BY = "AppleWebKit/537.36 (KHTML, like Gecko)"
+
+
+def android(product):
+    return f"Mozilla/5.0 (Linux; Android 10; K) {BY} {product} Safari/537.36"
+
+
+def linux(product):
+    return f"Mozilla/5.0 (X11; Linux x86_64) {BY} {product} Safari/537.36"
+
+
+def firefox(n, system="Android 15; Mobile"):
+    return f"Mozilla/5.0 ({system}; rv:{n}.0) Gecko/{'20100101' if system.startswith('X11') else f'{n}.0'} Firefox/{n}.0"
+
+
+LINUX = "X11; Linux x86_64"
+CHROME, SAMSUNG = "Chrome/143.0.0.0", "SamsungBrowser/30.0 Chrome/143.0.0.0"
+PHONE, DESK = android(CHROME + " Mobile"), linux(CHROME)
+PAIRS = (("Chrome, phone", PHONE, DESK), ("Chrome, tablet", android(CHROME), DESK),
+         ("Samsung Internet, phone", android(SAMSUNG + " Mobile"), linux(SAMSUNG)), ("Samsung Internet, tablet", android(SAMSUNG), linux(SAMSUNG)),
+         ("Firefox", firefox(146), firefox(146, LINUX)))
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+EDGE, EDGE_DESK = android(CHROME + " Mobile") + " EdgA/143.0.0.0", linux(CHROME) + " EdgA/143.0.0.0"
+
+
+def asks(c, ua, ip="127.0.0.1"):
+    return c.get("/api/me", headers={"User-Agent": ua}, environ_base={"REMOTE_ADDR": ip}).status_code == 200
+
+
+def signed_in(ua, between=None):
+    """Signed in with this text; between: the text the second step is sent with, where it is another."""
+    reset()
+    c = A.app.test_client()
+    c.post("/login", data={"username": WHO, "password": PW}, headers={"User-Agent": ua})
+    r = c.post("/login", data={"step": "mfa", "code": code_of()}, headers={"User-Agent": ua if between is None else between})
+    audited.clear()
+    return c, r
+
+
+def events():
+    return [e for e, _k in audited if e in ("browser_switched", "session_misuse")]
+
+
+def listed():
+    return [s["browser"] for s in sessions.list() if s["user"] == WHO]
+
+
+for name, mobile, desktop in PAIRS:
+    ok(f"{name}: the one desktop text, and no form of that", (same_browser.desktop_form(mobile), same_browser.desktop_form(desktop)) == (desktop, None))
+    c, _ = signed_in(mobile)
+    ok("...to the desktop site and back: signed in, and no misuse", asks(c, desktop) and asks(c, mobile) and asks(c, desktop) and "session_misuse" not in events(), events())
+    ok("...the list keeps the mobile text", listed() == [mobile], listed())
+    c, _ = signed_in(desktop)
+    ok("...begun on the desktop site, then the mobile one: signed in, and the list says the mobile text", asks(c, desktop) and asks(c, mobile) and listed() == [mobile] and asks(c, desktop), listed())
+    for a, b in ((mobile, desktop), (desktop, mobile)):
+        c, r = signed_in(a, between=b)
+        ok("...changed between the password and the code: the sign-in finishes", has_session(r) and asks(c, b), r.status_code)
+
+c, _ = signed_in(PHONE)
+for ua in (DESK, PHONE) * 3:
+    asks(c, ua)
+wrote = [k for e, k in audited if e == "browser_switched"]
+ok("one quiet entry per session and direction", len(wrote) == 2 and ["desktop" in k["detail"] for k in wrote] == [True, False] and events() == ["browser_switched"] * 2, audited)
+ok("...with who; the browser text of the entry is the one really sent", all(k["user"] == WHO and "ua" not in k for k in wrote), wrote)
+ok("...under Sessions in the Audit portal, no alert, and nobody waits for it", audit_portal.TAB_OF.get("browser_switched") == "sessions" and "browser_switched" in audit_portal.LABEL
+   and not audit_portal.ALERT.search("browser_switched") and "browser_switched" in audit_disk.LATER)
+
+for path in ("/api/notifications", "/api/admin/users", "/made-up-page"):
+    c, _ = signed_in(PHONE)
+    c.get(path, headers={"User-Agent": DESK})
+    ok(f"the first change seen by {path}: written down there, once", events() == ["browser_switched"] and asks(c, DESK) and events() == ["browser_switched"], events())
+
+OTHERS = (("the next version", PHONE, linux("Chrome/144.0.0.0")), ("the version before", PHONE, linux("Chrome/142.0.0.0")),
+          ("the next version of the mobile text", DESK, android("Chrome/144.0.0.0 Mobile")),
+          ("another browser's desktop text", PHONE, linux(SAMSUNG)), ("...the other way", android(SAMSUNG), DESK), ("Firefox's", PHONE, firefox(146, LINUX)),
+          ("Samsung Internet on another Chrome", android(SAMSUNG), linux("SamsungBrowser/30.0 Chrome/144.0.0.0")),
+          ("Firefox, the next version", firefox(146), firefox(147, LINUX)), ("Firefox's old word for a tablet", firefox(146, "Android 15; Tablet"), firefox(146, LINUX)), ("one character more", PHONE, DESK + " "), ("one character less", PHONE, DESK[:-1]),
+          ("one character other", PHONE, DESK.replace("x86_64", "x86_65")), ("a line end", PHONE, DESK + "\t"), ("Windows", PHONE, DESK.replace(LINUX, "Windows NT 10.0; Win64; x64")),
+          ("ChromeOS", PHONE, DESK.replace(LINUX, "X11; CrOS x86_64 14541.0.0")), ("a phone text for a tablet's", PHONE, android(CHROME)), ("an iPhone", PHONE, IPHONE),
+          ("Safari's, not proven", IPHONE, MAC), ("Edge's, not proven", EDGE, EDGE_DESK), ("Chrome's for Edge", EDGE, DESK),
+          ("no text", PHONE, ""), ("a text for none", "", "made-up/1.0"), ("two unknown texts", "made-up/1.0", "made-up/2.0"),
+          ("a very long one", PHONE, DESK + "x" * 5000), ("a long one, equal in its first 200", "m" * 200 + "a", "m" * 200 + "b"), ("...the 200 alone", "m" * 200 + "a", "m" * 200))
+for name, first, then in OTHERS:
+    c, _ = signed_in(first)
+    ok(f"{name}: the session ends, and it is written down as misuse", asks(c, first) and not asks(c, then) and events() == ["session_misuse"] and not asks(c, first), events())
+    c, r = signed_in(first, between=then)
+    ok(f"...nor does it finish a sign-in ({name})", not has_session(r), r.status_code)
+for order in ((PHONE, DESK), (DESK, PHONE), (DESK, PHONE, DESK)):
+    for third in (android(CHROME), linux("Chrome/144.0.0.0")):
+        c, _ = signed_in(order[0])
+        ok("two texts seen, in either order: a third ends the session", all(asks(c, ua) for ua in order) and not asks(c, third), order)
+c, _ = signed_in(firefox(146, LINUX))
+ok("...also another device's mobile text with the same desktop text", asks(c, firefox(146)) and not asks(c, firefox(146, "Android 14; Mobile")))
+c, _ = signed_in(PHONE)
+# both of this computer: ACCESS_MODE=local refuses every other before anybody asks for the session
+ok("another address with the desktop text: ended as before", not asks(c, DESK, "127.0.0.2") and events() == ["session_misuse"] and audited[0][1]["detail"].startswith("used from another address") and not asks(c, PHONE), audited)
+c, _ = signed_in(PHONE)
+record(c)["seen"] -= 9 * 86400
+ok("the idle end comes first, whatever the text", not asks(c, DESK) and events() == [], audited)
+tok = sessions.create(WHO, "192.0.2.5", PHONE)
+sessions.s[auth._h(tok)]["dbsc"] = {"jwk": {"kty": "EC"}}
+ok("a session with the device's key: another address as before, the desktop text too, another browser not", sessions.check(tok, "192.0.2.6", PHONE)[0]
+   and sessions.check(tok, "192.0.2.6", DESK)[0] and sessions.check(tok, "192.0.2.6", linux("Chrome/144.0.0.0"))[1][0] == "used from another browser")
+tok = sessions.create(WHO, "192.0.2.5", PHONE)
+sessions.s[auth._h(tok)].pop("ua_text")
+ok("a session without the kept text: the same text alone", sessions.check(tok, "192.0.2.5", PHONE)[0] and sessions.check(tok, "192.0.2.5", DESK)[1][0] == "used from another browser")
+kept = signin_check.passkeys_required, passkeys.authenticate
+signin_check.passkeys_required, passkeys.authenticate = (lambda: True), (lambda *a, **k: None)     # the key itself: check_passkeys
+try:
+    for name, then, good in (("the desktop text", DESK, True), ("another browser", linux(SAMSUNG), False)):
+        reset()
+        c = A.app.test_client()
+        c.post("/login", data={"username": WHO, "password": PW}, headers={"User-Agent": PHONE})
+        r = c.post("/login", data={"step": "passkey", "credential": "{}"}, headers={"User-Agent": then})
+        ok(f"the passkey step with {name}: {'finishes' if good else 'does not'}", has_session(r) == good, r.status_code)
+finally:
+    signin_check.passkeys_required, passkeys.authenticate = kept
+
+print("7. It stays inside")
 reset(**marked)
 own_password(None)
 by_admin("role", role="external")

@@ -6,6 +6,7 @@ fresh / 27 hours / failed / no key / no status (with and without the daily timer
 for the platform and the report database (stale, failed, not set up, missing); wired into system_alerts.current().
 Run: .venv/bin/python tests/check_backup_fresh.py"""
 import json
+import logging
 import os
 import shutil
 import sys
@@ -34,6 +35,8 @@ def done():
 try:
     import backup_fresh as BF
     import task_monitor
+    import unusual_worker
+    import warmup
 except ImportError as e:
     ok("backup_fresh.py is there", False, e)
     done()
@@ -119,6 +122,34 @@ try:
         os.environ["BACKUP_STALE_HOURS"] = odd
         ok(f"BACKUP_STALE_HOURS={odd} is no number: the default 26", len(bell("platform")) == 1)
     del os.environ["BACKUP_STALE_HOURS"]
+    print("2b. A number setting that is no number (env_number, the one reader)")
+    said, name = [], "LG_TEST_NUMBER"
+    hear = logging.Handler()
+    hear.emit = lambda r: said.append(r.getMessage())
+    logging.getLogger("looking-glass").addHandler(hear)
+    try:
+        for odd in ("many", "nan", "inf", "-inf", "1e400", "-1"):
+            os.environ[name] = odd
+            got = (BF.env_number(name, 600), BF.env_number(name, 24.0), BF.env_number(name, 600))
+            ok(f"{odd}: the default, whole or not, and the log names the setting once for each", got == (600, 24.0, 600)
+               and [type(x) for x in got] == [int, float, int] and sum(f"{name}={odd!r} is not a" in s for s in said) == 2, (got, said))
+        os.environ[name] = "12.5"
+        ok("12.5: used where parts count, the default where whole ones do", (BF.env_number(name, 24.0), BF.env_number(name, 600)) == (12.5, 600))
+        said.clear()
+        got = []
+        for good in ("0", " 90 ", "", None):
+            os.environ.pop(name, None)
+            if good is not None:
+                os.environ[name] = good
+            got.append(BF.env_number(name, 600))
+        ok("0, a number with spaces, empty and not set: 0, 90 and the default, nothing in the log", got == [0, 90, 600, 600] and not said, (got, said))
+        for odd in ("many", "nan", "inf"):
+            os.environ[name] = odd
+            got = (unusual_worker.env_float(name, 2.0, 1.2, 100.0), warmup._env_s(name, 12, 2, 120))
+            ok(f"unusual_worker.env_float and warmup._env_s, {odd}: the default, not the highest value", got == (2.0, 12.0), got)
+    finally:
+        os.environ.pop(name, None)
+        logging.getLogger("looking-glass").removeHandler(hear)
     print("3. The Task monitor rows")
     plant(P, {"at": int(time.time()) - 27 * 3600, "ok": True, "where": "/b", "bytes": 1000})
     row = task_monitor.backup_row(data)

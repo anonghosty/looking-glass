@@ -461,7 +461,9 @@ def main():
         app_js, cards = js("app.js"), js("mp-cards.js")
         moved = ["mpSummary", "attackTip", "attackLink", "mpAttack", "mpAlso", "kbRefs", "mpCard", "mpCardBody", "mpShort", "mpSources", "renderMpList", "httpUrl", "extLink"]
         ok("every name card function is defined in mp-cards.js only", all(re.search(rf"function {n}\(|const {n} = ", cards) and not re.search(rf"function {n}\(|const {n} = \(", app_js) for n in moved))
-        ok("app.js takes every one from window.LGMp", all(re.search(rf"const \{{[^}}]*\b{n}\b[^}}]*\}} = window\.LGMp", app_js) for n in moved))
+        used = [n for n in moved if n != "httpUrl"]        # app.js makes no link of its own any more: extLink does
+        ok("app.js takes every one it uses from window.LGMp", not re.search(r"\bhttpUrl\(", app_js)
+           and all(re.search(rf"const \{{[^}}]*\b{n}\b[^}}]*\}} = window\.LGMp", app_js) for n in used))
         tpl = lambda n: open(os.path.join(ROOT, "templates", n), encoding="utf-8").read()  # noqa: E731
         idx, unu = tpl("index.html"), tpl("unusual.html")
         ok("the map page loads mp-cards.js before app.js", 0 <= idx.find("js/mp-cards.js") < idx.find("js/app.js"))

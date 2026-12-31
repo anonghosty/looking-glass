@@ -482,6 +482,7 @@
 "sub\ttests/check_audit_checkpoint.py\t[sys.executable, os.path.join(out, 'verify_audit_log.py'), out]",
 "sub\ttests/check_auditor_portal.py\t[sys.executable, '-I', os.path.join(pkg, 'verify_audit_log.py'), '--json', *args]",
 "sub\ttests/check_auditor_portal.py\t[sys.executable, '-I', verifier, folder, '--json']",
+"sub\ttests/check_backup_scripts.py\t[os.path.join(own, '.venv', 'bin', 'python'), '-S', '-c', 'import filesig']",
 "sub\ttests/check_caddy_adopt_run.py\t[sys.executable, os.path.join(P, 'deploy', 'service_unit.py'), 'render', '--user', os.environ.get('USER') or 'lg', '--project', P, '--bind', '0.0.0.0:8443', '--out', unit]",
 "sub\ttests/check_checkpoint_unsigned.py\t[sys.executable, os.path.join(pkg, 'verify_audit_log.py'), W]",
 "sub\ttests/check_code_integrity.py\t[sys.executable, os.path.join(PLAT, 'deploy', 'stale_files.py'), '--folder', rel_dir, '--write-list']",

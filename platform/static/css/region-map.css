@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* Looking Glass · the map of a country's regions when it moves (region-map.js): its box, its three buttons, its pointer. The regions
+   themselves are drawn by management.css (.mg-map). */
+.rm-box { position: relative; min-width: 0; } .rm-box .mg-map { display: block; }
+.mg-mapwrap.nomap .rm-box { display: none; }
+.rm-tools { position: absolute; top: 4px; right: 4px; display: grid; }
+.rm-btn { width: 34px; height: 34px; padding: 0; border: 1px solid rgba(139, 160, 255, .35); background: rgba(13, 18, 32, .92); color: #dbe4ff; font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1; cursor: pointer; }
+.rm-btn + .rm-btn { border-top: 0; } .rm-btn:first-child { border-radius: 9px 9px 0 0; } .rm-btn:last-child { border-radius: 0 0 9px 9px; }
+.rm-btn:hover { background: rgba(91, 141, 239, .3); color: #fff; }
+.rm-btn:focus-visible, .mg-map.mapmove:focus-visible { outline: 2px solid #9cb7ff; outline-offset: 2px; }
+.mg-map.mapmove .rg:not(.go) { cursor: inherit; } .mg-map.mapmove.moving .rg { cursor: grabbing; }

@@ -9,7 +9,8 @@
 3. DMARC alignment is the pipeline's own rule (mail_auth._from_aligned, loaded as the page loads it): From example.org
    signed by mail.example.org is aligned, case variants as the pipeline judges them, sibling subdomains are not; a
    pipeline without the rule shows "-" and no path or module name.
-Fails on the old code: totals.odd 2 against a tile of 0; mail.example.org not aligned.
+4. Quarantined e-mail whose record was removed (mail_auth_past): the number per month, all months, and nothing else.
+Fails on the old code: totals.odd 2 against a tile of 0; mail.example.org not aligned; no records_removed.
 LG_TEST_PIPELINE_SRC: the pipeline folder whose mail_auth.py is used (default: the one beside the platform); none found
 is a failure.
 Run: .venv/bin/python tests/check_sender_audit_counts.py"""
@@ -155,6 +156,14 @@ try:
         add("o1", "other", signer="mail.example.org")
         via = dmarc(get())
         ok("the page (the route) counts with the pipeline's module: 9 of 9", via.startswith("9 of 9 "), via)
+    print("4. removed quarantine records: the number per month")
+    ok("a mail state from before these counts: none, and the page still answers", get().get("records_removed") == [])
+    con.execute("CREATE TABLE mail_auth_past (month TEXT, result TEXT, action TEXT, count INTEGER, PRIMARY KEY (month, result, action))")
+    con.executemany("INSERT INTO mail_auth_past VALUES (?, ?, 'quarantined', ?)", [("2020-01", "none", 3), ("2020-01", "other", 4), ("2020-02", "none", 5)])
+    con.commit()
+    got = get().get("records_removed")
+    ok("each month once, newest first, outside the period too; month and count only",
+       got == [{"month": "2020-02", "count": 5}, {"month": "2020-01", "count": 7}], got)
 finally:
     con.close()
     shutil.rmtree(tmp, ignore_errors=True)

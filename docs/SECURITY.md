@@ -14,6 +14,10 @@ How Looking Glass protects its data, how to run it safely and how to report a vu
   the address for a while, all audited (`first_run.py`, `auth.py`).
 - Behind a reverse proxy (`TRUST_PROXY=1`), X-Forwarded-* headers are believed only from the proxy on this computer,
   and a request from it without X-Forwarded-For is refused, except `/healthz` (`proxy_guard.py`).
+- Too many requests from one address are answered 429 before sign-in or anything else is looked at, for everybody alike
+  (`abuse_gate.py`; `ABUSE_*` in [CONFIGURATION.md](CONFIGURATION.md)). An administrator can switch the automatic lock on in
+  LG Activity; it is switched off on the server only. While LG Activity's alerts are off after having been on, every
+  administrator's bell says since when and by whom; nobody can clear that.
 
 ### Creating an account (sign-in page → Create an account)
 Details and a password ([Password rules](#password-rules)), an authenticator (the QR code is drawn in the browser) and 8
@@ -83,7 +87,7 @@ Nothing under /static/ before sign-in: styles, scripts and globe are in the page
   and changing the check asks for confirmation, so a stolen session cannot switch back to codes. Passkeys are bound to
   the real site, so a relaying look-alike fails; only public keys and counters are kept (`data/passkeys.json`); user verification is required.
 - **A fresh check before high-value actions** (a passkey where in force, else a code), valid 10 minutes; changes to
-  accounts, roles, sign-up links, passwords and their policy, connectors, passkeys, the sign-in check, the pipeline's API
+  accounts, roles, sign-up links, passwords and their policy, connectors, keys, passkeys, the sign-in check, the pipeline's API
   key, the quarterly purge's switch, tried names and decoy names, updating, and accepting an expired mail certificate ask every time. Checked on the
   server before every request (`stepup.py`), audited; wrong codes count towards the lock. A locked
   address stops it too, except for a signed-in administrator lifting a sign-in lock: that one request only, the
@@ -114,13 +118,13 @@ has everything).
 | `malpedia` | Malpedia look-ups |
 | `settings` | Settings (country, constituency) |
 | `users` | accounts, roles and sessions |
-| `audit` | the Audit portal, read only |
+| `audit` | the Audit portal and LG Activity, read only |
 
 | Role | Permissions and what it sees |
 |---|---|
 | **external** | `view`: everything masked, no Demo buttons, export, Malpedia or changes. New accounts start here |
 | **analyst** | `view`, `unmasked`, `export`, `malpedia`: all data unmasked, the Demo switch; no Settings or accounts |
-| **auditor** | `audit`, fixed: the Audit portal only, never host data |
+| **auditor** | `audit`, fixed: the Audit portal and LG Activity, read only; never the platforms or the data of the reports. LG Activity shows this role visitors' addresses, whoever they belong to, and does not say whether one is a constituent's |
 | **admin** | everything |
 
 Permanent roles (`auth.FIXED_ROLES`: management, Researcher/TI, advisor, auditor, external) keep their permissions.
@@ -201,10 +205,12 @@ be listed or ticked. Give the researcher role only to people you trust with deta
     kept `AUDIT_RETENTION_DAYS` (default 400). Against a full rewrite: the auditor's proof package and an earlier head
     kept off the server ([How the audit log proves itself](AUDIT_LOG_PROOF.md)).
   - **Audit portal** (`audit_portal.py`): tabs per event kind, dashboard, 15 control checks (evidence, no pass or fail),
-    access review, Verify, evidence exports, each audited. Self-test entries stay in the chain. *Visitors* shows Caddy's
-    own log: strangers' text, shown as plain text only, read from plain files and never through a link. Addresses that
-    behaved like a scanner are remembered for 30 days, one locked for good until Unlock (personal data in many
-    countries); before one is put on the list of locks, the name service is asked for its name.
+    access review, Verify, evidence exports, each audited. Self-test entries stay in the chain.
+  - **LG Activity** shows Caddy's own log and the audit log's sign-ins: strangers' text, as plain text only, read from plain
+    files and never through a link. Of how a request came the log keeps one word (`led` or `alone`), never from where. Of linked hosts it keeps days, numbers and marks keyed with `REF_SECRET`, without an address, for 180 days. Addresses that behaved like a scanner are remembered for 30 days, one locked for good until
+    Unlock (personal data in many countries); before one is put on the list of locks, the name service is asked for its name.
+    Otherwise an outside service learns a visitor's address only from a source an administrator enabled
+    ([External sources](USER_GUIDE.md#lg-activity)).
   - **Control checks LG-01…LG-15** map to NIST SP 800-53 Rev. 5 (Release 5.2.0): IA-2(1), IA-2(2), AC-2, AC-2(3),
     AC-2(7), AC-5, AC-6(5), AC-6(9), AC-7, AC-12, SC-23, SC-8, SC-8(1), AU-2, AU-3, AU-6, AU-8, AU-9, AU-9(3), AU-9(4),
     AU-11, AU-12, each with the related CIS Controls v8.1 safeguards (CIS's official mapping) and our reading: backed,
@@ -239,14 +245,14 @@ leave: a normal sign-out keeps the mark.
 The audit log never holds a name that is no account: it may be a password typed into the wrong box. *Suspicious* lists such
 names from a file of its own (`tried_names.py`) when the tries from an address look like guessing. Only what has the shape
 of a name and breaks the password rules is listed: a password that meets them never is. Treat a list as confidential and
-remove it (Admin → Locked sign-ins) when you have dealt with it, as people sometimes type a password there; otherwise it
+remove it (LG Activity → Access locks) when you have dealt with it, as people sometimes type a password there; otherwise it
 goes after 30 days. Of a typed password nothing is kept but whether it met the rules, as a count per address.
 A list also says how many **shapes** the requests had (how many kinds of browser or tool they look like), and a finding
 names a tool that **calls itself** one (curl, Python). Read both as hints: they never raise a finding's level and lock
 nobody. Kept are two counts, no header and no browser name.
 
 ### Decoy names
-An administrator can keep up to 20 sign-in names that belong to nobody (Admin → Locked sign-ins; none to begin with). A try
+An administrator can keep sign-in names that belong to nobody (LG Activity → Access locks; none to begin with). A try
 at one stands under *Signs of an attack* and is told in the administrators' bell, which does not repeat itself for every
 try: look at the list too. Whoever tries gets the answer of any unknown name, and the locks count it as one. The names are
 in `data/decoy_names.json` (in the backup) and on that page only: the audit log and the auditor see that a decoy was
@@ -271,15 +277,20 @@ shown is exactly what is hashed.
 
 ### Connectors (Settings → Connectors)
 Outbound only, to your own OpenCTI or MISP: administrators only, a fresh check for every change, HTTPS with the
-certificate checked, no redirects, local and cloud metadata addresses refused; keys encrypted (AES-GCM,
-`CONNECTOR_KEY_SECRET`), never sent back. Only Looking Glass's own analysis goes, never raw rows, findings or notes;
+certificate checked; keys encrypted (AES-GCM, `CONNECTOR_KEY_SECRET`), never sent back. Only Looking Glass's own analysis goes, never raw rows, findings or notes;
 every send is audited. [Connecting OpenCTI and MISP](CONNECTORS.md).
+
+### Keys of outside sources (Settings → Keys)
+As above; a key goes only to its own source, and no page, log or audit entry shows it. Mapbox's public token goes to the
+browsers of the map pages.
 
 ## 2. Session hijacking defences
 
 - **Server-side sessions:** the browser holds a random 256-bit ID, `data/sessions.json` only its SHA-256; a new ID at
   every login. Cookies: `HttpOnly`, `SameSite=Strict`; over HTTPS `Secure` and `__Host-`.
-- **Bound to the address and browser** it was made on; any other use ends it, logged.
+- **Bound to the address and browser** it was made on; any other use ends it, logged. A phone or tablet switched to "Desktop
+  site" stays signed in where its browser's maker publishes the exact name it then sends; the first switch each way is logged.
+  A browser that updates itself during a session sends a new name: the session ends, logged as used from another browser.
 - **Device-bound sessions (DBSC):** where supported (Chrome on Windows with a TPM), every page and API (but the two
   binding routes and sign-out) also needs a bound cookie (`DBSC_BOUND_MINUTES`, 10 by default) renewable only by the key in that chip, so a stolen cookie is refused
   even from the same address; a move to another address is carried by the key's signature, else refused. Where every
@@ -298,7 +309,7 @@ every send is audited. [Connecting OpenCTI and MISP](CONNECTORS.md).
   only its folder, the pipeline's `shared/` and files named in the unit, read-only), writable only `data/`, `PrivateTmp`,
   `UMask=0077` (check: `systemd-analyze security looking-glass`). At every start it checks that the sandbox refuses
   `~/.ssh`, a home file, the pipeline's `.env`, `env_backups/` and `secrets/`, and writing the code folder
-  (The sandbox self-check, `data/sandbox_selfcheck.json`); a failure shows in the bell.
+  (The sandbox self-check, `data/sandbox_selfcheck.json`; the daily backup reads the first and third, never writes them); a failure shows in the bell.
 - **Limits:** request line, headers (gunicorn) and body. Caddy in front on `private` and `public`, with time and
   connection limits; Looking Glass listens on `127.0.0.1` only. Errors answer in plain words.
 - **Database accounts:** the platform's is read-only. The pipeline's role (`lookingglass_pipeline_on_<database>`) can

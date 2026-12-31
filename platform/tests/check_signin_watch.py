@@ -480,8 +480,10 @@ try:
        and get("auditor", f"/api/audit/events?tab=auth&suspicious=1&from={D(6)}&to={D(4)}").json["not_judged_before"] is False)
     ok("... with the day they are judged from", get("auditor", f"/api/audit/events?tab=auth&from={D(7)}&to={D(4)}").json["judged_from"] == D(6)
        and get("auditor", f"/api/audit/events?tab=auth&from={D(7)}&to={D(7)}").json["judged_from"] == "")
-    ok("the older audit list's search does not look inside the flow id", get("auditor", "/api/admin/audit?q=secretflow").json["total"] == 0)
-    ok("with a search the pairs are still judged first", get("auditor", f"/api/audit/events?tab=auth&suspicious=1&q=midnight&{P}").json["total"] == 0)
+    ok("the older audit list's search does not look inside the flow id, and finds the account beside it",
+       [cl["auditor"][0].post("/api/admin/audit?selftests=1", json={"q": q}, headers={**HD, "X-CSRF-Token": cl["auditor"][1]}).json["total"] > 0
+        for q in ("secretflow", MARK)] == [False, True])
+    ok("with a search the pairs are still judged first", cl["auditor"][0].post(f"/api/audit/events?tab=auth&suspicious=1&{P}", json={"q": "midnight"}, headers={**HD, "X-CSRF-Token": cl["auditor"][1]}).json["total"] == 0)
     ok("nothing is written by looking", os.path.getsize(audit.path) == size)
     for role in cl:
         ev_, cs = get(role, f"/api/audit/events?tab=auth&suspicious=1&{P}"), get(role, f"/api/audit/export.csv?tab=auth&suspicious=1&{P}")

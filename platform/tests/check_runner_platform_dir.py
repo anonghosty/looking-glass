@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SUITE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "run_all_checks.sh")
 checks, fails, not_run = 0, [], []
 READ_PLATFORM = ("test_report_names.py", "test_quarterly_purge.py", "test_throwaway_target.py", "test_shared_files.py",
-                 "test_reserved_names.py", "test_mongo_key_pin.py", "test_mongo_tls_pipeline.py")
+                 "test_reserved_names.py", "test_mongo_key_pin.py", "test_mongo_tls_pipeline.py", "test_special_copies.py")
 TLS = "test_mongo_tls_pipeline.py"
 # a row: [if ...; then] run "name" ... bash -c "cd '$DBDIR' && ... tests/test_x.py ..." [; else ...] [; fi] [# comment];
 # the command ends at the bash -c argument's closing quote

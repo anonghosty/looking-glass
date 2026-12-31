@@ -234,7 +234,8 @@ fdata = {"findings": [{"id": "7", "number": "F7", "title": "Test finding", "name
          "statuses": [{"key": "new", "label": "New"}], "can_research": False, "can_decide": False, "can_search": False,
          "can_advise": False, "can_portal": False}
 js = (r"""
-N.prototype.replaceWith = function (x) { this.before(x); this.remove(); };   // the stand-in lacks it
+N.prototype.replaceWith = function (x) { this.before(x); this.remove(); };   // the stand-in lacks it, and this one
+N.prototype.contains = function (x) { while (x) { if (x === this) return true; x = x.parent; } return false; };
 let W = null, MINE = 0, MODE = "ok";
 window.LGFindingsLive = { watch(o) { W = o; }, mine() { MINE++; } };
 const DATA = JSON.parse(process.argv[1]);
@@ -317,6 +318,7 @@ except KeyError as e:
 js = r"""
 const $ = (id) => document.getElementById(id);
 const DRAWN = [], R = [], LIVE = new Set();
+let still = 0; window.scrollY = 7; window.scrollTo = (o) => { if (o.top === 7 && o.behavior === "instant") still++; };
 const drawView = (pane, d) => DRAWN.push(d.tag), body = () => ({});
 let HOST = false;
 const postJSON = (url) => (HOST ? Promise.resolve({ ok: true, status: 200, json: async () => ({ intelligence: [], services: [], issues: [], infections: [] }) })
@@ -334,7 +336,7 @@ document.removeEventListener = (t, f) => { if (t === "keydown") LIVE.delete(f); 
   await hostView("192.0.2.1", null); const a = LIVE.size;
   await hostView("192.0.2.2", null); const b = LIVE.size;
   document.body.querySelector("aside.it-host").querySelector("button").click(); const c = LIVE.size;
-  console.log(JSON.stringify({ drawn: DRAWN, a, b, c }));
+  console.log(JSON.stringify({ drawn: DRAWN, a, b, c, still }));
 })();
 """
 o = run("intelligence.js", js) if defs else None
@@ -342,12 +344,13 @@ if o:
     ok("10-4 run: an older answer arriving last does not draw over the newer one", o["drawn"] == ["newer"], o["drawn"])
     ok("10-7 run: a second host box leaves one Escape listener, not two", o["a"] == 1 and o["b"] == 1, o)
     ok("10-7 run: Close removes it", o["c"] == 0, o)
+    ok("run: each host box that opens ends a glide of the page behind it, where the page stands", o["still"] == 2, o)
 
 # 10-5: lg-select.js, Enter in the search
 src = page("lg-select.js")
 # calm + fadeOut: since n20c close() fades the list out and removes it on animationend or a 200 ms timer (lg-select.js);
 # the stand-in has real timers, so the run below sees the list leave. Its look in a real browser: check_menu_motion_browser
-defs = H.extract(src, ["el", "open", "label", "sync", "calm", "fadeOut", "close", "choose", "openList"])
+defs = H.extract(src, ["el", "open", "label", "sync", "calm", "fadeOut", "close", "choose", "place", "openList"])
 js = defs + r"""
 const pickWith = (opts, q) => {
   const sel = document.createElement("select"); sel.options = opts.map(([v, t]) => new Option(t, v)); sel.value = "";

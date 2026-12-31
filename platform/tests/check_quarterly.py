@@ -257,6 +257,7 @@ try:
     for c, docs in rows.items():
         db[c].insert_many([dict(d) for d in docs])
         db[c].create_index([("filename", 1), ("category", 1), ("line_hash", 1)])
+    db["lg_load_stamps"].insert_one({"_id": "scan_http|2026-11-11", "coll": "scan_http", "day": "2026-11-11", "rows": 4})
     TODAY = date(2027, 1, 10)
 
     print("\nA run on consistent data")
@@ -305,6 +306,8 @@ try:
     ok("advisor CSV: readable report names, never only the collection name",
        not any(r["report"] in rows for r in adv) and any(r["report"] == services.service_of("scan_http") for r in adv))
     head, adm = table(files["admin"])
+    ok("admin CSV: Looking Glass's own collections (lg_load_stamps) are no report and have no row",
+       adm and not any(r["collection"].startswith("lg_") for r in adm), str(sorted({r["collection"] for r in adm} - set(rows))))
     cut = qq.purge_dates(2026, 4)["cutoff"].isoformat()
     bad = []
     for r in adm:
@@ -401,6 +404,7 @@ try:
         at = " ".join(p.extract_text() or "" for p in pypdf.PdfReader(files["pdf_advisor"]).pages)
         ok("the management PDF has management's decisions; the advisor PDF does not",
            "Management's decisions" in mt and "Management's decisions" not in at and "Issues per network" in at)
+        ok("its first page: 3 decisions asked, 1 waiting, never 3 decisions (L114)", "3 decisions asked, 1 waiting" in " ".join(mt.split()))
 
     print("\nEach guard trips on inconsistent data")
 

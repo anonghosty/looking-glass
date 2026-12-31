@@ -12,8 +12,11 @@
    findings, the server refuses every other account, and the external role and the auditor get none.
 5. The no-access page goes back to the role's own Overview; Settings has no second way to Definitions; the advisory
    portal's finding numbers open that finding; the map script no longer looks for the removed buttons.
-7. Admin → Sign-up conflicts is its own tab next to Locked sign-ins, shown only with the 'users' permission, with
+7. Admin → Sign-up conflicts is its own tab, shown only with the 'users' permission, with
    its badge; the Users tab no longer holds the list (n9c, the user 2026-12-08).
+8. The parts of Locked sign-ins and of Visitors are templates of their own, whole for the rights that may use them and
+   empty for the others on whatever page includes them: the auditor gets no button and no decoy names. They are on LG
+   Activity alone, not on Admin or the Audit portal as well, and the old links lead there.
 The browser side (visible, uncovered navigation per page and role) is in browser_checks.py (nav_once).
 Run from the platform's folder: python3 tests/check_nav_once.py (LG_HELD_DIR: held .new files).
 """
@@ -54,6 +57,7 @@ from jinja2 import ChoiceLoader, Environment, FunctionLoader  # noqa: E402
 import auth  # noqa: E402
 import external_access  # noqa: E402
 import finding_rules  # noqa: E402
+import template_names  # noqa: E402
 
 TDIR = os.path.join(HERE, "templates")
 JDIR = os.path.join(HERE, "static", "js")
@@ -64,6 +68,7 @@ env.globals.update(url_for=lambda *a, **k: "/static/" + str(k.get("filename", ""
                    lg_greeting=lambda: ("Good morning, ", "Grace", ". Welcome to Looking Glass."),
                    lg_findings_team=lambda perms: finding_rules.is_team(lambda p: p in (perms or ())),
                    lg_external=external_access.is_external)
+template_names.fill(env)      # the others, Flask's own too
 ROLES = {k: sorted(v) for k, v in auth.DEFAULT_ROLES.items()}
 TEAM = {r: finding_rules.is_team(lambda p, r=r: p in ROLES[r]) for r in ROLES}
 
@@ -102,7 +107,7 @@ nav = read(os.path.join(TDIR, "_page_nav.html"))
 ok("_page_nav.html leaves the page items out on the Overview", 'nav_here != "overview"' in nav)
 for role in ROLES:
     h = header_of(render("overview.html", role))
-    ok(f"overview.html, {role}: the header has Log out and no page button", "nav-ic" not in h and 'action="/logout"' in h,
+    ok(f"overview.html, {role}: the header has Log out and no page button", "nav-ic" not in h.replace('class="demo-btn nav-ic" id="btnGlossary"', "") and 'action="/logout"' in h,
        re.findall(r'aria-label="([^"]+)"', h))
 idx = read(os.path.join(TDIR, "index.html"))
 ok("index.html: no page group over the map's Overview (.intro-nav, #introSettings)", 'class="intro-nav"' not in idx and 'id="introSettings"' not in idx)
@@ -212,8 +217,7 @@ for label, perms in cases:
     ok(f"admin.html, {label}: the Users tab no longer holds the list", 'id="signup-conflicts"' not in users_pane(html))
 adm = render("admin.html", "admin")
 tabs = re.findall(r'data-tab="([^"]+)"', adm)
-ok("admin.html: Sign-up conflicts follows Locked sign-ins", "locks" in tabs and "signup-conflicts" in tabs
-   and tabs.index("signup-conflicts") == tabs.index("locks") + 1, tabs)
+ok("admin.html: Users, Roles & permissions, Sign-up conflicts, and no other tab", tabs == ["users", "roles", "signup-conflicts"], tabs)
 ok("admin.html: the tab carries the badge (#scBadge)", re.search(r'data-tab="signup-conflicts"[^>]*>[^<]*<span class="adm-badge" id="scBadge"', adm))
 ajs = read(os.path.join(JDIR, "admin.js"))
 ok("admin.js: /admin#signup-conflicts opens the tab (no longer mapped to Users)", '"signup-conflicts":' in ajs
@@ -221,6 +225,39 @@ ok("admin.js: /admin#signup-conflicts opens the tab (no longer mapped to Users)"
 ok("admin.html: the roles table has its first heading before the roles are read, the word admin.js puts there",
    '<table class="hosts adm-table adm-matrix" id="rolesTable"><thead><tr><th>Permission</th></tr></thead>' in adm
    and 'th.append(el("th", null, "Permission"))' in ajs and '$("rolesTable").querySelector("thead").replaceChildren(th)' in ajs)
+
+print("8. The parts of Locked sign-ins and of Visitors")
+PARTS = {"_locked_signins.html": ("locksTable", {"users"}), "_decoy_names.html": ("decoyTable", {"users", "audit"}),
+         "_locked_visitors.html": ("visLockTable", {"audit"})}
+cases = {**ROLES, "custom 'users' only": ["users"], "custom 'audit' and 'settings'": ["audit", "settings"], "custom 'users' and 'audit'": ["users", "audit"]}
+act = {role: render("activity.html", role, g={"user": {"key": ""}}) for role in ("admin", "auditor")}
+for part, (table, rights) in PARTS.items():
+    wrong = [who for who, perms in cases.items() if (f'id="{table}"' in render(part, "admin", lg_perms=perms)) != (rights <= set(perms))
+             or not rights <= set(perms) and re.search(r"<(?:button|input|table|h2)\b", render(part, "admin", lg_perms=perms))]
+    ok(f"{part}: there with {', '.join(sorted(rights))} together, else empty", not wrong and rights <= set(ROLES["admin"]), wrong)
+    ok(f"activity.html takes {part} in, once", act["admin"].count(f'id="{table}"') == 1 and f'id="{table}"' not in read(os.path.join(TDIR, "activity.html")))
+ok("_locked_signins.html: the tried names with 'audit' too", 'id="triedTable"' in render("_locked_signins.html", "admin")
+   and 'id="triedTable"' not in render("_locked_signins.html", "admin", lg_perms=["users"]))
+changing = {who for who, perms in cases.items() if {"users", "audit", "settings"} <= set(perms)}
+ok("_locked_visitors.html: who may change nothing gets the list with its search, no tick box, no Unlock, no exceptions", all((who in changing) == all(x in html for x in ('type="checkbox"', 'id="excTable"', 'id="addException"', 'aria-label="Actions"'))
+   and (who in changing) == any(x in html for x in ('type="checkbox"', 'id="excTable"', 'id="addException"', 'aria-label="Actions"')) and ("audit" in perms) == ('id="lkFind"' in html)
+   for who, perms in cases.items() for html in (render("_locked_visitors.html", "admin", lg_perms=perms),)))
+seen = act["auditor"]
+ok("activity.html, auditor: Visitors with its four tables, once, and nothing to press in it", all(seen.count(f'id="{t}"') == 1 for t in ("visTable", "visMemTable", "visExcTable", "visAskedTable"))
+   and not re.search(r"<(?:button|input)\b", render("_visitors.html", "auditor")))
+ok("activity.html, auditor: the locked visitors to read; none of the administrators' parts, nor the bar that unlocks, and none of their scripts", [t for t, _r in PARTS.values() if f'id="{t}"' in seen] == ["visLockTable"]
+   and all(f"js/{f}.js" in seen for f in ("visitors-audit", "admin-visitors")) and not re.search(r"js/admin-(?:locks|decoys)\.js", seen) and 'id="lkBar"' not in seen and 'id="lkBar"' in act["admin"])
+old = {"admin.html": adm, "audit.html": render("audit.html", "admin", tabs=[], can_end=True)}
+twice = [f"{page}: {x}" for page, html in old.items() for x in (*(f'id="{t}"' for t, _r in PARTS.values()), 'id="visTable"', 'data-tab="locks"', 'data-tab="visitors"',
+         "js/admin-locks.js", "js/admin-decoys.js", "js/admin-visitors.js", "js/visitors-audit.js") if x in html]
+ok("Admin and the Audit portal hold none of the four parts any more: one place", not twice, twice)
+ok("the old links, /admin#locks and /audit#visitors, lead to LG Activity, Access locks, without a stop in the browser's history",
+   'if (first === "locks") { location.replace("/activity#locked"); return; }' in ajs
+   and 'if (location.hash === "#visitors") { location.replace("/activity#locked"); return; }' in read(os.path.join(JDIR, "audit.js"))
+   and 'VIEWS = { locked: "locks",' in read(os.path.join(JDIR, "activity-shell.js")))
+stale = [f for d in (HERE, os.path.join(HERE, "manage"), JDIR, TDIR) for f in sorted(os.listdir(d)) if f.endswith((".py", ".js", ".html"))
+         and re.search(r"/admin#locks|/audit#visitors|Admin(?: >|,| →) Locked|Audit portal(?: ->|,| →) Visitors", read(os.path.join(d, f)))]
+ok("no page, script or message names the old place", not stale, stale)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

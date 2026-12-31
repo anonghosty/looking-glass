@@ -29,8 +29,10 @@ may pass on both:
  3b SAME ...and gone when the tab is shown, ARRIVE_MAX at the latest
  3c SAME a tab not shown, nothing late: not held for the map's "idle"
  4 SAME  leaving the map and going Back leaves no cover up (live has no stuck cover either)
- 4b NEW  a page restored from the cache (pageshow, persisted) while its cover is held: the cover down at once
- 4c SAME ...and it never comes back
+ 4a NEW  ...and that Back is exactly one page request
+ 4b NEW  a page restored from the cache (pageshow, persisted) while its cover is held: the copy's cover down and the copy
+         hidden at once, and the page loaded anew with exactly one page request (the Architect, 2026-12-29)
+ 4c SAME ...the loading screen of that load goes as on every load (ARRIVE_MAX at most) and never comes back
  5 SAME  reduced motion (Lite takes the same path, calm()): the cover goes at once although the answer is 3 s late
  5b NEW  ...holdArrival exists, is a no-op there and returns its promise
  6 SAME  the sign-in fade (mark "fade") on Definitions is unchanged (black while the wait() cards load, the logo as
@@ -68,7 +70,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)            # the browser part runs with -I
-from sees_letters import LETTERS, letters  # noqa: E402
+from sees_letters import LETTERS, NOT_LOOSE, Loose, letters  # noqa: E402
 PF = os.path.dirname(HERE)
 UA = "Mozilla/5.0 (X11; Linux x86_64) lg-arrive-holds-check"
 ARRIVE_MAX = 8000            # loader.js
@@ -251,6 +253,8 @@ class Tab:
 
     def close(self):
         try:
+            if self.held:                  # a scenario that broke off before let_go
+                self.let_go()
             self.ctx.close()
         except Exception:                  # noqa: BLE001
             pass
@@ -502,6 +506,12 @@ def driver(origin, ck, ua):
                r["idle not waited for"], {"off - arrive": s3["off"] - a2, "content - arrive": None if s3["content"] is None else s3["content"] - a2, **act(s3)})
         return r
 
+    def page_requests(t):
+        """The pages this tab asks for from now on (not the parts inside them)."""
+        got = []
+        t.pg.on("request", lambda q: got.append(q.url) if q.is_navigation_request() and q.frame == t.pg.main_frame else None)
+        return got
+
     def back(b):
         t = tab(b)
         try:
@@ -511,6 +521,7 @@ def driver(origin, ck, ua):
             with t.pg.expect_navigation(wait_until="load", timeout=60000):
                 t.ev("() => { window.LGLoader.go('/account'); return true; }")
             t.pg.wait_for_timeout(1500)
+            asked = page_requests(t)
             t.pg.go_back(wait_until="commit", timeout=60000)
             t.pg.wait_for_timeout(1500)
             s1 = t.state()
@@ -521,21 +532,26 @@ def driver(origin, ck, ua):
         ok("4. SAME (live has no stuck cover either) leaving the map and going Back: no cover left up, 1.5 s after and once "
            "ARRIVE_MAX has passed", s2 is not None and not s2["up"] and not s2["leaving"] and not s2["arriving"],
            {"after 1.5 s": s1, "later": s2, "restored from the cache": (s1 or {}).get("persisted")})
+        ok("4a. NEW ...and that Back is exactly one page request", asked == [origin + "/network-communications"], asked)
         t = tab(b)
         try:
             a = go(t, "/management", {"delays": delays(MGMT, 20000)})
             t.at(a + 1500)
             s0 = t.state()
-            t.ev("() => { dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); return true; }")
-            t.pg.wait_for_timeout(300)
-            s1 = t.state()
+            asked = page_requests(t)
+            s1 = t.ev("() => { window.__copy = true; dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); "
+                      "return { up: window.__ah.up(), unseen: getComputedStyle(document.body).visibility === 'hidden' }; }")
+            t.until("() => !window.__copy && !!window.__ah && window.__ah.arrive != null")
+            a = t.state()["arrive"]
             t.at(a + ARRIVE_MAX + 1500)
             s2 = t.state()
         finally:
             t.close()
-        ok("4b. NEW a page restored from the cache while its cover is held (pageshow, persisted): the cover down at once",
-           s0["up"] and not s1["up"], {"held before": s0["up"], "up after": s1["up"], **act(s0)})
-        ok("4c. SAME ...and it never comes back (past ARRIVE_MAX)", not s2["recover"] and not s2["up"], {"recover": s2["recover"]})
+        ok("4b. NEW a page restored from the cache while its cover is held (pageshow, persisted): its cover down and the copy hidden at "
+           "once, the page loaded anew with exactly one page request", s0["up"] and not s1["up"] and s1["unseen"] and asked == [origin + "/management"],
+           {"held before": s0["up"], "at once": s1, "asked": asked, **act(s0)})
+        ok("4c. SAME ...the loading screen of that load goes (ARRIVE_MAX at most) and never comes back", s2["off"] is not None and s2["off"] - a <= ARRIVE_MAX + 300
+           and not s2["recover"] and not s2["up"], {"off - arrive": None if s2["off"] is None else s2["off"] - a, "recover": s2["recover"], "up": s2["up"]})
 
     def reduced(b):
         t = tab(b, reduced=True)
@@ -674,6 +690,7 @@ def driver(origin, ck, ua):
         except Exception as e:             # noqa: BLE001
             ok(f"{label}: ran to its end", False, str(e)[:400])
 
+    loose = Loose()
     with sync_playwright() as p:
         b = p.chromium.launch(args=["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
         blind = letters(b.new_page())
@@ -724,6 +741,7 @@ def driver(origin, ck, ua):
                     r = {"error": str(e)[:200]}
                 ok(f"negative: {name}: {fn.__name__} fails", negative_caught(r, key), r)
         b.close()
+    ok(NOT_LOOSE, not loose.all(), loose.said)
     print(f"\n(refused, outside this computer: {', '.join(sorted(outside)) or 'nothing was asked'})")
     print("\n".join(["", *whys]))
     print(f"\n{checks - len(fails)}/{checks} arrival hold checks passed" + (f"; FAILED: {fails}" if fails else ""), flush=True)

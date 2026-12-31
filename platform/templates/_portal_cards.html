@@ -22,6 +22,8 @@
   ("admin", "security", "settings" in lg_perms, "/security", "Security", "How people sign in, the sign-in page name, password expiry, and the code and service files checks.", "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9.5 11V9.5a2.5 2.5 0 0 1 5 0V11M9 11h6v5H9z"),
   ("admin", "admin", "users" in lg_perms, "/admin", "Admin", "Accounts and roles, and your Peace of mind.", "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9 12l2 2 4-4"),
   ("you", "account", true, "/account", "Your account", "Your passkeys, and how this site checks it is you before high-value actions.", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"),
+  ("admin", "activity", "audit" in lg_perms, "/activity", "LG Activity", "Attacks on this Looking Glass itself: stories, patterns, source hosts, the map and the event log.", "M3 12h4l3-8 4 16 3-8h4"),
+  ("admin", "incident", "settings" in lg_perms, "/incident", "Incident assessment", "After a break-in: seven questions, answered from this server's own records.", "M12 3l9 16H3zM12 10v4M12 17h.01"),
   ("admin", "audit", "audit" in lg_perms, "/audit", "Audit portal", "Who did what and when, by tab: the dashboard and control checks, access review, the log's integrity and evidence exports.", "M8 4h8l3 3v13H5V4h3zM9 10h6M9 14h6M9 18h4"),
 ] -%}
 {%- for gkey, gname in [("platform", "The platforms"), ("work", "Your work"), ("admin", "Administration"), ("you", "You")] %}

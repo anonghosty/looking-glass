@@ -15,7 +15,6 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
-  <link href="{{ url_for('static', filename='css/admin-visitors.css') }}" rel="stylesheet">
 </head>
 <body class="settings-page admin-page" data-perms="{{ lg_perms|join(',') }}">
   <header class="hud">
@@ -34,8 +33,8 @@
       <div class="peace-row">
         <div class="peace-text"><h2>Peace of mind <span class="st-for">just for you</span></h2>
           <p class="st-hint">Turn it on to step out of the day-to-day work: the two platforms, Findings, Definitions, Combinations and the
-            Executive and Advisory portals close for you, and no findings notification comes in. You keep Admin, the Audit portal, Settings
-            and the Overview (to keep an eye on the database). Turn it off to have everything back. It changes only your own account, and
+            Executive and Advisory portals close for you, and no findings notification comes in. You keep Admin, the Audit portal, Settings,
+            the Glossary and the Overview (to keep an eye on the database). Turn it off to have everything back. It changes only your own account, and
             each switch is in the audit log.</p></div>
         <label class="peace-switch"><input type="checkbox" id="peaceOn"{% if lg_peace %} checked{% endif %}><span class="peace-track"><span class="peace-knob"></span></span>
           <b id="peaceState">{{ "On" if lg_peace else "Off" }}</b></label>
@@ -46,7 +45,6 @@
     <div class="seg adm-tabs" role="tablist">
       {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="users" aria-selected="true">Users <span class="adm-badge" id="pendingBadge" hidden></span></button>{% endif %}
       {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="roles" aria-selected="false">Roles &amp; permissions</button>{% endif %}
-      {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="locks" aria-selected="false">Locked sign-ins <span class="adm-badge" id="locksBadge" hidden></span></button>{% endif %}
       {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="signup-conflicts" aria-selected="false">Sign-up conflicts <span class="adm-badge" id="scBadge" hidden></span></button>{% endif %}
     </div>
     <div class="st-banner" id="banner" role="status" hidden></div>
@@ -93,50 +91,6 @@
       </div>
     </section>
 
-    <section class="st-card adm-pane" id="pane-locks" hidden>
-      <h2>Locked sign-ins</h2>
-      <p class="muted" id="locksRule"></p>
-      <div class="table-wrap"><table class="hosts adm-table keep-last" id="locksTable"><thead><tr>
-        <th>What is locked</th><th>Address</th><th>Account</th><th>Failed tries</th><th>Unlocks by itself in</th><th></th></tr></thead><tbody></tbody></table></div>
-      {% if "audit" in lg_perms %}
-      <div id="tried" hidden>
-        <h2>Tried names</h2>
-        <p class="muted">What an attack typed as names, as Suspicious on the Audit portal lists it. Each list goes after 30 days; remove one at once when a name could be a password.</p>
-        <div class="table-wrap"><table class="hosts adm-table keep-last" id="triedTable"><thead><tr>
-          <th>Address</th><th>Last try (UTC)</th><th>Names</th><th></th></tr></thead><tbody></tbody></table></div>
-      </div>
-      <div id="decoys">
-        <h2>Decoy names</h2>
-        <p class="muted">Sign-in names that belong to nobody. One try at such a name is a sign of an attack: it stands under Suspicious and rings the bell. Never use one a colleague could type by mistake. A common name such as admin also catches every passing scanner.</p>
-        <div class="table-wrap"><table class="hosts adm-table keep-last" id="decoyTable"><thead><tr>
-          <th>Name</th><th>Tries since the start</th><th>Last try (UTC)</th><th></th></tr></thead><tbody></tbody></table></div>
-        <div class="st-row st-tools">
-          <input class="search adm-newrole" id="newDecoy" aria-label="New decoy name" placeholder="New decoy name" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false">
-          <button class="pill-btn" id="addDecoy" type="button">Add decoy</button>
-        </div>
-        <p class="muted" id="decoyNote" role="status" hidden></p>
-      </div>
-      {% if "settings" in lg_perms %}
-      <div id="visLocks">
-        <h2>Locked visitors</h2>
-        <p class="muted">Who behaved like a scanner and stands on the list of locks (Audit portal, Visitors, shows everybody remembered). The website is closed to them only if the server's administrator set up the lock on the server. <span id="visLockCount"></span></p>
-        <div class="table-wrap"><table class="hosts adm-table keep-last" id="visLockTable"><thead><tr>
-          <th>Address</th><th>Why</th><th>Locked until</th><th>Last sign</th><th></th></tr></thead><tbody></tbody></table></div>
-        <h2>Exceptions: these may scan</h2>
-        <p class="muted">Never locked: addresses and ranges you add here, and scanners of Shadowserver without being added.</p>
-        <div class="table-wrap"><table class="hosts adm-table keep-last" id="excTable"><thead><tr>
-          <th>Address or range</th><th>Who is it</th><th>Added</th><th></th></tr></thead><tbody></tbody></table></div>
-        <div class="st-row st-tools">
-          <input class="search adm-newrole" id="newException" aria-label="Address or range that may scan" placeholder="Address or range" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false">
-          <input class="search adm-newrole" id="newExceptionNote" aria-label="Who is it" placeholder="Who is it" maxlength="80" autocomplete="off">
-          <button class="pill-btn" id="addException" type="button">Add exception</button>
-        </div>
-        <p class="muted" id="visLockNote" role="status" hidden></p>
-      </div>
-      {% endif %}
-      {% endif %}
-    </section>
-
     {# Sign-up conflicts: sign-ups that made no account, a name or e-mail address already in use (signup_conflicts_admin.py,
        signup-conflicts-admin.js; the user 2026-11-29). Its own tab since 2026-12-08 (the user: "a tab of its own"); the
        bell links here: /admin#signup-conflicts opens this tab. Only with 'users', as its tab (the server checks too) #}
@@ -161,8 +115,6 @@
   <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/peace.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/admin-decoys.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/admin-visitors.js') }}"></script>
   <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
   <script src="{{ url_for('static', filename='js/invites-admin.js') }}"></script>
   <script src="{{ url_for('static', filename='js/signup-conflicts-admin.js') }}"></script>

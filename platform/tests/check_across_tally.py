@@ -320,7 +320,7 @@ ROWS_ = ["Accessible HTTP", "16", "+", "Accessible SSH", "16", "2 reports", "16"
 BY_ = ["By report", "Overlapping", "A device can be in several reports, so these do not add up.", "Services reports 2", "Accessible HTTP: 20 of 20 · Accessible SSH: 16 of 20"]
 EVERY_ = [EVERY, "the same devices in the services reports, with the CVEs, issues and infections on them · counts and codes only", "CVEs and issues", "none",
           "No CVE or other issue on these hosts in the services reports of the report day.", "none", "None of these hosts is in the services reports of the report day.",
-          "On the report day (2026-12-20). A pattern value is shown only when 5 or more hosts share it; hosts are counted, never shown."]
+          "On the report day (2026-12-20). A pattern value is shown only when 5 or more hosts share it on the whole report day; the numbers here count this selection. Hosts are counted, never shown."]
 COMBO_FOOT = "Each row is one exact pattern: the reports a device was seen in and, for each, everything it carried there. Devices counted, never shown."
 OLD_FOOT = COMBO_FOOT + " 9 more devices are in one of this name's own reports and in other reports: counted in the groups above."
 SETS_SUB, SETS_FOOT = "2 exact sets of two or more reports · devices counted, never shown", "Each row is one exact set of reports, on the report day; each device is in one row."
@@ -374,6 +374,9 @@ console.log(JSON.stringify(out));"""
     ok("an infection: Code and Move to notes on each infection and issue of the other categories, as before", drew.get(ONE_OWN, {}).get("all", {}).get(EVERY) == [2, 2], drew.get(ONE_OWN, drew))
     ok("... its 2 devices are one group of four reports, 2 beside each", sorted(drew.get(ONE_OWN, {}).get("first", []))
        == ["Accessible HTTP2", "Accessible SSH2", "Accessible SSL2", "Sinkhole DNS2"], drew.get(ONE_OWN, drew))
+
+ok("an analyst code's page says the same of its services values: 5 or more hosts on the whole report day, the numbers of this selection",
+   "A value is shown only when 5 or more hosts share it on the whole report day; the numbers here count this selection." in H.page_src("acode.js"))
 
 print("8b. Every row of Reports seeing the same devices has a code of its own, and the code finds the row's number")
 if H.NODE:

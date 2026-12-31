@@ -1,14 +1,19 @@
 #!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""New code keeps out what SonarCloud found in ours in December 2026 (2026-12-21), where a plain reading of the text is
+r"""New code keeps out what SonarCloud found in ours in December 2026 (2026-12-21), where a plain reading of the text is
 certain. Ruff, Bandit and ShellCheck stay as they are; this adds only what none of them reports:
 
   shell    a test in [ ... ] that can be [[ ... ]]; "curl -L" without --proto-redir (a redirect may leave https)
-  Python   check_hostname = False; list(x)[0] for next(iter(x))
+  Python   check_hostname = False; list(x)[0] for next(iter(x)); a function or class that takes the name of an earlier one in
+           the same class, module or function (the first is then gone, and ruff is silent when something used it in between);
+           a function that gives the same words back at every way out
+  Python and pages   \s+(.*) in a pattern: both take the same blanks, and a long row of them takes very long
   pages    parseInt, parseFloat, isNaN, isFinite without "Number."; "| 0" and "~~" for Math.trunc; .sort() without a
            compare function; autofocus
   all      characters that turn the reading direction round (text that does not read as it runs)
+  hidden   characters that show nothing in an editor or a diff, where code can be hidden: in every file but pictures, fonts
+           and packed ones, the libraries we carry and the file names too. One U+FEFF right behind a quote stays: a CSV file for Excel begins with it
 
 ALLOWED holds what was there and stays, by kind, with the reason: a number may only go down. More than that fails and
 the lines are printed; the new one is among them. Fewer is no failure (a part of the tree has fewer too) but leaves room
@@ -17,9 +22,11 @@ number test on a variable stays [ ... ]: inside [[ ]] its text would be worked o
 command. Text that only holds a test (heredocs, sh -c '...') and scripts that are not bash are not looked at. Each kind
 is tried first on planted lines, bad and good.
 Reads the source only. Run: tests/check_code_smells.py   (its own #! line: compiled files kept away from the code)"""
+import ast
 import os
 import re
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -31,6 +38,9 @@ TEXT = (".py", ".sh", ".js", ".html", ".css", ".md", ".yml", ".yaml", ".json", "
 ALLOWED = {
     "check_hostname = False": (4, "two tools that only look at a certificate or at this computer, two test helpers on this "
                                   "computer"),
+    "a name defined twice": (2, "two tests on purpose: check_across_lift.py keeps a second fixture behind its end, test_demo.py puts "
+                                "its own leaks() around the first"),
+    "\\s+(.*) in a pattern": (2, "check_fix_b01.py keeps the patterns before 2026-12-22, to compare with"),
     ".sort() without a compare function": (1, "dates written year first, the last one is the latest day"),
 }
 passed = failed = 0
@@ -314,11 +324,91 @@ CURL = re.compile(r"^(?!\s*#)[^\n]*?\b(curl)\b(?=[^|;&\n]*\s(?:-[A-Za-z0-9]*L|--
 # --------------------------------------------------------------------------------------------------- Python and pages
 PYTHON = (("check_hostname = False", re.compile(r"^[ \t]*[\w.]+\.check_hostname\s*=\s*False\b", re.M)),
           ("list(x)[0]", re.compile(r"\blist\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)\[0\]")))
+DEFINES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def twice(text):
+    """Where a function or class takes the name of an earlier one of the same body. Not a property's own setter or deleter
+    (@x.setter above x), not "_"."""
+    starts = [0]
+    for ln in text.split("\n"):
+        starts.append(starts[-1] + len(ln) + 1)
+    for body in (n.body for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.Module, *DEFINES))):
+        names = set()
+        for n in (n for n in body if isinstance(n, DEFINES) and n.name != "_"):
+            again = any(isinstance(d, ast.Attribute) and isinstance(d.value, ast.Name) and d.value.id == n.name for d in n.decorator_list)
+            if n.name in names and not again:
+                yield starts[n.lineno - 1]
+            names.add(n.name)
+
+
+FIXED = (ast.UnaryOp, ast.BinOp, ast.BoolOp, ast.Compare, ast.Name, ast.Constant, ast.operator, ast.unaryop, ast.boolop, ast.cmpop, ast.expr_context)
+
+
+def one_answer(text):
+    """Where a function has several "return", each with the same constant or the same sum of plain names ("not a", "a + 1"), and no other way out: the
+    answer does not depend on the way. Left alone: None, and what the way can have filled or changed (a name by itself, a call, a field, an item)."""
+    def own(n):                                    # its own statements, not those of a function inside it
+        for x in ast.iter_child_nodes(n):
+            if not isinstance(x, (*DEFINES, ast.Lambda)):
+                yield x
+                yield from own(x)
+    starts = [0]
+    for ln in text.split("\n"):
+        starts.append(starts[-1] + len(ln) + 1)
+    for f in (n for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        inside = list(own(f))
+        back = [n.value for n in inside if isinstance(n, ast.Return)]
+        if len(back) > 1 and isinstance(f.body[-1], ast.Return) and None not in back and len({ast.dump(v) for v in back}) == 1 \
+                and all(isinstance(x, FIXED) for x in ast.walk(back[0])) and not isinstance(back[0], ast.Name) and ast.dump(back[0]) != "Constant(value=None)" \
+                and not any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in inside):
+            yield starts[f.lineno - 1]
+
+
+BLANKS = re.compile(r"\\s\+\(\.[*+]\)")
+
+
 SCRIPT = (("parseInt and the like without Number.", re.compile(r"(?<![\w.$])(?:parseInt|parseFloat|isNaN|isFinite)\(")),
           ("| 0 or ~~", re.compile(r"(?<!\|)\|\s*0(?![\w.])|~~")),
           (".sort() without a compare function", re.compile(r"\.sort\(\s*\)")))
 FOCUS = re.compile(r"<[^<>]*\sautofocus(?=[\s>=])")
 TURN = re.compile("[\u202a-\u202e\u2066-\u2069]")
+# zero width, those that turn the reading direction, fillers, variation selectors (U+FE00 to FE0F, U+E0100 to E01EF), tags, private use
+HIDDEN = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164"
+                    "\ue000-\uf8ff\ufe00-\ufe0f\uffa0\ufff0-\ufffc\U0001d173-\U0001d17a\U000e0000-\U000e0fff\U000f0000-\U0010ffff]"
+                    "|(?<![\"'`])\ufeff|\ufeff(?=\ufeff)")
+HIDDEN_SKIP = SKIP_DIRS - {"vendor", "security_testing", "overrides", "data"}
+NO_TEXT = (".png", ".jpg", ".webp", ".ico", ".woff2", ".pdf", ".gz", ".tgz", ".zip", ".mmdb")
+
+
+def hidden(text):
+    """[(line, the character's number)]"""
+    return [(text.count("\n", 0, m.start()) + 1, f"U+{ord(m.group()):04X}") for m in HIDDEN.finditer(text)]
+
+
+def hidden_files(root):
+    """(how many files were read, where something is hidden, what could not be read)"""
+    seen, found, unread = 0, [], []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x not in HIDDEN_SKIP)
+        if os.path.basename(d) == "data" and os.path.basename(os.path.dirname(d)) != "static":      # a server's own data, but for the one list we carry
+            dirs[:], files = [], [f for f in files if f == "report_feed.json"]
+        for f in [*dirs, *sorted(files)]:
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
+            if hidden(f):
+                found.append(f"the name of {ascii(rel)}")
+            if f in dirs or os.path.islink(os.path.join(d, f)) or f.endswith(NO_TEXT) or f == ".env":      # .env: a server's own
+                continue
+            try:
+                with open(os.path.join(d, f), encoding="utf-8") as fh:
+                    got = hidden(fh.read())
+            except (OSError, ValueError) as ex:
+                unread.append(f"{rel}: {ex}")
+                continue
+            seen += 1
+            if got:
+                found.append(f"{rel}:{got[0][0]} {got[0][1]}" + (f" and {len(got) - 1} more" if len(got) > 1 else ""))
+    return seen, found, unread
 
 
 def blank(m):                                      # the same length and line breaks, nothing else
@@ -338,7 +428,8 @@ def smells(name, text):
     if name.endswith(".sh"):
         out += shell(text)
     elif name.endswith(".py"):
-        out += [(k, m.start()) for k, rx in PYTHON for m in rx.finditer(text)]
+        out += [(k, m.start()) for k, rx in (*PYTHON, ("\\s+(.*) in a pattern", BLANKS)) for m in rx.finditer(text)] + [("a name defined twice", at) for at in twice(text)]
+        out += [("the same answer at every way out", at) for at in one_answer(text)]
     elif name.endswith((".js", ".html")) and not name.endswith(".min.js"):
         code = text
         if name.endswith(".html"):                 # its own scripts only
@@ -348,6 +439,7 @@ def smells(name, text):
             for a, b in keep:
                 code += re.sub(r"[^\n]", " ", text[end:a]) + text[a:b]
                 end = b
+        out += [("\\s+(.*) in a pattern", m.start()) for m in BLANKS.finditer(code)]
         code = script(code)
         out += [(k, m.start()) for k, rx in SCRIPT for m in rx.finditer(code)]
     return [(k, text.count("\n", 0, at) + 1) for k, at in out]
@@ -375,6 +467,12 @@ BAD = (
     ("x.sh", B + 'curl -fsSL "https://example.org/x" \\\n  -o x\n', "curl -L without --proto-redir"),
     ("x.py", "ctx.check_hostname = " + "False\n", "check_hostname = False"),
     ("x.py", "a = list" + "(d.values())[0]\n", "list(x)[0]"),
+    ("x.py", "class A:\n    def told(self, a):\n        return self.told(a)\n\n    def told(self, a, b):\n        return a\n", "a name defined twice"),
+    ("x.py", "def a():\n    return 1\n\n\nb = a()\n\n\nclass a:\n    pass\n", "a name defined twice"),
+    ("x.py", "def install(app):\n    def one():\n        return 1\n    app.add(one)\n\n    def one():\n        return 2\n", "a name defined twice"),
+    ("x.py", "def a(b):\n    if b:\n        c(b)\n        return not b\n    d(b)\n    return not b\n", "the same answer at every way out"),
+    ("x.py", "a = re.compile(r'-\\s" + "+(.*)$')\n", "\\s+(.*) in a pattern"),
+    ("x.js", "var a = b.match(/-\\s" + "+(.*)$/);\n", "\\s+(.*) in a pattern"),
     ("x.js", 'var a = parseInt("1", 10);\n', "parseInt and the like without Number."),
     ("x.html", '<p>\n<script nonce="n">var a = isNaN(b);</script>\n', "parseInt and the like without Number."),
     ("x.html", '<p>\n<SCRIPT>var a = isNaN(b);</SCRIPT >\n', "parseInt and the like without Number."),
@@ -391,6 +489,10 @@ GOOD = (
     ("x.sh", "#!/bin/sh\n[ \"$a\" = yes ]\n"),
     ("x.sh", B + "curl --proto '=https' --proto-redir '=https' -fsSL https://example.org/x\ncurl -sf https://example.org/L\n"),
     ("x.py", "ctx.check_hostname = True\na = shortlist(b)[0]\nc = next(iter(d))\n"),
+    ("x.py", "class A:\n    @property\n    def a(self):\n        return 1\n\n    @a.setter\n    def a(self, v):\n        pass\n\n\nclass B:\n    def a(self):\n        pass\n"),
+    ("x.py", "def a(b):\n    def c():\n        return 1\n    if b:\n        return 1\n    return c\n\n\ndef d(b):\n    if b:\n        return 1\n    b()\n"),
+    ("x.py", "def a(b):\n    out = []\n    if b:\n        return out\n    out.append(1)\n    return out\n\n\ndef d(b):\n    if b:\n        return None\n    b()\n    return None\n"),
+    ("x.py", "a = re.compile(r'-\\s+(\\S.*)?$')\n"),
     ("x.js", 'var a = Number.parseInt("1", 10) || 0; // isNaN(a)\nvar t = "parseInt(x)", m = b.isNaN(1), n = a || 0.5;\n'),
     ("x.js", "a.sort(function (x, y) { return x - y; }); a.sort(byName); /* c.sort() */\n"),
     ("x.html", '<p data-autofocus="1">autofocus isNaN(x)</p>\n'),
@@ -416,6 +518,23 @@ def main():
     ok("one place fewer than allowed is noted, with its kind and both numbers; as many as allowed is not",
        fewer({**full, kind: ["x"] * (most - 1)}) == [(kind, most - 1, most)] and fewer(full) == [], fewer(full))
 
+    print("Characters that show nothing")
+    with tempfile.TemporaryDirectory() as t:
+        plants = {"a/vendor/lib.min.js": "eval(d(`" + "".join(chr(0xE0100 + b) for b in b"made up") + "`))\n", "b.py": "a = \"x\u200by\"\n", "c.svg": "<svg>\ufe0f</svg>\n",
+                  "static/data/d.json": "{\"a\": \"\ufeff\ufeff\"}\n", "e\u3164.md": "a name\n", "f.sh": "\ufeffecho\n", "g": "a\u2060b\n", ".h.ignore": "a\u2800\n", "p/data/report_feed.json": "[\"\ufffc\"]\n",
+                  "h/vendor/i.js": "a\u202eb\n", "j\u2066.md": "a name\n",
+                  "good.py": "a = \"\ufeff\" + text  # \u00e9 \u2192 \u2026\n", "data/own.txt": "a\u200bb\n", "good.md": "a\u00a0b\n"}
+        for name, text in plants.items():
+            os.makedirs(os.path.dirname(os.path.join(t, name)), exist_ok=True)
+            with open(os.path.join(t, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        n, got, _unread = hidden_files(t)
+        ok("planted: each is found, in a library, a picture drawn in text, a list, a script, a file of any other ending and a name; one mark for Excel, letters and a server's own data are left alone",
+           n == 13 and sorted(got) == sorted(["a/vendor/lib.min.js:1 U+E016D and 6 more", "b.py:1 U+200B", "c.svg:1 U+FE0F", "static/data/d.json:1 U+FEFF and 1 more",
+                                             "the name of 'e\\u3164.md'", "f.sh:1 U+FEFF", "g:1 U+2060", ".h.ignore:1 U+2800", "p/data/report_feed.json:1 U+FFFC", "h/vendor/i.js:1 U+202E", "the name of 'j\\u2066.md'"]), [n, got])
+    n, got, unread = hidden_files(REPO)
+    ok(f"{n} files read, the libraries we carry among them: nothing is hidden in one or in a name", n > 500 and not got, got[:10])
+    ok("every one was read", not unread, unread[:5])
     print("The code")
     found, seen, unread = {}, {}, []
     for d, dirs, files in os.walk(REPO):
@@ -428,7 +547,7 @@ def main():
             try:
                 with open(p, encoding="utf-8") as fh:
                     got = smells(f, fh.read())
-            except (OSError, ValueError) as ex:    # ValueError: also a file that is no UTF-8
+            except (OSError, ValueError, SyntaxError) as ex:    # ValueError: also a file that is no UTF-8
                 unread.append(f"{rel}: {ex}")
                 continue
             ext = f.rsplit(".", 1)[-1]

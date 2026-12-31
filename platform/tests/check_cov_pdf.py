@@ -179,7 +179,7 @@ spec2 = dict(SPEC, columns=[["ip", "IP address"], ["_explained", "What it is"]],
              platform_label="Publicly accessible services", hours=None)
 pdf2, txt2 = drawn(lambda: RP.build(spec2))
 ok("with a CSV: the complete list is in the CSV, named, with what each infection is", pdf2[:4] == b"%PDF"
-   and "is in the CSV file delivered with this report, figure.csv" in txt2 and "plus what each infection / issue is" in txt2 and "1 entry" in txt2)
+   and "is in the CSV file delivered with this report, figure.csv" in txt2 and "plus what each infection / category is" in txt2 and "1 entry" in txt2)
 spec3 = dict(SPEC, columns=[["ip", "IP address"], ["_explained", "What it is"]], total=1, rows=SPEC["rows"][:1], enrichment={}, geo=None)
 pdf3, txt3 = drawn(lambda: RP.build(spec3))
 ok("…without one: the last column gives what each is", "The last column gives what each infection / category is" in txt3)
@@ -525,6 +525,26 @@ ok("vendor and product of one name: once", "(Example Gateway)" in flat[0] and "E
 TWO = {**ATTACK, "source": "s", "mapped_with": "16.1", "licence": "Licence."}
 ok("a mapping older than the names shown says so; the same version is said once", "Mapped with ATT&CK v16.1; the names are those of v18.1." in " ".join(
     RP.attack_groups([("x", {"attack": TWO})])[2]) and "names are those" not in " ".join(RP.attack_groups([("x", {"attack": {**TWO, "mapped_with": "18.1"}})])[2]))
+CVE_ATT = {**ATTACK, "source": "s", "mapped_with": "16.1", "licence": "Licence.", "techniques": [dict(ATTACK["techniques"][1], kind="how attackers exploit it")]}
+said = [drawn(lambda s=s: RP.build(dict(SPEC, enrichment_title="Issues explained", enrichment={"CVE-2099-0001": {**ENR["CVE-2099-0001"], "attack": CVE_ATT}}, columns=[["ip", "IP address"], ["_explained", "What it is"]], **s)))[1]
+        for s in ({}, {"csv_name": "figure.csv"})]
+ok("a services report's list is of issues, in its words with the CSV and without it, and at its techniques (L115a)", "The last column gives what each issue is" in said[0]
+   and "plus what each issue is" in said[1] and all("with the issues explained above" in s and "infection / " not in s for s in said),
+   [s[max(0, s.find("The complete list")):][:300] for s in said])
+said = drawn(lambda: CP.build(combo_d(section="services", explained=[("CVE-2099-0001", {**ENR["CVE-2099-0001"], "attack": CVE_ATT})], notes=[]), CMETA))[1]
+ok("the combination report's card: the technique with its role after a colon, the mapping's age as in the analysis report (L115b, point 18)",
+   "T1190 Exploit Public-Facing Application: how attackers exploit it" in " ".join(said.split()) and "the names are those of v18.1." in " ".join(said.split()))
+said = {sec: drawn(lambda sec=sec: CP.build(combo_d(section=sec, parts=[("Sinkhole Events", [])]), CMETA))[1] for sec in ("infections", "services")}
+ok("a report with the name only says no more than that; what the devices are is headed by the fields it is made of (points 3 and 5)",
+   all("the name only" in s and "no other indicator" not in s for s in said.values()) and "per vendor, type or model, as" in said["infections"]
+   and "per vendor, product or version, as" in said["services"], {k: s[max(0, s.find("What the devices are")):][:120] for k, s in said.items()})
+heads = open(CP.__file__.replace("combo_pdf", "combos"), encoding="utf-8").read()
+ok("...and so is the same table of the analysts' report", '"Vendor, type or model" if section == "infections" else "Vendor, product or version"' in heads)
+said = [drawn(lambda g=g: RP.build(dict(SPEC, enrichment={}, glossary=g)))[1] for g in ([("No link", "x", "")], [])]
+ok("no report with a page: References still says which has none (L119); with no report at all, no empty heading", "References No page is known for: No link." in said[0]
+   and "The sources behind" not in said[0] and "No page is known" not in said[1], said[0][-200:])
+noted = {**base_d(False), "reports": [{"label": "Made Up Thing", "value": "Made Up Thing", "report": "scan_made_up_thing", "hosts": 1, "count": 1}]}
+ok("...the Executive report too", "No page is known for: Made Up Thing." in " ".join(drawn(lambda: EXP.build(noted, {}, m2))[1].split()))
 RP.MAX_ROWS = 3
 txt = drawn(lambda: RP.build(SPEC))[1]
 RP.MAX_ROWS = real_max

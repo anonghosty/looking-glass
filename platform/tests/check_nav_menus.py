@@ -52,25 +52,27 @@ from jinja2 import Environment, FileSystemLoader  # noqa: E402
 import auth  # noqa: E402
 import external_access  # noqa: E402
 import finding_rules  # noqa: E402
+import template_names  # noqa: E402
 
 env = Environment(loader=FileSystemLoader(os.path.join(HERE, "templates")))
 env.globals.update(url_for=lambda *a, **k: "/static/" + str(k.get("filename", "")),
                    lg_findings_team=lambda perms: finding_rules.is_team(lambda p: p in (perms or ())),
                    lg_external=external_access.is_external)
+template_names.fill(env)      # the others, Flask's own too
 ROLES = {k: sorted(v) for k, v in auth.DEFAULT_ROLES.items()}
 
-# what the flat header offered (nav_here elsewhere), measured on the code before the menus (2026-12-08, live)
+# what the flat header offered (nav_here elsewhere), measured on the code before the menus (2026-12-08, live), LG Activity and Incident assessment (2026-12-29)
 BEFORE = {
-    ("admin", False): ["/", "/account", "/admin", "/advisory", "/audit", "/combinations", "/definitions", "/findings", "/intelligence",
+    ("admin", False): ["/", "/account", "/activity", "/admin", "/advisory", "/audit", "/combinations", "/definitions", "/findings", "/incident", "/intelligence",
                        "/management", "/network-communications", "/publicly-accessible-services", "/settings", "/unusual"],
-    ("admin", True): ["/", "/account", "/admin", "/advisory", "/audit", "/combinations", "/management", "/settings"],
+    ("admin", True): ["/", "/account", "/activity", "/admin", "/advisory", "/audit", "/combinations", "/incident", "/management", "/settings"],
     ("advisor", False): ["/", "/account", "/advisory", "/findings"],
     ("advisor", True): ["/", "/account", "/advisory"],
     ("analyst", False): ["/", "/account", "/combinations", "/findings", "/intelligence", "/network-communications",
                          "/publicly-accessible-services", "/unusual"],
     ("analyst", True): ["/", "/account", "/combinations"],
-    ("auditor", False): ["/", "/account", "/audit"],
-    ("auditor", True): ["/", "/account", "/audit"],
+    ("auditor", False): ["/", "/account", "/activity", "/audit"],
+    ("auditor", True): ["/", "/account", "/activity", "/audit"],
     ("external", False): ["/", "/account", "/intelligence", "/network-communications", "/publicly-accessible-services"],
     ("external", True): ["/", "/account"],
     ("management", False): ["/", "/account", "/findings", "/management"],
@@ -103,9 +105,9 @@ for (role, peace), was in sorted(BEFORE.items()):
 print("2. The groups")
 src = read("templates", "_page_nav.html")
 GROUPS = {"monitor": ["/network-communications", "/publicly-accessible-services", "/intelligence", "/unusual"],
-          "reports": ["/advisory", "/management"], "settings": ["/settings", "/security", "/admin", "/audit"]}
+          "reports": ["/advisory", "/management"], "settings": ["/settings", "/security", "/admin", "/activity", "/incident", "/audit"]}
 # n8b: the gear holds the administration pages, each for the roles with its permission (and nothing else)
-GEAR_PERM = {"/settings": "settings", "/security": "settings", "/admin": "users", "/audit": "audit"}
+GEAR_PERM = {"/settings": "settings", "/security": "settings", "/admin": "users", "/activity": "audit", "/incident": "settings", "/audit": "audit"}
 for role in ROLES:
     html = nav(role)
     for g, pages in GROUPS.items():
@@ -118,7 +120,7 @@ for role in ROLES:
             ok(f"{role}: {g} with {len(have)} page{'s' if len(have) != 1 else ''} is no menu", not m)
     ok(f"{role}: Log out comes last", html.rstrip().endswith("</form>") and html.count('action="/logout"') == 1)
     for peace in (False, True):
-        for here in ("x", "settings", "security", "admin", "audit"):
+        for here in ("x", "settings", "security", "admin", "activity", "incident", "audit"):
             h = nav(role, peace, here=here)
             want = [p for p in GROUPS["settings"] if GEAR_PERM[p] in ROLES[role] and p != f"/{here}"]
             m = re.search(r'<details class="nav-menu nav-menu-settings">(.*?)</details>', h, re.S)
@@ -131,14 +133,14 @@ for role in ROLES:
                "and no other header button repeats them", good, (want, dests(m.group(1)) if m else None, outside))
 admin = nav("admin")
 pos = {p: admin.find(f'href="{p}"') for p in ("/", "/network-communications", "/definitions", "/advisory", "/combinations",
-                                                 "/findings", "/account", "/settings", "/security", "/admin", "/audit")}
-ok("admin: Today, Monitor, Research, Reports, Investigate, Findings, Your account, then the gear: Settings, Security, Admin, Audit portal (n8d)",
+                                                 "/findings", "/account", "/settings", "/security", "/admin", "/activity", "/incident", "/audit")}
+ok("admin: Today, Monitor, Research, Reports, Investigate, Findings, Your account, then the gear: Settings, Security, Admin, LG Activity, Incident assessment, Audit portal (n8d)",
    all(v >= 0 for v in pos.values()) and list(pos.values()) == sorted(pos.values()), pos)
 # n8d (the user, 2026-12-08): "combo and findings should come after reports and research should come before reports",
 # for every role, with and without Peace of mind, on every page the header is drawn on: the pages each role has keep
 # this order (Overview, the activity menu, Research, Reports, Combinations, Findings, then Your account and the gear)
 ORDER = ["/", "/network-communications", "/publicly-accessible-services", "/intelligence", "/unusual", "/definitions",
-         "/advisory", "/management", "/combinations", "/findings", "/account", "/settings", "/security", "/admin", "/audit"]
+         "/advisory", "/management", "/combinations", "/findings", "/account", "/settings", "/security", "/admin", "/activity", "/incident", "/audit"]
 for role in ROLES:
     for peace in (False, True):
         for here in ("x", "findings", "combinations", "definitions", "advisory", "settings"):
@@ -147,7 +149,7 @@ for role in ROLES:
                got == sorted(got, key=ORDER.index), got)
 ok("no header button of its own for Security or the Audit portal (only in the gear)",
    not re.search(r'\("(security|audit)", "(Security|Audit portal)", "(Security|Audit portal)", \["(security|audit)"\]\)', src)
-   and '["settings", "security", "admin", "audit"]' in src)
+   and '["settings", "security", "admin", "activity", "incident", "audit"]' in src)
 ok("the gear menu's button is the gear, whichever page is first in it",
    '_gear if gkey == "settings" else _in[0][5]' in src and nav("admin", here="settings").count(src.split('{%- set _gear = "')[1].split('"')[0]) >= 1)
 ok("admin: Research is the Definitions page's button, named Research", 'href="/definitions"' in admin
@@ -155,18 +157,18 @@ ok("admin: Research is the Definitions page's button, named Research", 'href="/d
 ok("the menus are <details> with a named button (aria-label) and the group's tooltip",
    '<details class="nav-menu nav-menu-{{ gkey }}"><summary class="demo-btn nav-ic nav-menu-btn" title="{{ gtip }}" aria-label="{{ gname }}">' in src)
 for here, href in (("settings", "/settings"), ("security", "/security"), ("admin", "/admin"), ("findings", "/findings"),
-                   ("map", "/network-communications"), ("audit", "/audit"), ("account", "/account")):
+                   ("map", "/network-communications"), ("audit", "/audit"), ("activity", "/activity"), ("incident", "/incident"), ("account", "/account")):
     h = nav("admin", here=here)
     ok(f"admin on {here}: that page is not offered, the rest are", href not in dests(h)
        and set(dests(h)) == (set(BEFORE[("admin", False)]) | {"/security"}) - {href}, sorted(dests(h)))
 h = nav("admin", here="settings")
-ok("admin on Settings: the gear holds Security, Admin and the Audit portal", "nav-menu-settings" in h
-   and dests(re.search(r'<details class="nav-menu nav-menu-settings">(.*?)</details>', h, re.S).group(1)) == ["/security", "/admin", "/audit"])
+ok("admin on Settings: the gear holds Security, Admin, LG Activity, Incident assessment and the Audit portal", "nav-menu-settings" in h
+   and dests(re.search(r'<details class="nav-menu nav-menu-settings">(.*?)</details>', h, re.S).group(1)) == ["/security", "/admin", "/activity", "/incident", "/audit"])
 h = nav("auditor")
-ok("auditor: the Audit portal alone, its plain button (no gear menu)", "nav-menu-settings" not in h
-   and re.search(r'<a class="demo-btn nav-ic" href="/audit"', h))
+ok("auditor: LG Activity and the Audit portal, in the gear menu",
+   dests(re.search(r'<details class="nav-menu nav-menu-settings">(.*?)</details>', h, re.S).group(1)) == ["/activity", "/audit"])
 for role in ROLES:
-    ok(f"{role} on the Overview: no page button", "nav-ic" not in nav(role, here="overview") and "nav-menu" not in nav(role, here="overview"))
+    ok(f"{role} on the Overview: no page button (the Glossary's is none)", "nav-ic" not in nav(role, here="overview").replace('class="demo-btn nav-ic" id="btnGlossary"', "") and "nav-menu" not in nav(role, here="overview"))
 
 print("3. Pages that guard unsaved changes: data-go buttons only")
 g = nav("admin", go=True)
@@ -226,7 +228,7 @@ ok("app.css: the menu list is above the page, the Settings menu keeps its place 
 nt = read("static", "js", "notifications.js")
 ok("the bell still goes before Settings when Settings is a menu", "details.nav-menu-settings" in nt)
 
-print("6. The two platforms' gear (n8c): Settings, Security, Admin, the Audit portal, as on the other pages")
+print("6. The two platforms' gear (n8c): Settings, Security, Admin, LG Activity, Incident assessment, the Audit portal, as on the other pages")
 
 
 def gear(role, hidden):
@@ -237,7 +239,7 @@ for role in ROLES:
     for hidden in (False, True):
         h = gear(role, hidden)
         perms = ROLES[role]
-        want = ["/settings"] * ("settings" in perms) + [p for p in ("/security", "/admin", "/audit") if GEAR_PERM[p] in perms]
+        want = ["/settings"] * ("settings" in perms) + [p for p in ("/security", "/admin", "/activity", "/incident", "/audit") if GEAR_PERM[p] in perms]
         # in page order: each link, and the visible #btnSettings (it opens /settings?for=... from the page's script)
         got = [mm.group(1) or "/settings" for mm in re.finditer(r'href="(/[^"]*)"|<button[^>]*id="btnSettings"(?![^>]*\bhidden\b)[^>]*>', h)]
         m = re.search(r'<details class="nav-menu nav-menu-settings">(.*?)</details>', h, re.S)

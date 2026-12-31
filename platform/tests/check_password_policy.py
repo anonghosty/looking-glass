@@ -93,7 +93,7 @@ def sign_in(name, pw, secret):
     step = int(now) // 30          # the window checked above, not the clock again: a test system's clock can be stepped
     c = A.app.test_client()        # back a little (WSL), which would land the code on the window already used
     r = c.post("/login", data={"username": name, "password": pw}, headers=UA)
-    r = c.post("/login", data={"step": "mfa", "code": code(secret, step), "next": "/"}, headers=UA)
+    r = c.post("/login", data={"step": "mfa", "code": code(secret, step)}, headers=UA)
     return c, r
 
 
@@ -135,13 +135,13 @@ try:
     ok("…the platform stays closed meanwhile", r.status_code in (401, 302), str(r.status_code))
     for pw, pw2, why in ((PW_U, PW_U, "the expired password again"), ("short1!", "short1!", "a weak password"),
                          (NEW_U, NEW_U + "x", "two that differ")):
-        r = c.post("/login", data={"step": "expired", "password": pw, "password2": pw2, "next": "/"}, headers=UA)
+        r = c.post("/login", data={"step": "expired", "password": pw, "password2": pw2}, headers=UA)
         ok(f"refused: {why} (still no session)", r.status_code == 400 and not has_session(r), str(r.status_code))
     other, _ = sign_in(ADMIN, PW_A, SEC_A)          # (the admin too must change, but that is their own step)
-    r = c.post("/login", data={"step": "expired", "password": NEW_U, "password2": NEW_U, "next": "/"}, headers=UA)
+    r = c.post("/login", data={"step": "expired", "password": NEW_U, "password2": NEW_U}, headers=UA)
     ok("a good new password opens the session at once, no second sign-in", r.status_code == 302 and has_session(r)
        # through the dive after signing in (signin_welcome.py, 2026-11-19), then the page
-       and "/welcome?next=" in r.headers["Location"], f"{r.status_code} {r.headers.get('Location', '')}")
+       and r.headers["Location"].endswith("/welcome"), f"{r.status_code} {r.headers.get('Location', '')}")
     u = users.get(USER)
     ok("…stored (the old one no longer works), with the time it was set", check_password_hash(u["hash"], NEW_U) and not check_password_hash(u["hash"], PW_U)
        and abs(u.get("pw_set_at", 0) - time.time()) < 60)

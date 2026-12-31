@@ -36,7 +36,7 @@ if pipe:
 print("2. Every plain value as before (the rules the modules had until 2026-12-21)")
 is1, not0 = (lambda v: v == "1"), (lambda v: v is None or v != "0")
 BEFORE = {n: is1 for n in ("PUBLIC_DEMO", "TRUST_PROXY", "ALLOW_INSECURE_REMOTE_LOGIN", "CSP_REPORT_ONLY",
-                           "HSTS_INCLUDE_SUBDOMAINS", "HSTS_PRELOAD")}
+                           "HSTS_INCLUDE_SUBDOMAINS", "HSTS_PRELOAD", "ABUSE_LOCK", "ACTIVITY_BELL")}
 BEFORE.update({n: not0 for n in ("MFA_REQUIRED", "REGISTRATION", "DATA_ACCESS_LOG")})
 BEFORE["DBSC"] = lambda v: (v or "on").strip().lower() not in ("off", "0", "false", "no")
 BEFORE["IMAP_VERIFY_TLS"] = lambda v: ("true" if v is None else v).strip().lower() in ("1", "true", "yes", "on")

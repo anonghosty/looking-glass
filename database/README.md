@@ -152,6 +152,9 @@ real read-only IMAP login and the schedule. Exit code 1 if any check fails. No s
 - `shadowserver logs [-f] [N]`: the last `N` lines (default 40) of the newest log; `-f` follows it (Ctrl-C stops
   following, not the run).
 - `shadowserver schedule [HH:MM | off | show]`: see [section 5](#5-scheduling-the-runs).
+- `shadowserver special-copies`: the Special Reports stored under two names. `--remove` removes each second copy that is
+  the same, `--undo <time>` puts it back; for both, stop the web service first. Each copy is saved
+  before, in `quarantine/special-copies/`, until the purge day of its report: the product's own backup does not hold it.
 - `shadowserver help` · `man` · `version`: short help, the full manual, the version and project folder.
 - `shadowserver deploy [options]`: install or update everything (sudo); safe to repeat.
 
@@ -161,7 +164,6 @@ real read-only IMAP login and the schedule. Exit code 1 if any check fails. No s
 | `--schedule HH:MM` / `--unschedule` | set / remove the daily run (as `shadowserver schedule`) |
 | `--remove-container` | delete the old Docker MongoDB container and its volume (only after its data was migrated) |
 | `--uninstall-commands` | remove the global command, man page and completion (project files stay) |
-| `-h`, `--help` | show these options |
 
 ---
 
@@ -182,8 +184,7 @@ Done in 226.5s
 
 **WARNING / ERROR** lines name the file and the reason; failures are retried next run. `already in DB` on a `[LOAD]`
 line means rows the unique index rejected (normal on a reload); `bad timestamp skipped` counts unreadable `timestamp`
-values. `--quiet` keeps only summaries; `-v` adds `[SKIP]` lines. Everything also goes to
-`logs/pipeline-YYYY-MM-DD.log`.
+values. Everything also goes to `logs/pipeline-YYYY-MM-DD.log`.
 
 ---
 
@@ -234,7 +235,8 @@ All settings are in `.env` in the project folder, mode `600` (it holds the passw
 | `REPORT_API_LIST_LIMIT` | most reports in one day's list (100 to 100000); reaching it is warned about | `5000` |
 | `PLATFORM_DIR` | the platform's folder when not beside the pipeline (`../platform` or `../threatmap`); each run applies its requests, starts its checks and opens `shared/` to its account | none |
 | `MAIL_AUTH_DOMAIN` | the domain that must have signed a report | `shadowserver.org` |
-| `QUARANTINE_KEEP_DAYS` | days a quarantined e-mail keeps its files (1 to 3650, else 10); the record stays; a shorter time waits for `./confirm_request.sh` | `10` |
+| `QUARANTINE_KEEP_DAYS` | days a quarantined e-mail keeps its files (1 to 3650, else 10); a shorter time waits for `./confirm_request.sh` | `10` |
+| `QUARANTINE_RECORD_DAYS` | days its record is kept after that: `0` for good, or 90 to 3650; a number for `0`, or a smaller one, waits likewise | `0` |
 | `QUARANTINE_MAX_MB` | most MB of held e-mails' files; raise it if the bell asks for room | `20480` |
 | `EMAIL_DAYS` | default for `--days` | `7` (asked by the installer) |
 | `MONGO_HOST` / `MONGO_PORT` | MongoDB address | `127.0.0.1` / `27017` |
@@ -264,8 +266,11 @@ All settings are in `.env` in the project folder, mode `600` (it holds the passw
 the first limit passed. A refused zip leaves nothing behind; it moves to `quarantine/` with a `.reason.txt` naming the
 limit, not retried. For a genuine report, raise that limit and move the zip back into `attachments_backup/`. A zip with
 password-encrypted files, or packed other than stored or deflate, is quarantined too. No file name in a zip leads outside
-its folder. An attachment waits up to 60 days for disk, then a warning: keep its e-mail. With `REPORT_SOURCE=api`:
-`shadowserver run --days N`.
+its folder.
+
+**No room on the disk.** An e-mail whose reports find no room is read by itself once there is room, for up to 60 days,
+also when it is older than `EMAIL_DAYS`: leave it in the mailbox. After that (the bell warns), or past `EMAIL_DAYS` with
+`REPORT_SOURCE=api`: `shadowserver run --days N`.
 
 ---
 
@@ -302,7 +307,6 @@ Database `shadowserver`:
 
 ```bash
 sudo systemctl status mongod                 # service state
-sudo systemctl restart mongod                # restart
 sudo tail -f /var/log/mongodb/mongod.log     # MongoDB's own log
 mongosh -u <MONGO_USER> --authenticationDatabase admin shadowserver   # shell (asks for the password)
 ```
@@ -381,11 +385,6 @@ show at once); MongoDB's files (section 7); and, if you set a schedule, your use
 |---|---|---|
 | Load 600k rows (120 files), same data | 21.2 s | **4.9 s (4.4× faster)**, ~123,000 rows/s |
 | Re-run with nothing new | one query + one `files_` insert per file, every run | **0.0 s** |
-| A full run, `--days 8` | none | loading takes seconds; most of the few minutes is downloading report links |
-
-Why: parallel loaders, biggest files first; one query per service, and `files_` / `discovered_fields_` written in
-bulk for new entries only; CSVs streamed 2,000 rows at a time (flat memory); timestamps parsed about 4.6× faster;
-batched e-mail, parallel downloads and unzipping; each zip extracted once.
 
 | Memory | Limit |
 |---|---|
@@ -411,8 +410,6 @@ one `files_<service>` entry per file, not one more every run; a row with more va
 keeps its header columns, and non-UTF-8 bytes are replaced, each with a warning (both used to fail); interrupted loads
 finish next run (they used to count as loaded); downloads use a temporary name until complete, and nameless link files
 get a stable name from the URL; attachment names are cleaned (a `/` could write outside the folder); an unreachable mail server is logged and files on disk are still loaded.
-
-**Same limitation as before:** files that don't match the report pattern stay in `attachments_backup/` unloaded (e.g. `...-ex_tld-rhost.csv`).
 
 ---
 
@@ -445,7 +442,6 @@ get a stable name from the URL; attachment names are cleaned (a `/` could write 
 ## 12. Troubleshooting
 
 Every problem and its fix, the pipeline's included, is on one page: [Troubleshooting](../docs/TROUBLESHOOTING.md).
-For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-DD.log`.
 
 ---
 
@@ -453,7 +449,6 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
 
 - Never share or commit `.env` (it is in `.gitignore`). Scripts never put passwords on
   the command line (`deploy` uses environment variables and mode-600 temporary files), so `ps` does not show them.
-- The mailbox is never changed, moved or deleted from.
 - **Reports by API** (`REPORT_SOURCE=api`): each run lists the last `EMAIL_DAYS` days (`reports/list`, signed with the
   secret in the `HMAC2` header) and downloads new files from `dl.shadowserver.org` over HTTPS into
   `attachments_backup/`. Shadowserver publishes no checksum, so each file is checked here (safe CSV name, not empty, a
@@ -497,8 +492,9 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
 - The bell names the domains that re-sign mail From `MAIL_AUTH_DOMAIN`. A signature with a weak algorithm or key
   (rsa-sha1, or RSA under 1024 bits) is never accepted as valid, and is noted. A held-back e-mail with an
   attachment named `RELEASE`, `meta.json`, `meta.json.tmp`, `held-message.eml` or `READ_AGAIN` is never released.
-- **Quarantine keep time** (`QUARANTINE_KEEP_DAYS`): every run purges older files and keeps the record
-  (`quarantine/mail_auth/purged/`, the mail state).
+- **Quarantine keep time** (`QUARANTINE_KEEP_DAYS`): every run purges older files. The record stays
+  (`quarantine/mail_auth/purged/`, the mail state), or goes after `QUARANTINE_RECORD_DAYS`: then only the monthly count
+  stays (Audit portal, Sender check).
 - **The pipeline's own MongoDB account**, `lookingglass_pipeline`, has the role `lookingglass_pipeline_on_<MONGO_DB>`
   (read, add, change and delete rows, create and list collections and indexes) and read-only server status. It cannot
   drop or rename a collection or index, touch another database, create accounts or change the server.

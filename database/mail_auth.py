@@ -541,6 +541,9 @@ class Log:
         for name, kind in self.COLUMNS:                    # columns added after the first version
             if name not in have:
                 self.db.execute(f"ALTER TABLE mail_auth ADD COLUMN {name} {kind}")
+        # the records that are gone (forget_held): how many there were, by the month each was held; no subject, name or address
+        self.db.execute("CREATE TABLE IF NOT EXISTS mail_auth_past (month TEXT, result TEXT, action TEXT, count INTEGER, "
+                        "PRIMARY KEY (month, result, action))")
         self.db.commit()
 
     def add(self, key: str, res: dict, subject: str, files, action: str = "kept", attachments=None, quarantine: str = "",
@@ -581,10 +584,37 @@ class Log:
 
     def forget_older_than(self, days: int) -> None:
         """Results older than `days` go; the record of a quarantined message stays (the user, 2026-11-29: its files
-        are purged after QUARANTINE_KEEP_DAYS, the record of what it was is kept)."""
+        are purged after QUARANTINE_KEEP_DAYS, the record of what it was is kept), unless QUARANTINE_RECORD_DAYS ends it
+        (forget_held)."""
         cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat(timespec="seconds")
         self.db.execute("DELETE FROM mail_auth WHERE at < ? AND COALESCE(quarantine, '') = ''", (cut,))
         self.db.commit()
+
+    def forget_held(self, keep: set, cut) -> tuple:
+        """(how many records of quarantined messages went, the folder names of those that stay): held and purged before `cut`,
+        their folder not in `keep`. One whose time cannot be read stays. The counts by month are written in the same
+        transaction: a stop in between leaves both as they were."""
+        go, stay = [], set(keep)
+        for key, at, purged, result, action, name in self.db.execute(
+                "SELECT key, at, COALESCE(purged, ''), COALESCE(result, ''), COALESCE(action, ''), quarantine FROM mail_auth "
+                "WHERE COALESCE(quarantine, '') != ''").fetchall():
+            if at and name not in stay and _all_before((at, purged), cut):
+                go.append((key, (_utc(at).strftime("%Y-%m"), result, action)))
+            else:
+                stay.add(name)
+        with self.db:
+            self.db.executemany("INSERT INTO mail_auth_past VALUES (?, ?, ?, 1) ON CONFLICT (month, result, action) DO "
+                                "UPDATE SET count = count + 1", [what for _, what in go])
+            self.db.executemany("DELETE FROM mail_auth WHERE key = ?", [(k,) for k, _ in go])
+        return len(go), stay
+
+    def held_records(self) -> int:
+        """How many records of quarantined messages are kept."""
+        return self.db.execute("SELECT COUNT(*) FROM mail_auth WHERE COALESCE(quarantine, '') != ''").fetchone()[0]
+
+    def past(self) -> list:
+        """[(month, how many)] of the records of quarantined messages that are gone (forget_held)."""
+        return list(self.db.execute("SELECT month, SUM(count) FROM mail_auth_past GROUP BY month ORDER BY month"))
 
     def close(self) -> None:
         self.db.close()
@@ -989,6 +1019,78 @@ def keep_days(env=None) -> int:
     except ValueError:
         return KEEP_DAYS
     return n if 1 <= n <= 3650 else KEEP_DAYS
+
+
+RECORD_DAYS_RANGE = (90, 3650)      # not under 90: the other results are kept that long (Log.forget_older_than)
+
+
+def record_days(env=None) -> int:
+    """QUARANTINE_RECORD_DAYS: how long the record of a quarantined message is kept once its files are gone. 0, the default:
+    for good (the user, 2026-11-29). 90 to 3650; anything else is the default."""
+    v = ((env if env is not None else os.environ).get("QUARANTINE_RECORD_DAYS") or "").strip()
+    try:
+        n = int(v)
+    except ValueError:
+        return 0
+    return n if RECORD_DAYS_RANGE[0] <= n <= RECORD_DAYS_RANGE[1] else 0
+
+
+def _all_before(times, cut) -> bool:
+    """Is there a time, and is every one readable and before `cut`? None and "" are no time."""
+    try:
+        read = [_utc(str(t)) for t in times if t]
+    except ValueError:
+        return False
+    return bool(read) and max(read) < cut
+
+
+RECORD_FILES = {RELEASE_FILE, RELEASE_FILE + ".purging", "meta.json", "meta.json.tmp", READ_AGAIN}
+
+
+def _has_files(qdir: Path) -> bool:
+    """Is anything but the record itself left in this folder? One that cannot be looked through: yes."""
+    unread = []
+    left = any(set(names) - (RECORD_FILES if here == str(qdir) else set())
+               for here, _, names in os.walk(qdir, onerror=unread.append))
+    return left or bool(unread)
+
+
+def _record_ended(qdir: Path, meta: dict, cut) -> bool:
+    """May this record go? Held, purged, released and read again before `cut`, no file left, no request open."""
+    return (bool(meta.get("at")) and _all_before([meta.get(k) for k in ("at", "purged_at", "taken_at", "read_again_at")], cut)
+            and not _newer(qdir / READ_AGAIN, cut) and not _has_files(qdir))
+
+
+def forget_records(base: Path, days: int, now=None, errors=None) -> int:
+    """The record of every quarantined message whose last time is more than `days` days ago goes: its row in the mail state,
+    then its folder in purged/ or released/. 0 days: nothing goes. One still in quarantine/mail_auth/ itself, or whose record
+    cannot be read, stays. A folder that cannot be removed is tried again next run; errors gets (its name, why). Returns how
+    many rows went: that many are added to the counts by month."""
+    import shutil
+    if not days:
+        return 0
+    cut = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=days)
+    unread: list = []
+    old = [d for sub in SUBFOLDERS for d, m in _folders(base, sub, unread) if _record_ended(d, m, cut)]
+    there = [d for sub in ("", *SUBFOLDERS) for d in _places(base, sub, unread)]
+    if errors is not None:
+        errors += dict.fromkeys(unread)
+    if any(name in (*SUBFOLDERS, quarantine_root(base).name) for name, _ in unread):
+        return 0                                          # a whole folder not listed: which records are still used is not known
+    log = Log(base / ".mail_state.sqlite")
+    try:
+        gone, stay = log.forget_held({d.name for d in there if d not in old}, cut)
+    finally:
+        log.close()
+    for d in old:
+        if d.name in stay:
+            continue
+        try:
+            shutil.rmtree(d)
+        except OSError as exc:
+            if errors is not None:
+                errors.append((d.name, f"its record could not be removed: {type(exc).__name__}"))
+    return gone
 
 
 def purge_quarantine(base: Path, days: int = KEEP_DAYS, now=None, errors=None):
@@ -1420,7 +1522,7 @@ def main(argv):
         print("no mail state yet: run the pipeline first")
         return 0
     log = Log(path)
-    counts, odd = log.summary(days)
+    (counts, odd), past = log.summary(days), log.past()
     log.close()
     total = sum(counts.values())
     print(f"Sender check (log only), last {days} day(s): {total} message(s)")
@@ -1441,6 +1543,9 @@ def main(argv):
             print("What these usually mean:")
             for tip in seen:
                 print(f"  - {tip}")
+    if past:
+        print("Held e-mails whose record is gone (QUARANTINE_RECORD_DAYS), by the month they were held: "
+              + ", ".join(f"{month} {n:,}" for month, n in past))
     return 0
 
 

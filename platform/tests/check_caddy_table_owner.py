@@ -77,6 +77,7 @@ def main():
     ok("ours (port 8443): exit 0", rc == 0, out)
     rc, out = owner(listing(9443))
     ok("another port (9443): exit 1, named", rc == 1 and "port 9443, not 8443" in out, out)
+    ok("…and it may be this installation's own, from its earlier port: said too", "or this one on its earlier port" in out, out)
     rc, out = owner(listing(None))
     ok("a table of that name with no public port: exit 1", rc == 1 and "names no public port" in out, out)
     two = listing(8443, "\t\ttcp dport 9443 ct state new add @conn6 { ip6 saddr ct count over 100 } counter reject with tcp reset\n")

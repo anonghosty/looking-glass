@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+[Unit]
+Description=Looking Glass evidence feed: a copy of what happens, and the encrypted backups, to a second computer (evidence_send.py)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+# Template: deploy/service_unit.py render-unit (run by deploy/evidence_feed.sh) fills in @PROJECT@ and @BACKUP_DIR@.
+# An account of its own, lg-evidence: every other unit runs as the web service's account, and what one of those may read,
+# such as the key, the web service could read too. It runs ten minutes and starts anew, so it takes up a rotated log and new code.
+[Service]
+Type=exec
+User=lg-evidence
+Group=lg-evidence
+WorkingDirectory=@PROJECT@
+# root's file; systemd hands this unit a copy that no other account can open
+LoadCredential=key:/etc/looking-glass-evidence/key
+Environment=LANG=C.UTF-8
+# its status for the administrators' bell: readable for the web service, and kept between two runs
+RuntimeDirectory=%N
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+# compiled Python: none is read or written at all (deploy/pycache.sh LG_NO_PYCACHE). The other units have a folder that is emptied at
+# each start; this one's folders outlive a run for the status above, and compiled code that a run could leave to the next is not wanted here
+# the other units' start check, in the same closed view: a link, a second name or a module that is not the release's, or a part of the code
+# this account cannot look at, and the sender is not started (systemd does not try again). The bell reads the kind and the place in start_check.json
+ExecCondition=@PROJECT@/.venv/bin/python -I -X pycache_prefix=/dev/null/looking-glass-no-pycache @PROJECT@/deploy/verify_install.py --links-only --part platform --own-account %t/%N/start_check.json
+ExecStart=@PROJECT@/.venv/bin/python -I -X pycache_prefix=/dev/null/looking-glass-no-pycache @PROJECT@/evidence_send.py run
+Restart=always
+RestartSec=10
+# a second computer that takes nothing and says nothing: the run is ended from outside
+RuntimeMaxSec=20min
+TimeoutStopSec=20
+Nice=10
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+TemporaryFileSystem=/mnt:ro
+# the code, without the settings and the installation's records; of those only what is sent, each by its name, all read-only
+BindReadOnlyPaths=@PROJECT@
+InaccessiblePaths=-@PROJECT@/.env -@PROJECT@/data
+BindReadOnlyPaths=@PROJECT@/data/audit.log:/mnt/lg/audit.log
+BindReadOnlyPaths=-@PROJECT@/data/audit_archive:/mnt/lg/audit_archive
+BindReadOnlyPaths=-@BACKUP_DIR@:/mnt/lg/backups
+BindReadOnlyPaths=-/var/log/looking-glass-caddy:/mnt/lg/web
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# sockets: SSH to the second computer and DNS
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+AmbientCapabilities=
+InaccessiblePaths=-/run/user -/run/dbus -/var/run/dbus
+
+[Install]
+WantedBy=multi-user.target

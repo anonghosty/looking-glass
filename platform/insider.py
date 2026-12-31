@@ -51,6 +51,7 @@ import zipfile
 
 from flask import g, jsonify, request
 
+import auth
 import ip_find
 import reqjson
 import security
@@ -97,7 +98,7 @@ TRACE_PER_MINUTE = 5
 # or addresses (pasted or in a file) by one person within 24 hours put an alert in the administrators' bell (system_alerts.py). Only the time and the
 # person are kept (data/trace_watch.json), never what was traced.
 SMALL_TRACE_ITEMS = 3
-SMALL_TRACE_ALERT = max(2, int(os.environ.get("SMALL_TRACE_ALERT", "20") or 20))
+SMALL_TRACE_ALERT = _env_int("SMALL_TRACE_ALERT", 20, 2)
 WATCH_FILE = "trace_watch.json"
 TRACE_PER_DAY = 100
 TRACE_MAX_ITEMS = 1000          # lines, and addresses, a trace compares one by one (more: the exact text or file only)
@@ -692,7 +693,7 @@ def install(app, ctx):
             u = me()
             # people only: not the self-test's accounts, not the local check scripts' automation key (their downloads
             # would fill the seals and answer every trace)
-            if not u or u.startswith("lg-selftest") or (getattr(g, "user", None) or {}).get("automation") or resp.status_code != 200:
+            if not u or u.startswith(auth.TEST_PREFIX) or (getattr(g, "user", None) or {}).get("automation") or resp.status_code != 200:
                 return resp
             disp = resp.headers.get("Content-Disposition", "")
             is_file = "attachment" in disp and not resp.direct_passthrough and not resp.is_streamed

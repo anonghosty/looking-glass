@@ -69,8 +69,8 @@ try:
     ok("backup.sh writes its status files only in data/update/", 'd = os.path.join(d, "update")' in bsh
        and "os.replace(tmp, os.path.join(d, name))" in bsh, "")
     ok("the platform folder read-only", proj in (d.get("ReadOnlyPaths") or []) and "tmpfs" in (d.get("ProtectHome") or []))
-    ok("runs manage/backup.sh --with-db --prune as the folder's user (only this run prunes)", (d.get("ExecStart") or [""])[-1] ==
-       f"/bin/bash {proj}/manage/backup.sh --with-db --prune" and (d.get("User") or [""])[-1] == me, d.get("ExecStart"))
+    ok("runs manage/backup.sh --with-db --with-pipeline --prune as the folder's user (only this run prunes)", (d.get("ExecStart") or [""])[-1] ==
+       f"/bin/bash {proj}/manage/backup.sh --with-db --with-pipeline --prune" and (d.get("User") or [""])[-1] == me, d.get("ExecStart"))
     ok("nothing left unfilled", svc and not svc.startswith("ERROR") and not re.findall(r"@[A-Z_]+@", svc),
        re.findall(r"@[A-Z_]+@", svc))
     ok("oneshot, NoNewPrivileges, ProtectSystem=strict", d.get("Type") == ["oneshot"] and d.get("NoNewPrivileges") == ["true"]

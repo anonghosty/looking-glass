@@ -25,6 +25,7 @@ AUTOUPD = "/etc/apt/apt.conf.d/52looking-glass-caddy"
 SOURCES = "/etc/apt/sources.list.d"
 WATCHED = {"mongodb-org-server": ("MongoDB", "mongodb-org-"), "caddy": ("Caddy", "caddy-stable")}      # package: name, its list there
 CHECK_EVERY = 3600
+LEAST = "2.9.0"       # the lowest Caddy version accepted in front: CADDY_MIN in deploy/caddy_front.sh, named in docs/OPERATIONS.md too
 _lock = threading.Lock()
 _cache = {"at": 0.0, "state": None, "busy": False}
 
@@ -47,7 +48,7 @@ def managed(conf=CONF):
 
 
 def state(conf=CONF, autoupd=AUTOUPD, run=_run):
-    """{installed, candidate, behind, auto_updates, reasons} for a Caddy set up by Looking Glass, else None."""
+    """{installed, candidate, behind, too_old, auto_updates, reasons} for a Caddy set up by Looking Glass, else None."""
     if not managed(conf):
         return None
     _, installed = run(["dpkg-query", "-W", "-f=${Version}", "caddy"])
@@ -59,6 +60,7 @@ def state(conf=CONF, autoupd=AUTOUPD, run=_run):
     if installed and candidate and candidate != installed:
         rc, _ = run(["dpkg", "--compare-versions", installed, "lt", candidate])
         behind = rc == 0
+    too_old = bool(installed and LEAST) and run(["dpkg", "--compare-versions", installed, "lt", LEAST])[0] == 0
     reasons = []
     _, uu = run(["dpkg-query", "-W", "-f=${Status}", "unattended-upgrades"])
     if "install ok installed" not in uu:
@@ -69,7 +71,8 @@ def state(conf=CONF, autoupd=AUTOUPD, run=_run):
         reasons.append("Ubuntu's automatic updates are switched off (APT::Periodic::Unattended-Upgrade)")
     if not os.path.exists(autoupd):
         reasons.append(f"Caddy's repository is not among the automatic updates ({autoupd} is missing)")
-    return {"installed": installed, "candidate": candidate, "behind": behind, "auto_updates": not reasons, "reasons": reasons}
+    return {"installed": installed, "candidate": candidate, "behind": behind, "too_old": too_old,
+            "auto_updates": not reasons, "reasons": reasons}
 
 
 def source_gone(package, run=_run):
@@ -138,7 +141,7 @@ def put_back(prefix, folder=SOURCES):
 
 
 def bell(base=None, now=None, env=None, folder=SOURCES, **kw):
-    """Administrators' alerts: Caddy behind the newest version, automatic updates not running for it, and MongoDB or Caddy
+    """Administrators' alerts: Caddy too old or behind the newest version, automatic updates not running for it, and MongoDB or Caddy
     without the source its updates come from."""
     now = now or time.time()
     st = cached_state(now, env, **kw)
@@ -153,7 +156,13 @@ def bell(base=None, now=None, env=None, folder=SOURCES, **kw):
                              + (f"Switch it on again on the server: {how} (docs/OPERATIONS.md, Keeping Ubuntu and MongoDB up to date)." if how
                                 else "What to do: docs/OPERATIONS.md, Keeping Ubuntu and MongoDB up to date.")),
                     "at": day, "link": "/settings#monitor", "perms": ("settings",)})
-    if st.get("behind"):
+    if st.get("too_old"):
+        out.append({"key": f"caddy-too-old:{st['installed']}", "problem": True,
+                    "title": f"Caddy {st['installed']} is too old: {LEAST} or later is needed",
+                    "text": ("Looking Glass needs a newer Caddy in front of it. Update it on the server: sudo deploy/caddy_front.sh update "
+                             "(docs/OPERATIONS.md, The HTTPS certificate)."),
+                    "at": day, "link": "/settings#monitor", "perms": ("settings",)})
+    elif st.get("behind"):
         out.append({"key": f"caddy-behind:{st['candidate']}", "problem": True,
                     "title": f"Caddy {st['candidate']} is available (this server runs {st['installed']})",
                     "text": ("Caddy, in front of Looking Glass on the internet, has a newer version in its signed repository. "

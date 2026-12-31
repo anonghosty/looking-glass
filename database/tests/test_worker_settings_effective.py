@@ -98,6 +98,26 @@ finally:
     if _saved is not None:
         os.environ["QUARANTINE_KEEP_DAYS"] = _saved
 ok("…and without it, only .env counts again", not KW("30", {"QUARANTINE_KEEP_DAYS": "10"}))
+bad = [v for v in [*KEEP_SP, "89", "90", " 400 "] if WS.eff_record(v) != mail_auth.record_days({} if v is None else {"QUARANTINE_RECORD_DAYS": v})]
+ok("QUARANTINE_RECORD_DAYS: eff_record agrees with mail_auth.record_days", not bad, str(bad))
+spec = WS.SPEC["QUARANTINE_RECORD_DAYS"]
+ok("…its default is 0, for good, and its range the one mail_auth has", (spec[4], spec[5]) == ("0", 0)
+   and (WS.OR_FROM["QUARANTINE_RECORD_DAYS"], spec[6]) == mail_auth.RECORD_DAYS_RANGE, str(spec)[:80])
+ok("…1 to 89, 3651 and words are refused when requested; 0 and 90 are not",
+   all(WS.validate({"QUARANTINE_RECORD_DAYS": v}, "imap")[1] for v in ("1", "89", "3651", "never", "-1"))
+   and WS.validate({"QUARANTINE_RECORD_DAYS": "0"}, "imap") == ({"QUARANTINE_RECORD_DAYS": "0"}, [])
+   and not WS.validate({"QUARANTINE_RECORD_DAYS": "90"}, "imap")[1])
+RW = lambda v, cur: WS.weakens({"kind": "settings", "values": {"QUARANTINE_RECORD_DAYS": v}}, cur)
+RD = lambda v: {"QUARANTINE_RECORD_DAYS": v}
+os.environ.pop("QUARANTINE_RECORD_DAYS", None)
+ok("…from \"for good\" to any number waits for confirmation: it deletes", all(RW(v, cur) for v in ("90", "3650") for cur in ({}, RD("0"), RD("x"))))
+ok("…so does a smaller number; the same, a larger one and \"for good\" do not", bool(RW("90", RD("400"))) and not RW("400", RD("400"))
+   and not RW("3650", RD("400")) and not RW("0", RD("400")) and not RW("0", {}))
+os.environ["QUARANTINE_RECORD_DAYS"] = "0"
+try:
+    ok("…\"for good\" in the environment counts before .env: a number waits", bool(RW("400", RD("400"))))
+finally:
+    os.environ.pop("QUARANTINE_RECORD_DAYS", None)
 
 # confirm_request.sh on forged request files (review 2026-11-13: "values" as a list crashed it): every odd shape is
 # listed as malformed or refused, never a crash, and never confirmed

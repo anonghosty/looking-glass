@@ -297,6 +297,11 @@ _ID_SECRET = os.urandom(16).hex().encode()       # replaced by the server's REF_
 _REPORT_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})-([^-]+)-")
 
 
+def kept_secret():
+    """The secret of the host references where .env sets it (REF_SECRET); None where it is made anew at each start: nothing can be kept under that."""
+    return _ID_SECRET if os.environ.get("REF_SECRET") else None
+
+
 def masked_id(record_id):
     """A record's id as masked viewers get it: still one per record (the page keys its list, pins and highlight on it),
     but no longer the database record ("event4_sinkhole_http:6af0…" -> "ev-3f9a2c41b07e5d1a"). Same secret as the

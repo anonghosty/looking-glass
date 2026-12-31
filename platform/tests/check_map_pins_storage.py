@@ -7,7 +7,9 @@ held copies when there are some), run under node with a stand-in localStorage:
 1. app.js readPins(): a stored value that is not an array (an object, a number, a string, null, not JSON) gives no
    pins and removes the key; an array keeps only the objects that have an id; a masked account reads none.
 2. loader.js: a form posting to /logout removes every tm.pins key (and nothing else); any other form does not.
-3. loader.js: an API answer 401 removes every tm.pins key before the page goes to the login page.
+3. loader.js: an API answer 401 removes every tm.pins key before the page goes to the login page. Text typed and perhaps not
+   saved stays alone on the page, which asks nothing any more (in a browser: check_session_use_browser.py); a press, a key or
+   scrolling by the person is use of the session, said once a minute at most.
 4. Gate: app.js reads the pins only through readPins().
 
 Without node the check skips (77); with LG_NO_SKIP=1 it fails instead. Run: .venv/bin/python tests/check_map_pins_storage.py"""
@@ -128,7 +130,64 @@ const form = (action) => ({ tagName: "FORM", getAttribute: (k) => (k === "action
         ok("…nor does a log out a page stopped to ask first (it sees the form after that page, not before)",
            out["asked"] == 4 and out["early"] is False, out)
         ok("3. an API answer 401 removes every tm.pins key", out["s401"] == ["lg.mgmt"], out["s401"])
-        ok("…and goes to the login page", out["went"].startswith("/login?next="), out["went"])
+        ok("…and goes to the login page", out["went"] == "/login", out["went"])
+    head = prog.split("(async () => {", 1)[0]
+    # a page is signed out once, so each of these is a page of its own
+    for what, body, header, who in (("the page's body", "p-1", "p-9|view", "p-1"), ("the header, where the body has none", "", "p-2|view", "p-2"), ("nobody", "", "", "")):
+        out = run(head + r"""
+(async () => {
+  const tab = new Map([["lg.back", "{}"], ["lg.arrive", "Opening"]]), out = {};
+  globalThis.sessionStorage = { setItem: (k, v) => tab.set(k, v), removeItem: (k) => tab.delete(k) };
+  document.body = { dataset: { user: BODY } }; document.getElementById = () => ({ dataset: { who: HEADER } });
+  location.search = "?x=1"; location.hash = "#f7";
+  await window.fetch("/api/stats"); out.noted = [...tab];
+  location.href = "https://lg.example.org/map"; tab.set("lg.place", "x"); tab.set("lg.back", "{}");
+  for (const f of listeners.submit || []) f({ target: form("/logout") });
+  out.left = [...tab]; console.log(JSON.stringify(out));
+})();
+""".replace("BODY", json.dumps(body)).replace("HEADER", json.dumps(header)), f"the note of an ended session, the code from {what}")
+        if out:
+            note = [["lg.place", json.dumps([who, "/map?x=1#f7"], separators=(",", ":"))]] if who else []
+            ok(f"…it notes the page with its \"#\" part in this tab for the person ({what}), and takes the other notes away", out["noted"] == note, out)
+            ok("…logging out removes the note", out["left"] == [], out["left"])
+    asks = r"""
+(async () => {
+  const out = {}, bars = [], calls = [];
+  const node = () => ({ style: {}, kids: [], on: {}, setAttribute() {}, append(...x) { this.kids.push(...x); }, addEventListener(ev, f) { this.on[ev] = f; }, focus() {} });
+  document.createElement = node; document.querySelectorAll = () => []; globalThis.HTMLDialogElement = class {};
+  document.body = { style: { setProperty: (k, v, how) => { out.body = [k, v, how]; } } }; document.documentElement = { append: (x) => bars.push(x) };
+  const fire = (ev, e) => { for (const f of listeners[ev] || []) f({ isTrusted: true, ...e }); };
+  const field = (value, more) => ({ tagName: "TEXTAREA", isConnected: true, defaultValue: "as opened", value, ...more });
+  let now = 1000000; Date.now = () => now;
+  answers.push((url) => { calls.push(url); return 200; });
+  fire("pointerdown", {}); out.early = calls.length;
+  now += 61000 + 1e13; fire("pointerdown", {}); fire("keydown", {}); await 0; out.once = [...calls];
+  now += 61000; fire("keydown", { isTrusted: false }); fire("mousemove", {}); fire("wheel", { isTrusted: false }); fire("scroll", {}); out.script = calls.length;
+  fire("keydown", {}); out.again = calls.length;
+  out.each = ["wheel", "touchmove", "click"].map((ev) => { const n = calls.length; now += 61000; fire(ev, {}); fire(ev, {}); return calls.length - n; });
+  answers.push(() => 401);
+  const from = location.href;
+  fire("input", { target: field("half a sentence") }); fire("input", { target: field("", {}) });
+  await window.fetch("/api/notifications");
+  out.stays = location.href === from; out.said = bars.map((b) => b.kids.map((k) => k.textContent));
+  let sent = 0; answers.push(() => { sent++; return 200; });
+  void window.fetch("/api/stats"); now += 61000; fire("pointerdown", {}); await 0; out.still = location.href === from && bars.length === 1 && !sent;
+  out.texts = bars[0]?.kids.filter((k) => k.readOnly).map((k) => k.value); bars[0].kids.at(-1).on.click(); out.went = location.href;
+  console.log(JSON.stringify(out));
+})();
+"""
+    head = head.replace("window.fetch = async () => ({ status: 401, ok: false,", "const answers = [() => 401];\nwindow.fetch = async (url) => ({ status: answers.at(-1)(url), ok: false,", 1)
+    out = run(head + asks, "typed text and presses")
+    if out:
+        ok("a press or a key asks /api/me, once a minute at most; opening the page was use too", (out["early"], out["once"], out["again"]) == (0, ["/api/me"], 2), out)
+        ok("…a wheel turn, a finger's move and a click without a pointer (a screen reader's) too", out["each"] == [1, 1, 1], out)
+        ok("…not what a script makes up, nor the pointer moving, nor a scroll by itself", out["script"] == 1, out)
+        ok("signed out with text typed: the text, the notice and Sign in, the rest not drawn", out["stays"] and out["texts"] == ["half a sentence"] and out["body"] == ["display", "none", "important"]
+           and len(out["said"]) == 1 and len(out["said"][0]) == 3 and "not saved" in out["said"][0][0] and out["said"][0][2] == "Sign in", out)
+        ok("…and nothing is asked any more", out["still"], out)
+        ok("…Sign in goes to the sign-in page", out["went"] == "/login", out["went"])
+    out = run(head + asks.replace('field("half a sentence")', 'field("as opened")').replace("bars[0].kids.at(-1).on.click(); ", ""), "text as it was")
+    ok("text as the page opened it, or emptied, does not keep it", bool(out) and not out["stays"] and out["went"] == "/login", out)
 
 print("\n4. Gate")
 reads = re.findall(r"(?:store\.get|localStorage\.getItem)\(PIN_KEY", app)

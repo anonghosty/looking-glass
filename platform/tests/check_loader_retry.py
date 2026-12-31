@@ -43,11 +43,13 @@ const C = JSON.parse(process.argv[1]);
 let waits = []; globalThis.setTimeout = (f, ms) => { waits.push(ms); return setImmediate(f); };
 location.reload = () => {};
 let calls = 0, plan = [];
-const resp = (status, ct) => ({ ok: status < 400, status, headers: { get: (k) => (/content-type/i.test(k) ? ct : null) }, clone() { return this; }, json: async () => ({}) });
+const resp = (status, ct, after = null) => ({ ok: status < 400, status, headers: { get: (k) => (/content-type/i.test(k) ? ct : /retry-after/i.test(k) ? after : null) }, clone() { return this; }, json: async () => ({}) });
 window.fetch = async (input, init) => { calls++; const step = plan.length ? plan.shift() : "ok";
   if (step === "net") throw new TypeError("Failed to fetch");
   if (step === "gw") return resp(502, "text/html");
   if (step === "gwjson") return resp(503, "application/json");
+  if (step === "busy") return resp(429, "application/json", "1");
+  if (step === "heavy") return resp(429, "application/json", "30");
   if (step === "404") return resp(404, "application/json");
   return resp(200, "application/json"); };
 """ + wrap.group(0) + r"""
@@ -78,6 +80,10 @@ CASES = {
     "gateway": {"plan": ["gw", "gw"]},
     "gateway_json": {"plan": ["gwjson"]},                          # Looking Glass's own answer: not a gateway page
     "refused": {"plan": ["404"]},
+    "busy": {"plan": ["busy", "busy"]},                            # too many requests from this address (abuse_gate.py)
+    "busy_long": {"plan": ["busy"] * 9},
+    "busy_post": {"plan": ["busy"], "method": "POST", "action": True},
+    "heavy": {"plan": ["heavy"]},                                  # another limit (request_limits.py)
     "no_retry": {"plan": ["net"], "lgRetry": False},
     "own_words": {"plan": ["net", "net"], "lgWait": True},
     "post": {"plan": ["net", "net"], "method": "POST", "action": True},
@@ -113,6 +119,15 @@ ok("Looking Glass's own 503 (JSON) is its answer: not sent again", (R.get("gatew
    and (R.get("gateway_json") or {}).get("status") == 503, R.get("gateway_json"))
 ok("a refusal (404) is an answer: not sent again", (R.get("refused") or {}).get("calls") == 1, R.get("refused"))
 ok("lgRetry: false: sent once", (R.get("no_retry") or {}).get("calls") == 1 and (R.get("no_retry") or {}).get("words") == UNREACH, R.get("no_retry"))
+b = R.get("busy") or {}
+ok("too many requests from this address: a read waits the second asked for and up to one more, then it answers", b.get("calls") == 3 and b.get("status") == 200
+   and len(b.get("waits", [])) == 2 and all(1000 <= x < 2000 for x in b["waits"]), b)
+ok("...saying so in plain words", b.get("barText") == ["Many requests from your network at once. Waiting a moment…"] and b.get("barAfter") is None, b)
+b = R.get("busy_long") or {}
+ok("...five tries, then the answer stands and the line offers Retry", b.get("calls") == 5 and b.get("status") == 429
+   and b.get("barAfter") == ["Many requests from your network at once.", "Retry"], b)
+ok("...an action is sent once", (R.get("busy_post") or {}).get("calls") == 1 and (R.get("busy_post") or {}).get("status") == 429, R.get("busy_post"))
+ok("another limit's 429, with a longer time, is an answer: not sent again", (R.get("heavy") or {}).get("calls") == 1 and (R.get("heavy") or {}).get("status") == 429, R.get("heavy"))
 w = R.get("own_words") or {}
 ok("lgWait: the caller says it in its own place (the words given), not the foot line", w.get("seen") == [WAITING, WAITING]
    and w.get("barText") is None and w.get("status") == 200, w)

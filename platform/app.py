@@ -42,25 +42,27 @@ from settings import Settings
 import timezones  # noqa: E402  (display time zone: Settings > Country)
 import special_reports  # noqa: E402  (one-off Special Reports, kept out of the replay)
 import loader_gate as _loader_gate  # noqa: E402  (day loads that leave the pages answering, n18)
+import abuse_gate
 import auth
+from backup_fresh import env_number
 import reqjson
 import security
 import services_api
 from schedule import ReplaySchedule
 from report_map import shown_title
-from services import report_info
+from services import day_max_age_seconds, report_info
 from sources import INTERNAL, STD_FIELDS, Registry, normalise
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 import config_page as _config_env  # noqa: E402  (.env as load_dotenv reads it, never a key folder: config_page)
 _config_env.load_env_file(os.path.join(BASE_DIR, ".env"))
 
-MAPBOX_TOKEN = os.environ.get("MAPBOX_TOKEN", "")
-OFFSET_HOURS = float(os.environ.get("REPLAY_OFFSET_HOURS", "24"))
-MAX_PER_POLL = int(os.environ.get("MAX_EVENTS_PER_POLL", "400"))
-DAY_RELOAD_SECONDS = int(os.environ.get("DAY_RELOAD_SECONDS", "600"))
+import source_keys  # noqa: E402  (the keys of outside sources: asked at each use, so a new one needs no restart)
+OFFSET_HOURS = env_number("REPLAY_OFFSET_HOURS", 24.0)
+MAX_PER_POLL = env_number("MAX_EVENTS_PER_POLL", 400)
+DAY_RELOAD_SECONDS = env_number("DAY_RELOAD_SECONDS", 600)
 # once a day's report starts arriving, wait this long (so every report is imported) before replaying it from 00:00
-SETTLE_SECONDS = int(os.environ.get("REPORT_SETTLE_SECONDS", "600"))
+SETTLE_SECONDS = env_number("REPORT_SETTLE_SECONDS", 600)
 
 import db_connect  # noqa: E402  (where the database is: loopback or internal only; TLS for one on another computer)
 import filesig  # noqa: E402
@@ -99,13 +101,13 @@ _GEOCACHE = os.path.join(BASE_DIR, "data", "geocache.json")
 if not os.path.exists(_GEOCACHE) and os.path.exists(os.path.join(BASE_DIR, "geocache.json")):
     import shutil
     shutil.copy2(os.path.join(BASE_DIR, "geocache.json"), _GEOCACHE)
-geocoder = Geocoder(MAPBOX_TOKEN, _GEOCACHE)
+geocoder = Geocoder(lambda: source_keys.key("MAPBOX_TOKEN"), _GEOCACHE)
 _csv = lambda v: [x.strip() for x in (v or "").split(",") if x.strip()]
 registry = Registry(
     db,
     exclude=_csv(os.environ.get("EXCLUDE_COLLECTIONS", "outdated_dnssec_key")),
     include=_csv(os.environ.get("MONGO_COLLECTIONS")) or None,   # empty = auto-discover all
-    ttl=int(os.environ.get("REGISTRY_REFRESH_SECONDS", "3600")),  # full re-check; new collections: within 15 s
+    ttl=env_number("REGISTRY_REFRESH_SECONDS", 3600),  # full re-check; new collections: within 15 s
     logger=app.logger,
     fallback_scan=os.environ.get("FALLBACK_SCAN") == "1",
 )
@@ -124,12 +126,12 @@ asn_registry = AsnRegistry(os.path.join(BASE_DIR, "data", "asns.json"), logger=a
 # Settings shared by both platforms (country, constituency): defaults from .env, saved on /settings
 settings = Settings(os.path.join(BASE_DIR, "data", "settings.json"))
 host_refs = HostRefs(os.environ.get("REF_SECRET"))
-malpedia = Malpedia(os.environ.get("MALPEDIA_TOKEN"), os.path.join(BASE_DIR, "data", "malpedia_cache.json"), logger=app.logger)
+malpedia = Malpedia(lambda: source_keys.key("MALPEDIA_TOKEN"), os.path.join(BASE_DIR, "data", "malpedia_cache.json"), logger=app.logger)
 import cves  # noqa: E402  (NVD, CISA KEV and EPSS for the services platform's issues)
 from malpedia import MAX_PER_MINUTE as MAX_MP  # noqa: E402,F401  (lookup_jobs.py's, through this module)
 import offline_names  # noqa: E402  (MISP Galaxy + MITRE ATT&CK, read from data/ only: behind Malpedia, nothing sent out)
 OFFLINE_NAMES = offline_names.OfflineNames(os.path.join(BASE_DIR, "data"), needles=Malpedia.needles)
-cve_intel = cves.CveIntel(os.path.join(BASE_DIR, "data", "cve_cache.json"), os.environ.get("NVD_API_KEY", ""), logger=app.logger)
+cve_intel = cves.CveIntel(os.path.join(BASE_DIR, "data", "cve_cache.json"), lambda: source_keys.key("NVD_API_KEY"), logger=app.logger)
 import switches  # noqa: E402
 PUBLIC_DEMO = switches.on("PUBLIC_DEMO")   # force demo masking for every request
 # requests slower than SLOW_REQUEST_S, by route pattern only, so slow pages in real use can be found (slow_log.py);
@@ -305,7 +307,7 @@ _DAY_SERIAL = _itertools.count(1)
 # a loaded day is checked against MongoDB every DAY_RELOAD_SECONDS and kept, with every cached answer, when its rows
 # are the same; reloaded in full at least every DAY_MAX_AGE_SECONDS anyway (speed review, 2026-11-15: the 10-minute
 # full reload of every day took 13-16 s each time and threw away every cached filter)
-DAY_MAX_AGE_SECONDS = int(os.environ.get("DAY_MAX_AGE_SECONDS", "3600"))
+DAY_MAX_AGE_SECONDS = day_max_age_seconds()
 from respcache import settled  # noqa: E402  (the settle rule for new rows, shared with the services store)
 import load_stamps  # noqa: E402  (the pipeline's marks: count rows only when one moved)
 import counting_keys as _ck  # noqa: E402  (one rule for regions, networks, sectors and duplicate rows: count audit)
@@ -713,7 +715,7 @@ def window(t_from, t_to):
 # ---------------------------------------------------------------- routes
 # "/" (the Overview) and /network-communications (the map): overview.py, installed below
 def _platform_page(mode):
-    return render_template("index.html", page_mode=mode, mapbox_token=MAPBOX_TOKEN, offset_hours=OFFSET_HOURS,
+    return render_template("index.html", page_mode=mode, mapbox_token=source_keys.key("MAPBOX_TOKEN"), offset_hours=OFFSET_HOURS,
                            malpedia_enabled=malpedia.enabled and AUTH["has_perm"]("malpedia"),
                            enrich_enabled=AUTH["has_perm"]("malpedia"))
 
@@ -802,7 +804,7 @@ def api_facets():
     sees = demo and _privacy.viewer_sees_free_text()      # who reads the report text (privacy.kept_value)
     key = ("facets", day_key(day), demo, sees, asn_registry.mtime, registry.version, beacons, filters_key(flt),
            "beacon" in (flt or {}) and beacon_stats.ready(day))     # as "stats": for masked viewers too
-    return jsonify(RCACHE.get(key, lambda: _facets_core(day, demo, beacons, flt)))
+    return jsonify(dict(RCACHE.get(key, lambda: _facets_core(day, demo, beacons, flt)), awaited=schedule.awaited(day.start)))
 
 
 def _facets_core(day, demo, beacons=False, flt=None):
@@ -1029,7 +1031,8 @@ def api_replayed():
         nxt = day.events[hi] if hi < len(day.events) else None
     # the next matching event after the replay position, so an empty stream can say when something will appear
     next_at = nxt["extracted_date"] if nxt else None
-    return jsonify(replayed=replayed, total=total, at=iso(rn), day=day.start.date().isoformat(), next_at=next_at, hosts=hosts)
+    return jsonify(replayed=replayed, total=total, at=iso(rn), day=day.start.date().isoformat(), next_at=next_at, hosts=hosts,
+                   awaited=schedule.awaited(day.start))
 
 
 def _report_def(name):
@@ -1045,7 +1048,7 @@ def api_report_glossary():
     day = store.get(replay_now())
     comms = [{"label": s["label"], "rows": day.per_source.get(s["name"], 0), "name": s["name"], **_report_def(s["name"])}
              for s in registry.get()]
-    return jsonify(communications=comms)
+    return jsonify(communications=comms, awaited=schedule.awaited(day.start))
 
 
 def _unsupported_public(s):
@@ -1077,7 +1080,7 @@ def api_overview():
         if counts.get("top_city"):
             counts["top_city"] = _privacy.kept_value("src_city", counts["top_city"])
     return jsonify(**counts,
-        day=day.start.date().isoformat(), total=len(day.events), load_notes=_load_notes(day),
+        day=day.start.date().isoformat(), total=len(day.events), load_notes=_load_notes(day), awaited=schedule.awaited(day.start),
         reports_total=len(srcs), reports_active=len(day.per_source),
         reports=[{"name": s["name"], "label": s["label"], "class": s["class"], "rows": day.per_source.get(s["name"], 0),
                   "warnings": s["diagnostic"]["warnings"], **_report_def(s["name"])}
@@ -1188,7 +1191,7 @@ from analytics_api import _breakdown, _day_hosts, _view_key, _drill_core  # noqa
 import report_downloads as _mod_report_downloads  # noqa: E402
 _mod_report_downloads.install(app, sys.modules[__name__])
 from report_downloads import SOURCES_TEXT, _bd_rows, _enrich_names, _file_base, _pdf_label, _pdf_rows, _report_response, _scope_text, _short, _value_label, _view_json, api_insight, api_insight_report_pdf, api_svc_report_pdf  # noqa: E402,F401
-from report_downloads import _bd_title, _rest, _with_rest, _insight_core, _signs, _printed_intro, _sources, _malpedia_on  # noqa: E402,F401  (report_downloads.py: Top N of M, Other rows, 2026-11-26)
+from report_downloads import _bd_title, _rest, _with_rest, _insight_core, _signs, _printed_intro, _sources, _malpedia_on, _awaited_figures  # noqa: E402,F401  (report_downloads.py: Top N of M, Other rows, 2026-11-26)
 # ---------------------------------------------------------------- infection knowledge base
 import reference_data as _reference_data  # noqa: E402  (the shipped reference files: platform/reference/, read-only)
 KB_PATH = _reference_data.path(BASE_DIR, "infections.json")
@@ -1345,7 +1348,7 @@ svc = services_api.register(app, {
     "db": db, "schedule": schedule, "asns": asn_registry, "refs": host_refs, "is_demo": is_demo,
     "replay_now": replay_now, "parse_iso": parse_iso, "iso": iso, "utcnow": utcnow, "offset_hours": OFFSET_HOURS,
     "exclude": _csv(os.environ.get("EXCLUDE_COLLECTIONS", "outdated_dnssec_key")),
-    "registry_ttl": int(os.environ.get("REGISTRY_REFRESH_SECONDS", "3600")),
+    "registry_ttl": env_number("REGISTRY_REFRESH_SECONDS", 3600),
     "reload_seconds": DAY_RELOAD_SECONDS, "fallback": os.environ.get("FALLBACK_SCAN") == "1",
     "settings": settings,
     "country_name": lambda: _country_index().get(settings.data["country"], {}).get("country", settings.data["country"]),
@@ -1525,7 +1528,7 @@ FINDING_WATCH = _finding_watch.install(app, {
     "findings": FINDINGS, "book": COMBOS, "acodes": ACODES, "has_perm": AUTH["has_perm"], "replay_now": replay_now, "audit": AUTH["audit"],
     "stores": {"comms": store, "services": svc["store"]}, "network": lambda asn: asn_registry.company(asn, False) if asn else "",
     "svc_matcher": lambda entry, day: SVC_INTEL.matcher(entry, day), "comms_matcher": lambda entry: _combos.Matcher(entry, _combo_labels()),
-    "logger": app.logger, "no_loop": not os.path.basename(sys.argv[0] or "").startswith("gunicorn")})
+    "awaited": schedule.awaited, "logger": app.logger, "no_loop": not os.path.basename(sys.argv[0] or "").startswith("gunicorn")})
 
 # the organisation (name and logo, set in Settings) and the advisor's advisories on decided findings
 import organisation as _organisation  # noqa: E402
@@ -1617,7 +1620,7 @@ def api_networks():
     # count as Settings' network list; None when that day is not loaded. It used to be events_last_check, a figure
     # Identify networks noted once and never updated (0 for every network it never looked up)
     start = day_start(replay_now())
-    on_day = _address_blocks.network_records([store.days.get(start), svc["store"].days.get(start)])
+    on_day = None if schedule.awaited(start) else _address_blocks.network_records([store.days.get(start), svc["store"].days.get(start)])
     recs = (lambda a: None) if on_day is None else (lambda a: on_day.get(a, 0))   # noqa: E731
     rows = [{"asn": a, "name": v.get("name", ""), "holder": v.get("holder", ""), "country": v.get("country", ""),
              "type": v.get("type", "unknown"), "role": v.get("role", ""), "reviewed": bool(v.get("reviewed")),
@@ -1855,9 +1858,10 @@ def api_settings():
                    # the time zones each country offers (its own, then UTC), with today's offset: Settings > Country
                    zones={c: [{**timezones.info(z), "label": f"{timezones.city(z)} ({timezones.info(z)['offset']})"}
                               for z in timezones.choices(c)] for c in _country_index()},
+                   region_same=region_outlines.every_same(ADM1_DIR),
                    data_regions=sorted((sday.region_raw if sday is not None else {}).items(), key=lambda kv: -kv[1]),
                    totals={"communications": getattr(cday, "raw_total", 0), "services": getattr(sday, "raw_total", 0)},
-                   day=day_start(rn).date().isoformat())
+                   day=day_start(rn).date().isoformat(), awaited=schedule.awaited(day_start(rn)))
 
 
 _ASN_JOB = None
@@ -1968,6 +1972,7 @@ def api_settings_save():
 
 # Region names as Shadowserver writes them, matched to the map by the administrator (region_matches.py, 2026-11-15)
 import region_matches as _region_matches  # noqa: E402
+import region_outlines  # noqa: E402
 _RM_CTX = {"data_dir": DATA_DIR, "adm1_dir": ADM1_DIR, "country_index": lambda: _country_index(), "settings": settings,
            "settings_writable": lambda: _settings_writable(), "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
            "audit": AUTH["audit"],
@@ -1993,6 +1998,7 @@ def api_settings_public():
            "country_names": idx.get("names", []),
            # the administrator's matches of report region names to this map (region_matches.py): every map uses them
            "region_matches": REGION_MATCHES.of(settings.data["country"]),
+           "region_same": region_outlines.same_names(settings.data["country"], ADM1_DIR),
            "tz": settings.tz(),                       # the display time zone today (timezones.py)
            # changes when settings are saved, and stays the same across service restarts
            "version": settings.data.get("updated_at") or "env"}
@@ -2045,7 +2051,7 @@ DATA_ACCESS = _data_access.register(app, lambda event, **kw: AUTH["audit"].add(e
 much_viewed.install(DATA_ACCESS.add, DATA_DIR, app.logger, host_refs.mark)
 
 _mgmt = management.register(app, {
-    "data_dir": DATA_DIR, "combo_filter": _combo_filter,
+    "awaited": schedule.awaited, "data_dir": DATA_DIR, "combo_filter": _combo_filter,
     "infections_of": lambda ips: SVC_INTEL.infections_of(ips),       # services hosts also calling botnet sinkholes
     "AUTH": AUTH, "store": store, "svc_store": svc["store"], "registry": registry, "asn_registry": asn_registry,
     "type_labels": lambda: netypes.labels(DATA_DIR), "replay_now": replay_now, "public_demo": lambda: PUBLIC_DEMO,
@@ -2071,10 +2077,10 @@ SVC_INTEL = _services_intel.ServicesIntel({
     "svc_store": svc["store"], "comms_store": store, "patterns": PATTERNS,
     "labels": lambda: {x["name"]: x["label"] for x in registry.get()},     # the sinkhole reports' names
     "load_day": lambda: (svc["store"].get(replay_now()), store.get(replay_now())),     # both: sinkholes are compared too
-    "replay_now": replay_now,                          # Intel gathered counts the report day (report_day.py)
+    "replay_now": replay_now, "awaited": schedule.awaited,     # Intel gathered counts the report day (report_day.py)
     "on_codes": lambda *a: getattr(INTEL, "on_codes", None) and INTEL.on_codes(*a)})
 SVC_KB = _services_kb.install(app, {
-    "patterns": PATTERNS, "services_intel": SVC_INTEL, "change_allowed": _kb_change_allowed, "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
+    "awaited": schedule.awaited, "patterns": PATTERNS, "services_intel": SVC_INTEL, "change_allowed": _kb_change_allowed, "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
     "audit": AUTH["audit"], "user": lambda: getattr(g, "user", None),
     "report_map": REPORT_MAP, "svc_store": svc["store"], "load_day": lambda: svc["store"].get(replay_now()),
     "report_info": report_info, "notes": NOTES, "allowed": _kb_allowed,
@@ -2085,7 +2091,7 @@ SVC_KB = _services_kb.install(app, {
 # (intelligence.py, 2026-11-14)
 import intelligence as _intelligence  # noqa: E402
 INTELLIGENCE = _intelligence.install(app, {
-    "db": db, "report_map": REPORT_MAP, "settings": settings, "has_perm": AUTH["has_perm"], "is_demo": is_demo,
+    "awaited": schedule.awaited, "db": db, "report_map": REPORT_MAP, "settings": settings, "has_perm": AUTH["has_perm"], "is_demo": is_demo,
     "csrf_ok": AUTH["csrf_ok"],             # the views it is sent in a request body (POST) carry the page's token
     "audit": AUTH["audit"], "svc_reports": lambda: {x["name"] for x in svc["registry"].get()},
     "network": lambda asn: asn_registry.company(asn, False) if asn else "",
@@ -2098,13 +2104,14 @@ import response_cache as _response_cache  # noqa: E402
 RESPONSE_CACHE = _response_cache.install(app, ("api_kb_services", "api_intel_summary", "api_intel_leads", "api_kb_unresolved",
                                                "api_attack"), live={"api_kb_unresolved": lambda: {"check": dict(_AUTOCHECK)}},
                                         data_dir=os.path.join(BASE_DIR, "data"),
-                                        days_key=lambda: __import__("warmup").days_key([store, svc["store"]]))
+                                        days_key=lambda: (*__import__("warmup").days_key([store, svc["store"]]), schedule.awaited()))
 # Settings → Task monitor: the service, its jobs, requests, cache, database, machine and pipeline, for admins (task_monitor.py)
 import task_monitor as _task_monitor  # noqa: E402
 _task_monitor.install(app, {"base_dir": BASE_DIR, "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"],
                             "audit": AUTH["audit"], "cache": RESPONSE_CACHE, "throttle": AUTH["throttle"],
-                            "heavy_limits": HEAVY_LIMITS,
+                            "heavy_limits": HEAVY_LIMITS, "address_limits": lambda: abuse_gate.numbers(app),
                             "alerts": NOTIFS_ALERTS if "NOTIFS_ALERTS" in globals() else None})
+abuse_gate.record(app, AUTH["audit"], host_refs.mark)      # too many requests from one address: in the audit log (installed in security.install)
 
 # Not when app.py is merely imported by a script or check: the schedule state file belongs to the server.
 _SERVING = __name__ == "__main__" or "gunicorn" in os.path.basename(sys.argv[0] if sys.argv else "")
@@ -2135,13 +2142,13 @@ WARMUP = _warmup.install({
 
 # New features install themselves from features.py with these shared parts, so this file does not grow (2026-11-16)
 import features as _features  # noqa: E402
-FEATURES = _features.install(app, {"db": db, "registry": registry, "svc": svc, "replay_now": replay_now,
+FEATURES = _features.install(app, {"awaited": schedule.awaited, "db": db, "registry": registry, "svc": svc, "replay_now": replay_now,
                                    "day_start": day_start, "AUTH": AUTH, "app_logger": app.logger,
                                    "store": store, "settings": settings, "findings": FINDINGS, "acodes": ACODES,
-                                   "asns": asn_registry, "serving": _SERVING, "attack": ATTACK,
+                                   "asns": asn_registry, "serving": _SERVING, "attack": ATTACK, "cve_intel": cve_intel,
                                    "visitor": {"host_ref": host_refs.mark, "public_demo": lambda: PUBLIC_DEMO}})
 
 if __name__ == "__main__":
     # `python app.py` (tests, development) listens on this computer only unless BIND_HOST says otherwise; the service
     # runs under gunicorn (deploy/), which has its own bind setting (external review, 2026-11-12)
-    app.run(host=os.environ.get("BIND_HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "5000")), debug=False, threaded=True)
+    app.run(host=os.environ.get("BIND_HOST", "127.0.0.1"), port=env_number("PORT", 5000), debug=False, threaded=True)

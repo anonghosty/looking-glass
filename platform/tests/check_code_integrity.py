@@ -828,6 +828,33 @@ try:
        and os.path.islink(link), st["findings"])
     os.remove(link)
 
+    print("\n  an editor's temporary copy of .env (2026-12-29): named, neither kept nor moved, no line of it shown")
+    copies = {k: put(base, k.split("/", 1)[1], "a made-up line of the file\n") for k in ("platform/..env.swp", "platform/..env.local.swo", "platform/.env.swp", "platform/deploy/.env.swp")}
+    os.chmod(copies["platform/.env.swp"], 0o755)       # not HIGH for it: it was listed nowhere before
+    AUDIT.clear()
+    st = api["check"]()
+    seen = c.get("/api/admin/code-check", headers=HDR)
+    mine = [f for f in seen.json["findings"] if f["key"] in copies]
+    ok("each is on the list with its own words and what to do",
+       sorted(f["key"] for f in mine) == sorted(copies) and all(f["kind_text"] == CI.ENV_COPY_TEXT and f["todo"] == CI.ENV_COPY_DO for f in mine), mine)
+    ok("...in the bell and the audit log with the same words", any(CI.ENV_COPY_DO in a["text"] and "platform/.env.swp" in a["text"] for a in bell("admin"))
+       and {a[2] for a in AUDIT if CI.ENV_COPY_TEXT in a[3]} == set(copies), AUDIT)
+    told = [seen.get_data(as_text=True), json.dumps(st), json.dumps(AUDIT), json.dumps([a["text"] for a in bell("admin")])]
+    ok("...and no line of it anywhere", not any("made-up line" in t for t in told))
+    one = {"key": "platform/.env.swp", "sha256": SF.sha256_of(copies["platform/.env.swp"]), "password": PASSWORD}
+    got = [c.post(f"/api/admin/code-check/{way}", json=one, headers=HDR) for way in ("approve", "quarantine")]
+    ok("keep and not ours: refused with what to do, nothing recorded", all(r.status_code == 409 and CI.ENV_COPY_DO in r.json["error"] for r in got)
+       and one["key"] not in CI.approved(base) and one["key"] not in (CI.state(base).get("decided") or {}), [(r.status_code, r.json.get("error")) for r in got])
+    ok("...and 'move all added files' leaves it out", not [f for f in CI.batch_movable(st["findings"]) if f["key"] in copies])
+    odd = {"kind": "unknown", "high": False}
+    ok("NEGATIVE: another file's swap file, .env.bak, a HIGH one and a changed one are files like any other",
+       not any(CI.is_env_copy(f) for f in (dict(odd, key="platform/.app.py.swp"), dict(odd, key="platform/.env.bak"), dict(odd, key="platform/myenv.swp"),
+                                           dict(odd, key="platform/..env.swp", high=True), dict(odd, key="platform/..env.swp", kind="changed")))
+       and CI.is_env_copy(dict(odd, key="database/..env.swp")))
+    for p in copies.values():
+        os.remove(p)
+    api["check"]()
+
     print("\n  the database pipeline's folder, the working copy, lists that cannot be trusted")
     pdir = os.path.join(W, "lg", "database")
     for r_ in ("shadowserver_pipeline.py", "run.sh", "tests/test_x.py", "bin/shadowserver"):

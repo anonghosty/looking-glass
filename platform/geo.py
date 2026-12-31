@@ -20,6 +20,8 @@ import time
 import urllib.parse
 import urllib.request
 
+import source_keys
+
 GEOCODE_URL = "https://api.mapbox.com/search/geocode/v6/forward"
 FAILED = object()          # the look-up itself failed: do not cache
 RETRY_AFTER = 300          # seconds without new look-ups after a failure (no hammering when offline)
@@ -88,7 +90,7 @@ class SameHostOnly(dict):
 
 class Geocoder:
     def __init__(self, token, cache_path="geocache.json"):
-        self.token = token
+        self._token = source_keys.live(token)
         self.cache_path = cache_path
         self.lock = threading.RLock()
         self.cache = {}
@@ -110,6 +112,10 @@ class Geocoder:
             self.cache = {k: v for k, v in self.cache.items() if v is not None}
             self.cache["__v2__"] = True
             self._dirty = 1
+
+    @property
+    def token(self):
+        return self._token()
 
     @staticmethod
     def _key(cc, region, city):

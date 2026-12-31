@@ -7,7 +7,8 @@ HELP = """Looking Glass accounts (data/users.json). Run on the server; passwords
 Everything but help, list and first without a name only as Looking Glass's own user (manual installation: sudo -u lookingglass ...).
 
   add NAME [--admin]      create an account (asks for the password), set up its authenticator app and recovery codes;
-                          a deleted account's name is refused unless --reuse-name (the same person coming back)
+                          a deleted account's name is refused unless --reuse-name (the same person coming back);
+                          with --admin, the very first account can be marked as the first administrator too: the script says so
   passwd NAME             change the password (ends the account's sessions)
   mfa NAME                set up (or replace) the authenticator app; new recovery codes (ends the account's sessions)
   role NAME ROLE        change the role (external, analyst, admin or a custom role)
@@ -31,12 +32,22 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from auth import LOWEST_ROLE, PASSWORD_RULES, NAME_RE, NEW_NAME_RE, NEW_NAME_RULE, Users, end_sessions, new_recovery_codes, password_problem, totp_check, totp_new_secret, totp_uri  # noqa: E402
 from auth import CHECK_PREFIX, TEST_PREFIX  # noqa: E402
+import audit_chain  # noqa: E402
+import audit_checkpoint  # noqa: E402
+import audit_queue  # noqa: E402
+import audit_verifier  # noqa: E402
 import decoy_names  # noqa: E402
 import first_administrator  # noqa: E402
+import people  # noqa: E402
 import signup_conflicts  # noqa: E402
 from system_alerts import KEPT_NAMES  # noqa: E402
 
 CHECK_NAMES = (TEST_PREFIX, CHECK_PREFIX)      # names kept for the checks and the security retest
+
+ME = "manage script"                           # who an entry written here names
+OWN_WORK = people.SYSTEM | {ME, *KEPT_NAMES, *audit_queue.ACTORS.values()}      # who else writes entries of its own, no account
+# entries of that work whose target (days, a file) could be read as a sign-in name
+NO_NAME = (audit_chain.RETENTION_EVENT, audit_checkpoint.CHECKPOINT_EVENT, "backup_signed")
 
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "users.json")
 users = Users(PATH)
@@ -47,7 +58,7 @@ def audit(event, name, detail):
     made by the "manage script" on the server, never a password or a key."""
     import auth
     log = auth.Audit(os.path.join(os.path.dirname(PATH), "audit.log"))
-    log.add(event, user="manage script", target=name, detail=detail, ip="", ua="manage_users")
+    log.add(event, user=ME, target=name, detail=detail, ip="", ua="manage_users")
     if log.failing:
         print("WARNING: the audit entry could not be written: check the disk.")
 
@@ -126,12 +137,12 @@ def need(name, exists=True):
         sys.exit(f"No account {name}.")
     if not exists and any(n.lower() == name.lower() for n in users.all()):
         sys.exit(f"Account {name} already exists.")
-    if not exists and name.lower() in KEPT_NAMES:
+    if not exists and name.lower() in (*KEPT_NAMES, *people.SYSTEM):
         sys.exit("That name is kept for Looking Glass itself. Choose another.")
     decoys = decoy_names.Store()
     decoys.path = os.path.join(os.path.dirname(users.path), decoy_names.FILE)
     if not exists and decoys.holds(name):
-        sys.exit("That is a decoy name, which must belong to nobody (Admin, Locked sign-ins). Choose another, or remove it there first.")
+        sys.exit("That is a decoy name, which must belong to nobody (LG Activity, Access locks). Choose another, or remove it there first.")
     if not exists and name.lower().startswith(CHECK_NAMES):
         # the checks' and the security retest's names: their entries count as the checks' own, so a person's account
         # under such a name would be hidden with them (2026-11-29)
@@ -265,6 +276,39 @@ def choose_first(name):
     set_first(name, old)
 
 
+def names_nobody(r):
+    """Whether an audit entry is Looking Glass's own work and about no account. Everything a page or a visitor caused has an
+    address, a failed sign-in under a name that never existed too, so an account called like one of OWN_WORK is seen."""
+    about = str(r.get("target") or "")
+    return r.get("user") in OWN_WORK and not r.get("ip") and (r.get("event") in NO_NAME or not NAME_RE.match(about))
+
+
+def log_names_nobody():
+    """Whether the audit log shows that no account was ever here: there is none yet, or it is whole by its own check, has no
+    older part, and no entry names an account. What cannot be read or checked shows nothing."""
+    data = os.path.dirname(users.path)
+    if not any(os.path.lexists(os.path.join(data, n)) for n in ("audit.log", "audit.log.1", "audit.head", "audit_archive")):
+        return True
+    bad = []
+    try:
+        chain = audit_chain.Chain(os.path.join(data, "audit.log"))
+        if os.path.lexists(chain.dir) and os.listdir(chain.dir):
+            return False
+        v = chain.verify()
+        entries = [audit_verifier.entry(line) for line in chain.lines(bad)]
+        whole = v["ok"] and audit_verifier.word(v) == "whole" and v["head_file"] and not v["removed_archives"] and not bad
+        return bool(whole and entries) and all(r is not None and names_nobody(r) for r in entries)
+    except Exception:                                   # whatever stops the check: then it did not say that nobody was here
+        return False
+
+
+def nobody_yet():
+    """No account was ever here: the accounts' file (read under users.lock) names none, no deleted one and no first
+    administrator, and the audit log names none either. A missing or empty file alone can be a lost or an emptied one."""
+    known = users.unread or any(users.data.get(k) for k in ("users", "deleted_names", first_administrator.KEY))
+    return not known and log_names_nobody()
+
+
 def keep_last(name):
     if first_administrator.admins(users.data) == [name]:
         sys.exit("This is the last administrator: give another account the admin role first. Nothing changed.")
@@ -314,12 +358,13 @@ def main(a):
                      "Choose another name, or add --reuse-name if this is the same person.")
         role = "admin" if "--admin" in a else LOWEST_ROLE   # "viewer" was renamed "external"
         pw = ask_password(name)                             # asked first: no password given, the name stays reserved
-        released = False
+        released = first = False
         try:
             # read users.json again (reserved() loads it): the web may have changed it while the password was typed,
             # and saving the earlier copy would undo that; a name no longer listed is not removed again
             with users.lock:
                 users._load()
+                first = role == "admin" and nobody_yet()
                 released = reuse and reserved(name)
                 if released:
                     users.data["deleted_names"].remove(name.lower())
@@ -327,9 +372,11 @@ def main(a):
                 stale = users.data.get(first_administrator.KEY) == name
                 if stale:
                     users.data.pop(first_administrator.KEY)
-                if released or stale:
+                if first:
+                    users.data[first_administrator.KEY] = name      # as the setup code does: no other administrator can remove them
+                if released or stale or first:
                     users.save()
-            users.set_password(name, pw, role, made_by="server")
+                users.set_password(name, pw, role, made_by="server")
             print(f"Account {name} ({role}) created.")
             setup_mfa(name)
         except (SystemExit, KeyboardInterrupt, EOFError, OSError) as stop:
@@ -341,10 +388,18 @@ def main(a):
                     reserve(name)                           # reads users.json afresh
                 else:
                     users._load()
-                users.data["users"].pop(name, None); users.save()
+                users.data["users"].pop(name, None)
+                if first:
+                    users.data.pop(first_administrator.KEY, None)
+                users.save()
             sys.exit(("Authenticator not confirmed" if isinstance(stop, SystemExit) else f"Stopped ({type(stop).__name__})")
                      + f": account {name} was not kept. Run add again.")
-        audit("registered", name, f"created on the server (manage_users.py), role {role}")
+        users._load()
+        if first and first_administrator.name_of(users.data) == name:      # one entry says both: made here, and marked
+            audit("first_admin_set", name, "created on the server (manage_users.py), role admin, before any other account")
+            print(f"{name} is the first administrator: nobody can remove this account on the platform, only this script can.")
+        else:
+            audit("registered", name, f"created on the server (manage_users.py), role {role}")
         if role == "admin" and not first_administrator.name_of(users.data):
             print(f"No first administrator is marked yet. To protect this account: first {name}")
     elif cmd == "passwd":

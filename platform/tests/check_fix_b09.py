@@ -10,7 +10,7 @@ $LG_HELD_DIR/<name>.new when LG_HELD_DIR is set and holds it, else static/js/<na
   9-3  app.js: one wait at a time for the Beacon filter; an answer for older filters is dropped;
   9-4  advisory.js: a dropped connection while opening an organisation keeps the page, with what went wrong;
   9-5  app.js: one Escape closes one layer (the Glossary, the intro, the insight, the details, the drawer);
-  9-6  admin.js: the 30-second refresh does not redraw the users, the locks or the tried names while the admin uses that table,
+  9-6  admin.js: the 30-second refresh does not redraw the users while the admin uses that table,
        and goes on when only the first administrator's role box is disabled (also run under node, tests/page_harness.py);
   9-7  beacon-handover.js: the people list belongs to the role picked last, and a refused answer is said;
   9-8  advisory.js, attack-map.js, beacon-unknown.js, code-integrity.js: the keyboard focus is kept on redraws;
@@ -102,7 +102,9 @@ ok("the fetch's failure is caught: the page drawn again with the picker and the 
 
 print("9-5 app.js: one Escape, one layer")
 main = body(APP, '  document.addEventListener("keydown", (e) => {\n    if (e.key !== "Escape"', "\n  });\n")
-ok("one handler closes the Glossary first and stops there", 'if (!$("glossaryDlg").hidden) { e.preventDefault(); closeGlossaryDlg(); return; }' in main)
+GW = H.page_src("glossary-window.js")
+ok("the Glossary's window takes its Escape first (capture phase), only as the top-most one, and nothing under it closes",
+   'window.LGDialogs.open().at(-1) !== d) return;' in GW and 'e.preventDefault(); e.stopPropagation(); d.close();' in GW and 'document.addEventListener("keydown", keys, true)' in GW)
 ok("...an Escape already used by a drop-down or dialog closes nothing more", 'if (e.key !== "Escape" || e.defaultPrevented) return;' in main)
 # n21 (2026-12-09): the intro page left the map page (the Overview is its own page, overview.html); the layer above a
 # page is now the tour, whose handler is registered in the capture phase and marks its Escape used (tour.js), so the
@@ -111,14 +113,13 @@ ok("...the map page's handler names no intro page any more (it left the map page
 ok("...the tour takes Escape first (capture phase) and marks it used",
    'if (e.key === "Escape") { e.preventDefault(); end(true); }' in TOUR
    and 'document.addEventListener("keydown", keys, true)' in TOUR)
-ok("the Glossary's second Escape listener is gone",
-   'if (e.key === "Escape" && !$("glossaryDlg").hidden) closeGlossaryDlg();' not in APP)
+ok("...and the page's handler names no Glossary any more", "glossaryDlg" not in APP)
 ok("the intro's own Escape listener left with it (no second listener on the map page)", '!$("intro").hidden' not in APP)
 
 print("9-6 admin.js: the refresh waits while the admin works")
-ok("the 30-second refresh asks inUse() before redrawing the users table, and hands it on to the locks and the tried names",
+ok("the 30-second refresh asks inUse() before redrawing the users table; Access locks, on LG Activity, is read when opened and by Refresh alone",
    bool(re.search(r'if \(t === "users" && !inUse\("usersTable"\)\) window\.LGLoader\.later\(loadUsers\(\)\);', ADM))
-   and 'if ($("locksBadge")) window.LGLoader.later(loadLocks(true, true));' in ADM)
+   and "LGLocks" not in ADM and "setInterval" not in page("admin-locks.js") + page("activity-locks.js"))
 ub = body(ADM, "  const inUse = (id) => {", "\n  };\n")
 ok("...busy while the focus or the pointer is in the table, a request runs, a role list is open or the page is hidden",
    all(s in ub for s in ("t.contains(document.activeElement)", 't.matches(":hover")', "button:disabled", ".lgs-pop", "document.hidden")))
@@ -139,34 +140,8 @@ if H.NODE:
     ok("...a disabled role box alone (the first administrator's) is not busy: the table goes on refreshing", (o or {}).get("role") is False, raw)
     ok("...an action button disabled while its request runs is busy, beside such a role box too; nothing disabled is not",
        o and o["action"] is True and o["both"] is True and o["none"] is False, raw)
-    # Tab to "Unlock" and to "Remove", then the refresh: the same button is still there, and the badge has the new number
-    o, raw = H.run(BUSY.split("const add = ")[0] + r"""
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-let n = 1; const post = async () => ({}), banner = () => {}, getJSON = async (u) => u.endsWith("tried-names")
-  ? { lists: Array.from({ length: n }, (_, i) => ({ id: i, ip: `192.0.2.${i}`, last: 1, names: ["made.up"], more: 0 })) }
-  : { locked: Array.from({ length: n }, (_, i) => ({ kind: "address", ip: `192.0.2.${i}`, failures: 9, minutes_left: 5 })), limits: {} };
-for (const id of ["locksTable", "triedTable"]) $(id).append(el("tbody"));
-""" + H.extract(ADM, ["loadLocks", "loadTried", "drawLocks"]) + r"""
-const buttons = (id) => $(id).all().filter((x) => x.tagName === "BUTTON"), out = {};
-(async () => {
-  await loadLocks(true, true); out.first = ["locksTable", "triedTable"].map((id) => buttons(id).length);
-  for (const id of ["locksTable", "triedTable"]) {
-    const b = buttons(id)[0]; document.activeElement = b; n++; await loadLocks(true, true);
-    out[id] = [buttons(id)[0] === b, buttons(id === "locksTable" ? "triedTable" : "locksTable").length === n, $("locksBadge").textContent == n];
-  }
-  document.activeElement = null; for (const id of ["locksTable", "triedTable"]) { const b = buttons(id)[0]; b.disabled = true; n++; await loadLocks(true, true);
-    out[id].push(buttons(id)[0] === b); b.disabled = false; }
-  n++; await loadLocks(true, true); out.after = ["locksTable", "triedTable"].map((id) => buttons(id).length === n);
-  document.activeElement = buttons("locksTable")[0]; n++; await loadLocks(true); out.asked = buttons("locksTable").length === n;
-  console.log(JSON.stringify(out));
-})();
-""")
-    ok("...the locks and the tried names: with the keyboard on Unlock or Remove, or its request running, that table waits, the other one and the badge do not",
-       bool(o) and o["first"] == [1, 1] and o["locksTable"] == [True] * 4 and o["triedTable"] == [True] * 4, o or raw)
-    ok("NEGATIVE: ...both are drawn again once nobody is in them, and at once when the page asks after a click",
-       bool(o) and o["after"] == [True, True] and o["asked"] is True, o or raw)
 else:
-    H.no_node(ok, "node is installed (the tables' refresh runs under it)")
+    H.no_node(ok, "node is installed (the table's refresh runs under it)")
 
 print("9-7 beacon-handover.js: the people list")
 pp = body(BH, "      const people = async () => {", "\n      };\n")

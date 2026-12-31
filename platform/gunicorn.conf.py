@@ -75,6 +75,25 @@ def _no_server_header():
 _no_server_header()
 
 
+# A request refused because its address sent too many (abuse_gate.py marks it) gets no line of its own: thousands of them
+# would push real errors out of the journal. abuse_gate.py writes one line a minute for all of them. Every other request
+# keeps its line.
+def _quiet_logger():
+    from gunicorn.glogging import Logger
+
+    class QuietLogger(Logger):
+        def access(self, resp, req, environ, request_time):
+            if not environ.get("lg.abuse_gate.refused"):
+                super().access(resp, req, environ, request_time)
+    return QuietLogger
+
+
+try:
+    logger_class = _quiet_logger()
+except Exception:              # noqa: BLE001  (another gunicorn layout: every line stays, the service still starts)
+    pass
+
+
 # A neutral answer to a request too malformed to reach Looking Glass (the user, 2026-11-20, after a scan: nmap's garbled
 # request got gunicorn's own error page, "Invalid Request Line '…'", which names the server to anyone who knows it, and
 # it repeated what was sent). The same plain page as every other error (neutral.plain_page): the status in plain words,

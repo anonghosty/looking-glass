@@ -44,6 +44,11 @@ GRANT_SECONDS = 120              # an every-time confirmation: used once, within
 ASK_SECONDS = 600                # how long an asked every-time request waits for its check
 ASK_MAX = 5000                   # asked requests kept at most (the oldest go first)
 SCRIPTED_LOG_SECONDS = 60        # refused scripted clicks: one audit entry per person in this time
+# the changes that name an account in their body, never in the web address: how the audit log names them (its older
+# entries read the same), and the word for a name that is no account's (no account can have it: auth.NAME_RE)
+ACCOUNT_TARGETS = {"/api/admin/users/change": "/api/admin/users/{}",
+                   "/api/admin/users/passkeys/reset": "/api/admin/users/{}/passkeys/reset"}
+NO_ACCOUNT = "(no such account)"
 # (methods, path pattern, extra test or None, kind, every time). The kinds' plain words are in WORDS.
 RULES = [
     ({"GET"}, r"/api/svc/hosts\.csv", None, "export", False),
@@ -54,7 +59,7 @@ RULES = [
     ({"GET"}, r"/api/advisory/[^/]+/export", None, "export", False),
     ({"GET", "POST"}, r"/api/intelligence(/report|/export\.csv)?", lambda: _arg("reveal") == "1", "reveal", False),
     ({"POST"}, r"/api/audit/trace", None, "trace", False),
-    ({"POST"}, r"/api/admin/users/[^/]+(/passkeys/reset)?", None, "accounts", True),
+    ({"POST"}, r"/api/admin/users/(change|passkeys/reset)", None, "accounts", True),
     ({"POST"}, r"/api/admin/roles", None, "accounts", True),
     ({"POST"}, r"/api/admin/invites(/[^/]+/revoke)?", None, "accounts", True),
     # ending one session (Admin, Sessions) and lifting a sign-in lock: account changes, every time like a kick
@@ -68,6 +73,11 @@ RULES = [
     ({"POST"}, r"/api/settings/asn-ranges", None, "settings", False),
     ({"POST"}, r"/api/admin/config", None, "settings", False),
     ({"POST"}, r"/api/admin/visitors/(unlock|exceptions)", None, "settings", False),      # visitor_memory.py
+    ({"POST"}, r"/api/admin/audit/known", None, "auditknown", True),                 # audit_known.py
+    ({"POST"}, r"/api/admin/activity/protection", None, "settings", False),            # activity_switches.py
+    ({"POST"}, r"/api/admin/activity/outside/switch", None, "settings", False),        # outside_sources.py
+    ({"POST"}, r"/api/admin/location-data", None, "settings", False),            # location_data.py
+    ({"POST"}, r"/api/(admin/activity/report|activity/report/(decide|release|summary|make|file|sent))", None, "report", False),      # visitor_reports.py
     # restarting the service (Configuration): it makes saved values apply, so it is a settings change like saving them
     ({"POST"}, r"/api/admin/config/restart", None, "settings", False),
     # the whole-codebase audit (2026-11-27, the user: "add to all"): the pipeline's API key, settings and held release,
@@ -86,6 +96,7 @@ RULES = [
     ({"POST"}, r"/api/advisory/[^/]+/(generate|send)", None, "advisory", False),
     # every change to a target (save, on, off, scope, TLP, key, delete); testing changes nothing and needs no check
     ({"POST"}, r"/api/connectors(?!/test\Z)(/.*)?", None, "connector", True),
+    ({"POST"}, r"/api/admin/keys/(save|remove)", None, "sourcekey", True),      # key_box.py: before the key is tested
     ({"POST"}, r"/api/passkeys(/[^/]+/remove)?", None, "passkeys", True),
     # one's own password (own_password.py, 2026-12-02): the current password AND this fresh check, every time
     ({"POST"}, r"/api/account/password", None, "password", True),
@@ -93,6 +104,9 @@ RULES = [
     ({"POST"}, r"/api/admin/signin-check", None, "signin", True),
     # the name the sign-in pages show (signin_name.py): what every visitor sees before sign-in, like the organisation
     ({"POST"}, r"/api/admin/signin-name", None, "settings", False),
+    # a change made at the server's command line, confirmed as the team's own or closed with a reason; the two files (incident_page.py)
+    ({"POST"}, r"/api/incident/(confirm|close)", None, "incident", True),
+    ({"POST"}, r"/api/incident/(export\.csv|report\.pdf)", None, "export", False),
     # Settings -> Update (platform_update.py): installing a release; looking for one changes nothing and needs no check
     ({"POST"}, r"/api/admin/update", lambda: _json().get("kind") == "update", "update", True),
 ]
@@ -105,8 +119,11 @@ WORDS = {"export": "download a complete or unmasked list", "reveal": "show leake
          "settings": "change the constituency or the configuration", "purge": "turn the quarterly purge on or off",
          "apikey": "change the pipeline's API key", "policy": "change the password policy",
          "advisory": "generate or send an advisory", "connector": "turn on or change a connector",
-         "passkeys": "add or remove a passkey", "password": "change your password", "signin": "change how sign-in is checked",
-         "update": "update Looking Glass", "mailcert": "accept the mail server's expired certificate"}
+         "sourcekey": "add, replace or remove a key", "passkeys": "add or remove a passkey", "password": "change your password", "signin": "change how sign-in is checked",
+         "update": "update Looking Glass", "mailcert": "accept the mail server's expired certificate",
+         "report": "make, approve, download or send an activity report",
+         "auditknown": "record a damaged line of the audit log as known",
+         "incident": "confirm or close a change made at the server"}
 _RULES = [(m, re.compile(p + r"\Z"), t, k, e) for m, p, t, k, e in RULES]
 # the permission a path's change needs, where it is certain (the route refuses without it: app.py api_settings)
 NEEDS_PERM = {"/api/settings": "settings", "/api/pipeline/apikey": "settings", "/api/pipeline/settings": "settings",
@@ -118,10 +135,15 @@ NEEDS_PERM = {"/api/settings": "settings", "/api/pipeline/apikey": "settings", "
 # step-up is asked first. tests/check_stepup_order.py proves it for every role: a role the route lets through is
 # always asked, a role it refuses never is.
 NEEDS_PERMS = [
-    (r"/api/admin/users/[^/]+(/passkeys/reset)?", ("users",)),
+    (r"/api/admin/users/(change|passkeys/reset)", ("users",)),
     (r"/api/admin/(roles|invites(/[^/]+/revoke)?|sessions/[^/]+/end|lockouts/unlock)", ("users",)),
-    (r"/api/admin/(config(/restart)?|visitors/(unlock|exceptions)|signin-check|signin-name|update|quarterly/purge)", ("settings",)),
+    (r"/api/admin/(config(/restart)?|location-data|keys/(save|remove)|visitors/(unlock|exceptions)|activity/protection|audit/known|signin-check|signin-name|update|quarterly/purge)", ("settings",)),
     (r"/api/(pipeline/(apikey|settings|release|mail-certificate)|organisation|password-policy(/force)?)", ("settings",)),
+    (r"/api/incident/(confirm|close|export\.csv|report\.pdf)", ("settings",)),
+    (r"/api/admin/activity/outside/switch", ("audit+settings",)),
+    (r"/api/admin/activity/report", ("settings+unmasked+export",)),      # an administrator who does an analyst's work now
+    (r"/api/activity/report/(decide|release|summary)", ("management",)),
+    (r"/api/activity/report/(make|file|sent)", ("advisory",)),
     (r"/api/connectors(/.*)?", ("settings",)),
     (r"/api/audit/trace", ("audit",)),
     (r"/api/admin/(tried-names/remove|decoys/(add|remove))", ("audit+users",)),
@@ -251,6 +273,19 @@ def install(app, ctx):
         h.update(request.get_data(cache=True) or b"")
         return h.hexdigest()
 
+    def told(path):
+        """What the audit log names for this request: its path, with the account it changes. A name that is no account's
+        is never written down."""
+        if path not in ACCOUNT_TARGETS:
+            return path
+        name = _json().get("name")
+        return ACCOUNT_TARGETS[path].format(name if isinstance(name, str) and users.get(name) else NO_ACCOUNT)
+
+    def told_when_asked(goal):
+        """The same for a check's own request, from the request this session was asked about; "" when none was."""
+        with glock:
+            return asked.get((skey(), *goal), {}).get("told", "")
+
     def window_left():
         at = session_field("stepup_at") or 0
         return max(0, int(at + WINDOW - time.time()))
@@ -292,8 +327,9 @@ def install(app, ctx):
             return None
         if kind == "passkeys" and public() and session_field("needs_passkeys") and store.count(u["user"]) < passkeys.MIN_PUBLIC:
             return None                      # registering the first passkeys right after signing in
+        names = told(p)
         if request.headers.get("X-LG-Scripted") == "1":
-            return refuse_scripted(kind, p)
+            return refuse_scripted(kind, names)
         if every:
             tok = request.headers.get("X-LG-Stepup") or ""
             with glock:
@@ -301,7 +337,7 @@ def install(app, ctx):
             body = request_print()
             if gr and gr["key"] == skey() and gr["kind"] == kind and gr["method"] == request.method and gr["path"] == p \
                     and gr.get("body") == body and time.monotonic() - gr["at"] < GRANT_SECONDS:
-                audit.add("stepup_used", user=u["user"], target=p, detail=f"{kind}: confirmed for this action")
+                audit.add("stepup_used", user=u["user"], target=names, detail=f"{kind}: confirmed for this action")
                 return None
             with glock:
                 now = time.monotonic()                 # never set back, as the server's clock can be
@@ -312,11 +348,11 @@ def install(app, ctx):
                 # the kind is kept with the asked request: the grant is made from this entry, never from the rules
                 # read again during the check's own request (its body is the check's, so a rule that tests the body,
                 # Update's, never matched there and no grant was made; review 2026-12-15)
-                asked[(skey(), request.method, p)] = {"body": body, "at": now, "kind": kind}
+                asked[(skey(), request.method, p)] = {"body": body, "at": now, "kind": kind, "told": names}
         elif window_left() > 0:
             return None
         h, also = how()
-        audit.add("stepup_asked", user=u["user"], target=p, detail=f"{kind}: {h}" + (" (every time)" if every else ""))
+        audit.add("stepup_asked", user=u["user"], target=names, detail=f"{kind}: {h}" + (" (every time)" if every else ""))
         own = {"confirm": UNLOCK_CONFIRM} if (request.method, p) == UNLOCK else {}
         return jsonify(error=f"Confirm it is you to {WORDS[kind]}.", stepup=h, also_passkey=also, every_time=every,
                        kind=kind, action=WORDS[kind], **own), 403
@@ -373,7 +409,7 @@ def install(app, ctx):
         if stp is None:
             throttle.failed(ip, name)
             throttle.code_failed(name, ip=ip)          # counted for the account from every address, as at sign-in
-            audit.add("stepup_failed", user=name, detail="wrong or reused authenticator code")
+            audit.add("stepup_failed", user=name, target=told_when_asked(target()), detail="wrong or reused authenticator code")
             return jsonify(error="Wrong or already used code."), 401
         throttle.ok(ip, name)                          # (the account-wide code count is not cleared: it slides)
         return None
@@ -385,7 +421,7 @@ def install(app, ctx):
         wait = f"Try again in {address_jail.words(m)}"
         if throttle.address_locked(ip):
             return jsonify(error=f"Sign-ins from this address are locked after too many failed ones. {wait}. An administrator "
-                           "can lift the lock on Admin > Locked sign-ins."), 429
+                           "can lift the lock on LG Activity > Access locks."), 429
         return jsonify(error=f"{own} {wait}."), 429
 
     @app.route("/api/stepup/code", methods=["POST"])
@@ -400,7 +436,7 @@ def install(app, ctx):
         if refused:
             return refused
         t = target()
-        audit.add("stepup_ok", user=name, target=t[1], detail="authenticator code")
+        audit.add("stepup_ok", user=name, target=told_when_asked(t) or t[1], detail="authenticator code")
         return jsonify(finish(t))
 
     @app.route("/api/stepup/passkey/options", methods=["POST"])
@@ -427,7 +463,8 @@ def install(app, ctx):
             passkeys.authenticate(store, challenges, "stepup:" + skey(), name, b.get("credential") or {}, rp, origin)
         except ValueError as e:
             throttle.failed(ip, name)
-            audit.add("stepup_failed", user=name, detail=f"passkey: {(getattr(e, 'detail', '') or str(e))[:120]}")
+            audit.add("stepup_failed", user=name, target=told_when_asked(target()),
+                      detail=f"passkey: {(getattr(e, 'detail', '') or str(e))[:120]}")
             return jsonify(error=words(e)), 401
         throttle.ok(ip, name)
         return None
@@ -444,7 +481,7 @@ def install(app, ctx):
         if refused:
             return refused
         t = target()
-        audit.add("stepup_ok", user=name, target=t[1], detail="passkey")
+        audit.add("stepup_ok", user=name, target=told_when_asked(t) or t[1], detail="passkey")
         return jsonify(finish(t))
 
     # ---------------- lifting a sign-in lock: the same two checks, not stopped by the lock of the ADDRESS (UNLOCK above)
@@ -487,7 +524,7 @@ def install(app, ctx):
     @app.route("/account")
     def account_page():
         if not me():
-            return redirect("/login?next=/account")
+            return redirect("/login")
         rp, why = passkeys.rp_of(request.host, request.is_secure)
         return render_template("account.html", is_public=public(), minimum=passkeys.MIN_PUBLIC, enrol=request.args.get("enrol") == "1",
                                can=bool(rp), why="" if rp else why)
@@ -566,14 +603,15 @@ def install(app, ctx):
         return jsonify(ok=True, passkeys=store.public_list(name))
 
     # ---------------- an administrator's reset (a person who lost every passkey): every time, audited
-    @app.route("/api/admin/users/<name>/passkeys/reset", methods=["POST"])
-    def api_passkeys_reset(name):
+    @app.route("/api/admin/users/passkeys/reset", methods=["POST"])
+    def api_passkeys_reset():
         who = me()
         if not who or not csrf_ok() or "users" not in (getattr(g, "user", None) or {}).get("perms", ()):
             return jsonify(error="Refused."), 403
         if not ctx["fresh"]():
             return jsonify(error=lockouts.old_session(throttle, client()[0], "Sign in again first (sessions older than 12 hours can only view)."), reauth=True), 403
-        if not users.get(name):
+        name = _json().get("name")                         # in the body: a web address ends in logs
+        if not isinstance(name, str) or not users.get(name):
             return jsonify(error="No such account."), 404
         if name == who:
             first = name == first_administrator.name_of(users.data)      # no other administrator can: the server command

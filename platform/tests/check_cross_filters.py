@@ -97,7 +97,7 @@ for fam in families:
     base = sp + [seed(sp)]
     st = get("/api/svc/stats", base + [("n", "200")])
     bubbles = {r["value"]: r["count"] for r in st["breakdowns"]["service"]}
-    hosts = {h for h in fam_of.get(fam, ()) if len(per_host[h]) > 1}
+    hosts = {h for h in fam_of.get(fam, ()) if h and len(per_host[h]) > 1}      # a record without an address is no host
     expect_total = sum(1 for e in raw if (e["ip_ref"] or e["ip"]) in hosts)
     ok(f"{fam} + several reports: {st['total']:,} records (independent count {expect_total:,})", st["total"] == expect_total)
     for svc, n in sorted(bubbles.items(), key=lambda kv: -kv[1])[:6]:
@@ -112,7 +112,7 @@ day_issues = {r["ip"]: set(r["issues"]) for r in whole["rows"]}
 for sel in [[("service", "Block List")], [("family", "Blocklisted")], [("service", "DNS Open Resolvers")], [("family", "Compromised")]]:
     name = sel[0][1]
     sel_hosts = {e["ip"] for e in raw if (e["service"] if sel[0][0] == "service" else e["family"]) == name}
-    multi_hosts = {h for h in sel_hosts if len(day_issues.get(h, ())) > 1}
+    multi_hosts = {h for h in sel_hosts if h and len(day_issues.get(h, ())) > 1}
     table = get("/api/svc/drill", sel + [("metric", "multi"), ("all", "1")])
     view = sel + [("multi", "seed:" + urllib.parse.urlencode(sel))]
     st = get("/api/svc/stats", view + [("n", "200")])

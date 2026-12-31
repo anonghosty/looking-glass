@@ -1931,6 +1931,13 @@ def waits(base):
         return db.execute("SELECT * FROM waiting ORDER BY rowid").fetchall()
 
 
+def waited_since(base, days):
+    """The e-mails noted as waiting have waited for so many days."""
+    with contextlib.closing(sqlite3.connect(base / ".mail_state.sqlite")) as db:
+        db.execute("UPDATE waiting SET since = ?", ((sp.dt.datetime.now() - sp.dt.timedelta(days=days)).isoformat(timespec="seconds"),))
+        db.commit()
+
+
 def waited_for_room():
     """An attachment that found no room is saved once there is, also when its e-mail is older than the days a run lists."""
     with folder() as d:
@@ -1983,6 +1990,21 @@ def waited_and_gone():
            and waits(base) == [], f"{box.asked} {r['warnings']}")
 
 
+def waited_nearly_too_long():
+    """Up to the last of the 60 days an e-mail is read by itself, however old it is, and the guide says so."""
+    with folder() as d:
+        base, box = Path(d), Aged([("k-old", mail(GOOD))])
+        with disk(1000):
+            run(base, box)
+        waited_since(base, 59)
+        box.age = 70
+        r = run(base, box)
+        ok("an e-mail that waited 59 days, no longer listed: read by itself, its report is loaded, nothing said", box.asked == ["k-old"]
+           and r["loaded"] == [GOOD_CSV] and not r["errors"] and "emails_waited_out" not in r["warnings"], f"{box.asked} {r['errors']} {r['warnings']}")
+    guide = " ".join((Path(sp.__file__).parent / "README.md").read_text(encoding="utf-8").split())
+    ok("…README.md says so, with the days the code has", f"for up to {ms.MailState.WAITING_DAYS} days, also when it is older than `EMAIL_DAYS`" in guide)
+
+
 def waited_too_long():
     """After 60 days an e-mail is no longer asked for, and that is said: once, and only of one that is lost."""
     said = "1 e-mail(s) waited 60 days for room on the disk and are no longer asked for; load them with shadowserver run --days N"
@@ -1993,11 +2015,11 @@ def waited_too_long():
             base, box = Path(d), Aged([("k-old", mail(GOOD))])
             with disk(1000):
                 run(base, box)
-            with contextlib.closing(sqlite3.connect(base / ".mail_state.sqlite")) as db:
-                db.execute("UPDATE waiting SET since = ?", ((sp.dt.datetime.now() - sp.dt.timedelta(days=61)).isoformat(),))
-                if read:
+            waited_since(base, 61)
+            if read:
+                with contextlib.closing(sqlite3.connect(base / ".mail_state.sqlite")) as db:
                     db.execute("INSERT INTO messages VALUES ('k-old', ?)", (sp.dt.datetime.now().isoformat(),))
-                db.commit()
+                    db.commit()
             box.age = age
             r = run(base, box)
             ok(f"an e-mail that waited over 60 days, {label}", box.asked == ([] if age else ["k-old"]) and waits(base) == []
@@ -2013,7 +2035,10 @@ def many_wait():
             r = run(base, box)
         ok("twelve e-mails without room, at most five noted: the first five, the log says how many more",
            [w[0] for w in waits(base)] == [f"k{i}" for i in range(5)] and "7 more e-mail(s) wait" in r["log"], str(waits(base)))
+        said = r["warnings"].get("emails_not_noted", {})
+        ok("…and so does the bell, with what to run", said.get("count") == 7 and "shadowserver run --days N" in said.get("text", ""), str(said))
         r = run(base, box)
+        ok("…nothing of it once there is room", "emails_not_noted" not in r["warnings"], str(r["warnings"]))
         ok("…the others are still listed: with room all twelve are loaded", set(r["loaded"]) == csvs(*range(12)) and not r["errors"], str(r["errors"]))
     with folder() as d:
         st = ms.MailState(Path(d) / "s.sqlite")
@@ -2083,7 +2108,7 @@ def imap_waited():
 
 
 print("An e-mail whose files found no room on the disk")
-for group in (waited_for_room, waited_is_checked, waited_and_gone, waited_too_long, many_wait, waiting_table_damaged, imap_waited):
+for group in (waited_for_room, waited_is_checked, waited_and_gone, waited_nearly_too_long, waited_too_long, many_wait, waiting_table_damaged, imap_waited):
     attempt(group.__name__, group)
 
 

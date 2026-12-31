@@ -24,6 +24,10 @@ like them so the bell shows them as they are:
   - this computer's addresses no longer match the HTTPS certificate or MongoDB's listening address (network changes)
   - a right password without a finished sign-in, the first level, for 7 days (signin_watch.BELL)
   - a line of the audit log that is no entry, while it is there (the same look, signin_watch.BELL)
+  - an attack story of LG Activity that needs a decision, once, only while its alerts are on (activity_bell.py)
+  - these alerts are off after having been on: since when and by whom, for every administrator, until they are on again; nobody can
+    clear it (an alert's "stays"). And their file cannot be read (activity_switches.py)
+  - a damaged file in data/ was set aside, while its copy is there (kept_aside.py)
   - a sign-in lock was lifted from an address that was locked itself, for 7 days (lock_lift_watch.py)
   - someone was shown unusually many hosts within an hour, for 7 days; that count failed, or is off (much_viewed.py)
   - someone tried to act against the first administrator (7 days), or none is marked (first_administrator.py)
@@ -42,6 +46,7 @@ like them so the bell shows them as they are:
   - the data folder more open than 0700, checked at start and while it stays so (data_mode_check.py)
   - the values kept on Settings → Configuration are NOT in use: applying them failed at start, data/config.json cannot
     be read, or the process never applied them (config_page.apply_problem; the same words on that page)
+  - the saved keys of the outside sources cannot be read or are gone (source_keys.py)
   - for the person themselves only: a passkey added to or removed from their own account, for 7 days (stepup.py
     writes data/passkey_events.json; review 2026-11-25: a passkey added from a session left signed in must not go
     unnoticed). These are personal: they are not in current(), so no other account and no monitor lists them.
@@ -56,7 +61,10 @@ import re
 import threading
 import time
 
+import activity_bell
+import activity_switches
 import address_jail
+import kept_aside
 import lock_lift_watch
 import much_viewed
 import people
@@ -68,6 +76,7 @@ import switches
 import filesig  # noqa: E402
 
 RESTART_SHOW_S = 24 * 3600
+ALERTS_OFF = "activity-alerts-off:"      # the key of the line that says so begins so
 BUSY_REUSE_S = 60          # the bell's list while report days load: reused at most this long (Alerts._bell_current)
 GAP_SHOW_S = 7 * 24 * 3600
 
@@ -213,6 +222,11 @@ def note_audit_write(failing, recovered=None, now=None):
         _AUDIT["failing"] = failing
         if recovered:
             _AUDIT["recovered"], _AUDIT["at"] = dict(recovered), now or time.time()
+
+
+def not_written(f):
+    """What happened to the entries of a gap, in words (auth.Audit)."""
+    return "could not be written" + (" or not put on the disk for certain" if f.get("uncertain") else "")
 
 
 def note_audit_past(rec, now=None):
@@ -387,11 +401,12 @@ class Alerts:
         if now is None and self._last_current is not None and loader_gate.busy() \
                 and time.monotonic() - self._last_current[0] < BUSY_REUSE_S:
             # the data guard's items depend on who asks (administrators only, never in demo mode): never handed on
-            # from another person's read, always read for this one (review 2026-12-15, B15-2)
-            return list(self._last_current[1]) + self._data_guard(None)
+            # from another person's read, always read for this one (review 2026-12-15, B15-2). That the alerts are off
+            # holds from the moment somebody switched them
+            return list(self._last_current[1]) + self._data_guard(None) + self._alerts_off()
         out = self.current(now)
         if now is None:
-            self._last_current = (time.monotonic(), [a for a in out if not str(a.get("key", "")).startswith("data-guard:")])
+            self._last_current = (time.monotonic(), [a for a in out if not str(a.get("key", "")).startswith(("data-guard:", ALERTS_OFF))])
         return list(out)
 
     def _pipeline_status(self):
@@ -490,14 +505,14 @@ class Alerts:
         if fa:
             out.append({"key": f"audit-write:{round(fa['since'])}", "problem": True,
                         "title": "The audit log cannot be written",
-                        "text": (f"since {_when(fa['since'])}, {fa['count']} audit entr{'y' if fa['count'] == 1 else 'ies'} could not "
-                                 f"be written ({fa['error']}). Free disk space or fix the data folder's permissions; once it "
+                        "text": (f"since {_when(fa['since'])}, {fa['count']} audit entr{'y' if fa['count'] == 1 else 'ies'} "
+                                 f"{not_written(fa)} ({fa['error']}). Free disk space or fix the data folder's permissions; once it "
                                  "works again, the gap is written into the log."),
                         "at": fa["last"], "link": "/audit"})
         elif rec and now - rec_at < GAP_SHOW_S:
             out.append({"key": f"audit-gap:{round(rec['since'])}", "problem": True,
-                        "title": "Audit entries were lost",
-                        "text": (f"{rec['count']} audit entr{'y' if rec['count'] == 1 else 'ies'} could not be written between "
+                        "title": "Audit entries may be lost" if rec.get("uncertain") else "Audit entries were lost",
+                        "text": (f"{rec['count']} audit entr{'y' if rec['count'] == 1 else 'ies'} {not_written(rec)} between "
                                  f"{_when(rec['since'])} and {_when(rec['last'])} ({rec['error']}). The gap is recorded in the "
                                  "audit log; tell your auditor."),
                         "at": rec_at, "link": "/audit"})
@@ -520,6 +535,7 @@ class Alerts:
         out += self._no_caddy_internal(now)
         out += self._proxy_not_trusted(now)
         out += self._config_not_applied(now)
+        out += self._source_keys(now)
         out += self._mail_tls_off(now)
         out += self._mail_cert(st, now)
         out += self._unclear_switches(now)
@@ -529,6 +545,10 @@ class Alerts:
         out += self._lock_lifts(now)
         out += self._much_viewed(now)
         out += self._signins(now)
+        out += activity_bell.BELL.items(self.env)
+        out += self._alerts_off()
+        out += self._switches_unreadable(now)
+        out += kept_aside.bell(self.data)
         out += address_jail.bell((_read_json(os.path.join(self.data, "login_counters.json")) or {}).get("told"), now)
         out += self._addresses(now)
         out += count_alerts(now)
@@ -543,6 +563,7 @@ class Alerts:
         out += self._data_mode(now)
         out += self._workers_fresh(now)
         out += self._backup_fresh(now)
+        out += self._evidence(now)
         out += self._ops_day(now)
         out += self._pipeline_secrets(now)
         out += self._update_login(now)
@@ -637,10 +658,11 @@ class Alerts:
     def _signups(self):
         """People who signed up and wait for an administrator's approval (the user, 2026-11-19: the administrators were not
         told). One alert for all of them; its key changes when someone new signs up, so clearing it hides it until then."""
+        import auth
         users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
         waiting = []
         for name, u in users.items():
-            if isinstance(u, dict) and u.get("status") == "pending" and not str(name).startswith("lg-selftest"):
+            if isinstance(u, dict) and u.get("status") == "pending" and not str(name).startswith(auth.TEST_PREFIX):
                 at = float((u.get("registered") or {}).get("at") or u.get("created") or 0)
                 waiting.append((at, _who(name, u)))
         if not waiting:
@@ -656,18 +678,23 @@ class Alerts:
 
     def _kept_names(self, now):
         """Accounts under a name Looking Glass uses itself (KEPT_NAMES: sign-up refuses them since 2026-12-21, one from
-        before keeps it): the audit log shows their actions as the automation key's. By full name or person code."""
+        before keeps it): the audit log shows their actions as the automation key's; and under one of the code's other own
+        names (people.SYSTEM, refused since 2026-12-29), shown as Looking Glass's. By full name or person code."""
         users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
-        names = sorted(n for n, u in users.items() if str(n).lower() in KEPT_NAMES and isinstance(u, dict)
-                       and u.get("status") in ("active", "pending"))
-        if not names:
-            return []
-        return [{"key": f"kept-names:{len(names)}:{round(day_start(now))}", "problem": True,
-                 "title": f"{len(names)} account(s) use a name kept for Looking Glass itself",
-                 "text": (f"{', '.join(_who(n, users[n]) for n in names)}: the sign-in names {' and '.join(KEPT_NAMES)} are Looking "
-                          "Glass's own, so the audit log cannot tell this person from the automation key. Nothing was "
-                          "changed: give them a sign-up link under another name, then remove this account on the Admin page."),
-                 "at": day_start(now), "link": "/admin", "perms": ("users",)}]
+        out = []
+        for key, kept, taken_for in (("kept-names", KEPT_NAMES, "the automation key"),
+                                     ("own-names", sorted(people.SYSTEM - set(KEPT_NAMES)), "Looking Glass itself")):
+            names = sorted(n for n, u in users.items() if str(n).lower() in kept and isinstance(u, dict)
+                           and u.get("status") in ("active", "pending"))
+            if not names:
+                continue
+            out.append({"key": f"{key}:{len(names)}:{round(day_start(now))}", "problem": True,
+                        "title": f"{len(names)} account(s) use a name kept for Looking Glass itself",
+                        "text": (f"{', '.join(_who(n, users[n]) for n in names)}: the sign-in names {', '.join(kept[:-1])} and {kept[-1]} are "
+                                 f"Looking Glass's own, so the audit log cannot tell this person from {taken_for}. Nothing was "
+                                 "changed: give them a sign-up link under another name, then remove this account on the Admin page."),
+                        "at": day_start(now), "link": "/admin", "perms": ("users",)})
+        return out
 
     def _reserved_accounts(self, now):
         """Accounts under the checks' names (lg-test-*: sign-up refuses them since 2026-11-29, but one registered before
@@ -675,8 +702,9 @@ class Alerts:
         administrators are told, every account by full name or person code (never the sign-in name; the names' hash
         only in the key), until it is renamed or removed (review 2026-11-29). The same case-sensitive prefix as
         auth.Audit.is_selftest (auth.CHECK_PREFIX): exactly the accounts whose entries that hides."""
+        import auth
         users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
-        names = sorted(n for n, u in users.items() if str(n).startswith("lg-test-")
+        names = sorted(n for n, u in users.items() if str(n).startswith(auth.CHECK_PREFIX)
                        and isinstance(u, dict) and u.get("status") in ("active", "pending"))
         if not names:
             return []
@@ -723,7 +751,7 @@ class Alerts:
         tally = tally if isinstance(tally, dict) else {}
         out = []
         for name, u in users.items():
-            if not isinstance(u, dict) or str(name).startswith(("lg-selftest-", "lg-test-")):
+            if not isinstance(u, dict) or str(name).startswith((auth.TEST_PREFIX, auth.CHECK_PREFIX)):
                 continue
             hid = hashlib.sha256(str(name).encode()).hexdigest()[:12]           # never the sign-in name in a key
             t, seen = tally.get(str(name).lower()), u.get("wrong_codes_seen")
@@ -733,8 +761,8 @@ class Alerts:
                             "title": f"{n} wrong authenticator codes for {_who(name, u)}",
                             "text": (f"since their last sign-in, from {m} address{'es' if m != 1 else ''}, the latest at "
                                      f"{_when(last)}. They are told when they next sign in. If it was not them, someone "
-                                     "may know their password: ask them to change it (a lock shows under Admin, Locked "
-                                     "sign-ins)."),
+                                     "may know their password: ask them to change it (a lock shows on LG Activity, "
+                                     "Access locks)."),
                             "at": last, "link": "/admin", "perms": ("users",)})
             elif (isinstance(seen, dict) and int(seen.get("n") or 0) >= auth.WRONG_CODES_TELL_ADMINS
                   and now - float(seen.get("at") or 0) < 7 * 86400):
@@ -806,10 +834,11 @@ class Alerts:
         it ends) still active more than 2 hours after it was made: the retest did not finish its clean-up. One alert per
         account; administrators only."""
         import hashlib
+        import auth
         users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
         out = []
         for name, u in users.items():
-            if not (str(name).startswith("lg-selftest-") and isinstance(u, dict) and u.get("status", "active") == "active"):
+            if not (str(name).startswith(auth.TEST_PREFIX) and isinstance(u, dict) and u.get("status", "active") == "active"):
                 continue
             try:
                 made = float(u.get("created") or 0)
@@ -922,6 +951,7 @@ class Alerts:
         with authenticator codes only, which a look-alike site can relay. Close it off, or switch it to public, which
         requires passkeys."""
         import ipaddress
+        import auth
         spec = str(self.env.get("VIEWER_NETWORKS") or "").strip().lower()
         mode = str(self.env.get("ACCESS_MODE") or "").strip().lower()
         if spec in ("any", "*", "all", "0.0.0.0/0") or mode == "public":
@@ -935,7 +965,7 @@ class Alerts:
                 at, ip = float(last.get("at") or 0), ipaddress.ip_address(str(last.get("ip") or "").split("%")[0])
             except ValueError:
                 continue
-            if now - at < 7 * 86400 and ip.is_global and not str(name).startswith("lg-selftest"):
+            if now - at < 7 * 86400 and ip.is_global and not str(name).startswith(auth.TEST_PREFIX):
                 seen.append((at, str(ip), _who(name, u)))
         if not seen:
             return []
@@ -997,6 +1027,15 @@ class Alerts:
                           "runs on .env and the defaults. The service log says more: journalctl -u looking-glass."),
                  "at": day_start(now), "link": "/settings#config"}]
 
+    @staticmethod
+    def _source_keys(now):
+        """The saved keys of the outside sources cannot be read or are gone (source_keys.py): goes once they are back."""
+        import hashlib
+        import source_keys
+        why = source_keys.BOX.problem()
+        return [{"key": f"source-keys:{hashlib.sha256(why.encode()).hexdigest()[:12]}", "problem": True, "title": "Saved keys cannot be read",
+                 "text": why, "at": day_start(now), "link": "/settings#keys"}] if why else []
+
     def _no_caddy_internal(self, now):
         """An internal installation (ACCESS_MODE=private) with no Caddy in front (the user, 2026-11-24, decision C2a): its
         own server faces the office network, where a few deliberately slow connections from inside can hold it up. Said
@@ -1031,16 +1070,17 @@ class Alerts:
 
     def _proxy_not_trusted(self, now):
         """Looking Glass's own Caddy leads to this port and TRUST_PROXY is off, so everyone has Caddy's address and one guesser
-        locks out all. Known from that Caddyfile and the setting alone, never from a request. Said every day until it is set."""
+        locks out all; that address is also the server's own, which abuse_gate.py does not count. Known from that Caddyfile
+        and the setting alone, never from a request. Said every day until it is set."""
         port = str(self.env.get("LG_PORT") or "5000").strip()
         if switches.on("TRUST_PROXY", self.env) or f"reverse_proxy https://127.0.0.1:{port} {{" not in self._own_caddyfile():
             return []
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
         return [{"key": f"proxy-not-trusted:{day}", "problem": True,
                  "title": "Caddy is in front, but TRUST_PROXY is off",
-                 "text": ("Everyone counts as one address, so wrong passwords from one person can lock out all. On the server, set "
-                          "TRUST_PROXY=1 in the platform's .env, then run deploy/reload.sh. This reminder comes every day until "
-                          "then."),
+                 "text": ("Everyone counts as one address, so wrong passwords from one person can lock out all, and nobody who sends "
+                          "too many requests is slowed down. On the server, set TRUST_PROXY=1 in the platform's "
+                          ".env, then run deploy/reload.sh. This reminder comes every day until then."),
                  "at": day_start(now), "link": "/settings#monitor"}]
 
     def mail_tls_off(self):
@@ -1051,6 +1091,33 @@ class Alerts:
         if (penv.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap" or switches.on("IMAP_VERIFY_TLS", penv):
             return False
         return not pipeline_link.not_used(pdir)               # asked last: it looks at every file there
+
+    def _alerts_off(self):
+        """The alerts of LG Activity are off after having been on. It stays in every administrator's bell until they are on again."""
+        off = activity_switches.STORE.off_since(self.env)
+        if off is None:
+            return []
+        who = "in the server's settings file"
+        if off["by"]:
+            users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+            who = f"by {_who(off['by'], users.get(off['by']))}"
+        since = f" since {_when(off['at'])}" if off["at"] else ""
+        return [{"key": f"{ALERTS_OFF}{int(off['at'])}", "problem": True, "stays": True, "at": off["at"], "link": "/activity#abuse",
+                 "title": f"LG Activity alerts are off{since}, switched off {who}",
+                 "text": "This bell tells of no attack story until they are on again. LG Activity still shows them. This message cannot be cleared."}]
+
+    def _switches_unreadable(self, now):
+        """data/activity_switches.json cannot be read: what was last known stays. Said every day until it can be."""
+        store = activity_switches.STORE
+        if not store.broken():
+            return []
+        lock, bell = ("on" if store.on(w, self.env) else "off" for w in ("lock", "bell"))
+        return [{"key": f"activity-switches:{time.strftime('%Y-%m-%d', time.gmtime(now))}", "problem": True,
+                 "title": "The switches of LG Activity cannot be read",
+                 "text": f"data/{activity_switches.FILE} is damaged or gone. Until it can be read, the automatic lock is {lock} and the alerts are {bell}. "
+                         "Bring the file back from the backup, or write ABUSE_LOCK and ACTIVITY_BELL as 1 or 0 in the platform's .env and run "
+                         "deploy/reload.sh. This reminder comes every day until then.",
+                 "at": day_start(now), "link": "/activity#abuse"}]
 
     def _unclear_switches(self, now):
         """An on/off setting that switches a protection has a value that is neither: it counts as its safe side and is
@@ -1368,6 +1435,14 @@ class Alerts:
         except Exception:                                # noqa: BLE001  never break the bell over this
             return []
 
+    def _evidence(self, now):
+        """The second computer that keeps a copy (evidence_send.py): it does not answer, or its copy does not fit; administrators only."""
+        try:
+            import evidence_send
+            return evidence_send.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
     def _pipeline_secrets(self, now):
         """A file of the database pipeline that looks like it holds a secret, outside .env, env_backups/ and secrets/
         (the pipeline's content check at each run, and the daily check of shared/: pipeline_secrets.py). One alert per
@@ -1498,7 +1573,7 @@ class Alerts:
         mine = set(self._seen().get(user) or [])
         out = []
         for a in self.personal(user, now) + (self._bell_current(now) if current else []):
-            if a["key"] in mine:
+            if a["key"] in mine and not a.get("stays"):
                 continue
             perms = a.get("perms") or ("settings",)
             if a["key"].startswith("passkey-"):
@@ -1513,24 +1588,27 @@ class Alerts:
             out.append({"id": "sys:" + a["key"], "number": "System", "case": False, "network": "", "title": a["title"],
                         "status": "system", "status_label": "Needs a look" if a["problem"] else "For your information",
                         "by": "Looking Glass", "text": a["text"], "updates": 1, "at": float(a["at"] or 0),
-                        "when": _when(a["at"]), "waiting": a["problem"], "link": link})
+                        "when": _when(a["at"]), "waiting": a["problem"], "link": link, **({"stays": True} if a.get("stays") else {})})
         # what waits for them first, then what is only for their information; newest first in each (2026-11-29: a
         # new sign-up alert was fifth, below the day before's)
-        out.sort(key=lambda i: (not i["waiting"], -i["at"]))
+        # one that stays before all, so that the end of a long list never cuts it off
+        out.sort(key=lambda i: (not i.get("stays"), not i["waiting"], -i["at"]))
         return out
 
     def clear(self, user, ids):
-        """Hide these alerts (ids 'sys:<key>') for this person; keys that no longer apply are dropped."""
+        """Hide these alerts (ids 'sys:<key>') for this person; keys that no longer apply are dropped.
+        One that stays is never hidden, nor counted."""
         keys = {i[4:] for i in ids if isinstance(i, str) and i.startswith("sys:")}
         if not keys:
             return 0
-        live = {a["key"] for a in self.personal(user) + self.current()}
+        live = {a["key"] for a in self.personal(user) + self.current() if not a.get("stays")}
         with self.lock:
             d = self._seen()
             before = set(d.get(user) or [])
             mine = (before | keys) & live
             if not signin_watch.BELL.good:        # after a start its items are not known yet: their marks stay
                 mine |= {k for k in before if k.startswith("signin-")}
+            mine |= {k for k in before if activity_bell.BELL.holds(k)}
             d[user] = sorted(mine)
             tmp = f"{self.seen_path}.{os.getpid()}.tmp"
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

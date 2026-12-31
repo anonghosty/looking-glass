@@ -19,9 +19,9 @@ before had, the answer says so (complete false, with both report counts) and giv
 report is never read as a drop.
 
 Worked out in the background, never while a page waits: a request gets the last answer for the replay day (or none
-yet) and, when it is older than SPIKE_CACHE_SECONDS (default 600), starts one refresh. A refresh first compares the
-rows per report (cheap indexed counts) and the constituency's version with the last time, and counts again only when
-something changed.
+yet) and, when it is older than SPIKE_CACHE_SECONDS (default 600), starts one refresh. One that failed is
+tried again RETRY_S later at the earliest, not at every ask. A refresh first compares the rows per report (cheap
+indexed counts) and the constituency's version with the last time, and counts again only when something changed.
 
 GET /api/overview/spikes -> {comms: {...}, services: {...}}; each: {day, before_day, today, before, change, kind
 ("spike" | "drop" | ""), scope ("all" | "part" | ""), causes: [{what, report, before, today}]}. For the roles whose
@@ -52,6 +52,7 @@ CACHE_S = _env("SPIKE_CACHE_SECONDS", 600)
 # a day still arriving is not compared: no notice until it has at least this share of the reports the day before had
 # (2026-11-17: the replay began a day when one report of about 50 had come in, and the notice read "drop")
 COMPLETE_SHARE = finite(os.environ.get("SPIKE_COMPLETE_SHARE", 0.8), 0.8)
+RETRY_S = 60               # after a refresh that failed: no new one before this many seconds
 MAX_CAUSES = 3
 DAY = timedelta(days=1)
 
@@ -136,11 +137,16 @@ class Spikes:
         self.lock = threading.Lock()
         self.cache = {}          # platform -> {"day", "key", "at", "res"}
         self.running = set()     # platforms with a refresh under way (one at a time each)
+        self.failed = {}         # platform -> when its last refresh failed (time.monotonic), until one works
 
     def _key(self, p, start):
         """What the answer depends on: the rows per report of both days (cheap indexed counts) and the constituency."""
         sig = lambda d: tuple(sorted((p["signature"](d) or {}).items()))     # noqa: E731
         return sig(start), sig(start - DAY), p["version"]() if p.get("version") else 0
+
+    def _may_try(self, platform):
+        """Whether no refresh of this platform failed in the last RETRY_S (under the lock)."""
+        return platform not in self.failed or time.monotonic() - self.failed[platform] >= RETRY_S
 
     def refresh(self, platform, start):
         """Works one platform's answer out (in a background thread; tests call it directly)."""
@@ -150,16 +156,23 @@ class Spikes:
             with self.lock:
                 hit = self.cache.get(platform)
                 if hit and hit["day"] == start and hit["key"] == key:
+                    self.failed.pop(platform, None)
                     hit["at"] = time.time()           # nothing changed: the answer stands
                     return hit["res"]
             labels = {s["name"]: s.get("label") or s["name"] for s in p["sources"]()}
             res = compare(count_day(p, start), count_day(p, start - DAY), labels, start, by_infection=p.get("by_infection", False))
             with self.lock:
                 self.cache[platform] = {"day": start, "key": key, "at": time.time(), "res": res}
+                self.failed.pop(platform, None)
             return res
-        except Exception:                             # noqa: BLE001  (the buttons simply show no notice)
+        except Exception as exc:                      # noqa: BLE001  (the buttons simply show no notice)
+            with self.lock:
+                again = platform in self.failed
+                self.failed[platform] = time.monotonic()
             log = self.ctx.get("logger")
-            if log:
+            if log and again:                         # in full the first time, then one line, until it works again
+                log.error("Spike notice: %s still could not be worked out (%s)", platform, type(exc).__name__)
+            elif log:
                 log.exception("Spike notice: %s could not be worked out", platform)
             return None
         finally:
@@ -178,7 +191,7 @@ class Spikes:
                 fresh = hit is not None and hit["day"] == start
                 if fresh:
                     out[platform] = hit["res"]
-                due = not fresh or time.time() - hit["at"] >= CACHE_S
+                due = (not fresh or time.time() - hit["at"] >= CACHE_S) and self._may_try(platform)
                 start_now = due and platform not in self.running
                 if start_now:
                     self.running.add(platform)

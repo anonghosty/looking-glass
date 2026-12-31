@@ -21,8 +21,6 @@ import functools
 import hashlib
 import itertools
 import json
-import logging
-import os
 import re
 import threading
 import time
@@ -31,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import address_blocks
+from backup_fresh import env_number
 import counting_keys as _ck
 import issue_tags
 import load_stamps
@@ -281,13 +280,7 @@ def day_max_age_seconds():
     import: services_api.py and app.py import this module before app.py loads .env, so a value read at import missed
     .env whenever the app was started without gunicorn.conf.py (tracking row 20). A value that is not a whole number is
     logged as an error and the default is used."""
-    raw = os.environ.get("DAY_MAX_AGE_SECONDS", "3600")
-    try:
-        return int(raw)
-    except ValueError:
-        logging.getLogger("looking-glass").error(
-            "DAY_MAX_AGE_SECONDS=%r is not a whole number: 3600 is used instead (docs/CONFIGURATION.md)", raw)
-        return 3600
+    return env_number("DAY_MAX_AGE_SECONDS", 3600)
 
 
 class Day:

@@ -10,6 +10,7 @@ cannot finish, and shows every name whatever the locale:
 3. the four unit templates (looking-glass, -update, -connectors, -unusual) set LANG=C.UTF-8 in [Service].
 No database, no network: temporary folders only. Run: .venv/bin/python tests/check_start_check_locale.py"""
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -69,8 +70,10 @@ try:
     vi.links_only = broken
     said = io.StringIO()
     with redirect_stdout(said):
-        rc = vi.main(["--folder", copy, "--part", "platform", "--links-only"])
+        rc = vi.main(["--folder", copy, "--part", "platform", "--links-only", "--own-account", os.path.join(tmp, "told.json")])
     vi.links_only = real
+    with open(os.path.join(tmp, "told.json"), encoding="utf-8") as fh:
+        ok("...and a unit with an account of its own leaves that for the bell", json.load(fh) == {"kind": "not finished", "path": ""})
     ok("an unexpected error in --links-only: exit 4 (not started), never a start", rc == 4, (rc, said.getvalue()[-300:]))
     ok("...with its reason", "not started" in said.getvalue() and "made-up unexpected error" in said.getvalue(),
        said.getvalue()[-300:])

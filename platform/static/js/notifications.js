@@ -135,11 +135,11 @@
     const count = data ? data.count : 0, waiting = data ? data.waiting : 0;
     head.append(el("b", null, "Notifications"),
                 el("span", "lg-notif-sub", !data ? "Checking…" : count ? `${count} new${waiting ? ` · ${waiting} waiting for you` : ""}` : "Nothing new"));
-    if (count) {
+    if (data?.items?.some((n) => !n.stays)) {        // what stays, nobody clears (system_alerts.py)
       const all = el("button", "lg-notif-clear", "Clear all"); all.type = "button";
       all.addEventListener("click", async () => {          // a dropped connection must not leave it disabled (review 2026-11-13)
         all.disabled = true;
-        try { if (await clear({ all: true })) { data.items = []; } } catch { clearNote = "Nothing was cleared. Try again in a moment."; }
+        try { if (await clear({ all: true })) { data.items = data.items.filter((n) => n.stays); } } catch { clearNote = "Nothing was cleared. Try again in a moment."; }
         finally { all.disabled = false; paint(); }
       });
       head.append(all);

@@ -34,6 +34,8 @@ MAN_PAGE="${LG_UNINSTALL_MAN:-/usr/local/share/man/man1/shadowserver.1}"
 COMPLETION="${LG_UNINSTALL_COMPLETION:-/etc/bash_completion.d/shadowserver}"
 MONGOD_CONF="${LG_UNINSTALL_MONGOD_CONF:-/etc/mongod.conf}"
 CADDYFILE="${LG_UNINSTALL_CADDYFILE:-/etc/caddy/Caddyfile}"
+DOOR="${LG_UNINSTALL_DOOR:-/usr/local/sbin/lg-door}"
+ETC_EVIDENCE="${LG_UNINSTALL_EVIDENCE_DIR:-/etc/looking-glass-evidence}"   # deploy/evidence_feed.sh: the key, the salt and whose they are
 CRON_MARK="# shadowserver-pipeline"
 
 RM_DB=0; RM_MONGO=0; RM_FILES=0; DRY=0; YES=0; FORCE_DATA=0
@@ -132,6 +134,13 @@ if [[ -d "$SYSTEMD_DIR" ]]; then
     for x in timer path; do [[ -f "$SYSTEMD_DIR/${u%.service}.$x" ]] && TRIGGERS+=("${u%.service}.$x"); done
   done
 fi
+# the door (platform/deploy/door.py setup): this folder's only when its unit names this folder
+DOOR_OURS=0
+if [[ -x "$DOOR" ]] && [[ "$(sed -n '1s/^# Looking Glass: //p' "$SYSTEMD_DIR/lg-door.service" 2>/dev/null)" = "$(readlink -f "$PF_DIR" 2>/dev/null)" ]]; then DOOR_OURS=1; fi
+# the copy to a second computer (platform/deploy/evidence_feed.sh): its unit names this folder like the others. Without a unit its key
+# and account can be there all the same (only "key" was run, or a removal stopped); whose they are, only root can read (step 1)
+EVIDENCE=0; case " ${UNITS[*]} " in *"-evidence.service "*) EVIDENCE=1 ;; esac
+EVIDENCE_KEY=0; [[ -d "$ETC_EVIDENCE" ]] && EVIDENCE_KEY=1
 # the firewall rules the installer opened for Caddy's port (ufw comment "Looking Glass HTTPS"): only
 # that port's rules, only when Caddy in front is Looking Glass's (the port read from its Caddyfile before it goes) AND
 # this folder's: Caddy hands visitors to https://127.0.0.1:<this platform's LG_PORT> (review 2026-11-28: another
@@ -220,6 +229,9 @@ fi
 plan() {  # what will be removed and what is kept (printed, and shown in the "Go ahead" window without colours)
 say "${B}Will be removed${R}"
 if [[ ${#UNITS[@]} -gt 0 ]]; then say "  • platform service(s): ${UNITS[*]} (stopped, disabled, unit file deleted)"; else say "  • platform service: none found for this folder"; fi
+[[ $DOOR_OURS = 1 ]] && say "  • the door: taken away (the website opens to the locked visitors again)"
+[[ $EVIDENCE = 1 ]] && say "  • the copy to the second computer: stopped; its key and account deleted, if they are this folder's (what the second computer holds stays there)"
+[[ $EVIDENCE = 0 && $EVIDENCE_KEY = 1 ]] && say "  • the key and account for a copy to a second computer ($ETC_EVIDENCE): only if they are this folder's; another installation's stay"
 [[ ${#TRIGGERS[@]} -gt 0 ]] && say "  • what starts them: ${TRIGGERS[*]} (stopped, disabled, unit file deleted)"
 [[ -n "$UFW_PORT" ]] && say "  • the firewall rule the installer opened for port $UFW_PORT/tcp (\"Looking Glass HTTPS\"), if it is there"
 if [[ -n "$CRON_HERE" ]]; then say "  • the pipeline schedule (cron line of this folder)"; else say "  • pipeline schedule: none found for this folder"; fi
@@ -299,6 +311,28 @@ fi
 # ------------------------------------------------------------------------------------------------ 1. services
 say "${B}1. Platform service${R}"
 # the timers and the path unit first: stopped, they cannot start a service while it is being removed
+LEFT=()   # what its own tool did not remove (its exit code): said, this folder is kept, and the end is exit 1
+if [[ $DOOR_OURS = 1 ]]; then
+  if do_ sudo "$DOOR" remove; then done_ "the door removed: the website opens to the locked visitors again"
+  else
+    LEFT+=("the door")
+    skip "the door: NOT removed, or not all of it (the reason is above). Locked visitors may still be shut out. Once the reason is dealt with, run: sudo $(printf '%q' "$DOOR") remove"
+  fi
+fi
+if [[ $EVIDENCE_KEY = 1 && $DRY = 1 && $EVIDENCE = 0 ]]; then say "  would look whose $ETC_EVIDENCE is, and remove it only if it is this folder's"
+elif [[ $EVIDENCE_KEY = 1 && $DRY = 0 ]]; then
+  whose="$(sudo cat "$ETC_EVIDENCE/folder" 2>/dev/null || true)"
+  if [[ "$whose" = "$(readlink -f "$PF_DIR")" ]]; then EVIDENCE=1
+  elif [[ -n "$whose" ]]; then EVIDENCE=0; skip "$ETC_EVIDENCE (a copy to a second computer) belongs to the installation in $whose: left as it is"
+  elif [[ $EVIDENCE = 0 ]]; then skip "$ETC_EVIDENCE (a copy to a second computer): cannot tell whose it is, so it is left as it is. If it belongs to this installation: sudo $(printf '%q' "$PF_DIR/deploy/evidence_feed.sh") remove"; fi
+fi
+if [[ $EVIDENCE = 1 ]]; then
+  if do_ sudo "$PF_DIR/deploy/evidence_feed.sh" remove; then done_ "the copy to the second computer: stopped, its key and account removed"
+  else
+    LEFT+=("the copy to the second computer")
+    skip "the copy to the second computer: NOT removed, or not all of it (the reason is above). Its key and salt in $ETC_EVIDENCE and its account lg-evidence may still be there. Once the reason is dealt with, run: sudo $(printf '%q' "$PF_DIR/deploy/evidence_feed.sh") remove"
+  fi
+fi
 for u in "${TRIGGERS[@]}"; do
   do_ sudo systemctl disable --now "$u" || true
   do_ sudo rm -f "$SYSTEMD_DIR/$u"
@@ -320,14 +354,13 @@ if [[ -d "$CA_OWN" ]]; then
   done_ "$CA_OWN (the certificates-only copy of the MongoDB CA file) removed"
 fi
 # Caddy in front (deploy/caddy_front.sh): only the configuration and certificate copy Looking Glass wrote
-CADDY_LEFT=0
 if [[ $CADDY_OURS = 1 ]] && [[ -f "$ROOT/platform/deploy/caddy_front.sh" ]]; then
   # said to be removed only when the tool did it (its exit code); it stops, changing nothing, when another installation
   # holds the firewall table
   if do_ sudo bash "$ROOT/platform/deploy/caddy_front.sh" remove; then
     done_ "Caddy in front: its Looking Glass configuration and certificate copy removed (the caddy package stays, and its log of visitors in /var/log/looking-glass-caddy)"
   else
-    CADDY_LEFT=1
+    LEFT+=("Caddy in front")
     skip "Caddy in front: NOT removed (the reason is above). It may still answer visitors, and $CADDYFILE and ${CADDYFILE%/*}/looking-glass/ (with a copy of the site's private key) may still be there. Once the reason is dealt with, run: sudo $(printf '%q' "$ROOT/platform/deploy/caddy_front.sh") remove"
   fi
 elif [[ -n "$CADDY_NOTE" ]]; then skip "$CADDY_NOTE"; fi
@@ -526,8 +559,9 @@ else skip "kept"; fi
 
 # ------------------------------------------------------------------------------------------------ 6. files
 say "${B}6. Folder${R}"
-if [[ $RM_FILES = 1 && $CADDY_LEFT = 1 ]]; then
-  skip "NOT deleted: $ROOT holds what removes Caddy in front, which is still there (step 1). Once it is removed: ./uninstall.sh --remove-files"
+left=""; if [[ ${#LEFT[@]} -gt 0 ]]; then printf -v left ' and %s' "${LEFT[@]}"; left="${left# and }"; fi
+if [[ $RM_FILES = 1 && -n "$left" ]]; then
+  skip "NOT deleted: $ROOT is kept while $left may still be there (step 1). Once that is removed: ./uninstall.sh --remove-files"
 elif [[ $RM_FILES = 1 ]]; then
   case "$ROOT" in /|/home|/root|/usr|/etc|/var|/opt|"$HOME") die "refusing to delete $ROOT." ;; esac
   [[ -f "$ROOT/install.sh" ]] || die "$ROOT has no install.sh: it does not look like a Looking Glass folder, not deleted."
@@ -546,8 +580,8 @@ fi
 
 say ""
 if [[ $DRY = 1 ]]; then say "${B}Dry run finished:${R} nothing was changed."
-elif [[ $CADDY_LEFT = 1 ]]; then
-  say "${YEL}${B}Looking Glass is uninstalled, except Caddy in front$([[ $RM_FILES = 0 ]] || echo " and this folder") (see above).${R}"
+elif [[ -n "$left" ]]; then
+  say "${YEL}${B}Looking Glass is uninstalled, except $left$([[ $RM_FILES = 0 ]] || echo " and this folder") (see above).${R}"
   exit 1
 else
   say "${GRN}${B}Looking Glass is uninstalled.${R}"

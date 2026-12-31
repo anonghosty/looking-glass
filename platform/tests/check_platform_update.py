@@ -94,7 +94,8 @@ for rel, name in (("manage/backup.sh", "backup"), ("deploy/update_libraries.sh",
     p = os.path.join(src, "platform", rel)
     open(p, "w").write(STUB.format(name)); os.chmod(p, 0o755)
 open(os.path.join(src, "platform", ".release_fingerprints"), "w").write("{}\n")
-open(os.path.join(src, "platform", ".gitignore"), "w").write("data/\nbackups/\n")
+open(os.path.join(src, "platform", ".gitignore"), "w").write("data/\nbackups/\n.env\n")
+open(os.path.join(src, "platform", ".env.example"), "w").write("MONGO_HOST=127.0.0.1\n")
 open(os.path.join(src, "platform", "VERSION"), "w").write("1\n")
 sh("git", "init", "-q", "-b", "main", cwd=src)
 sh("git", "add", "-A", cwd=src); sh("git", "commit", "-q", "-m", "one", cwd=src)
@@ -106,6 +107,8 @@ def tag(name, keyfile=good_key):
 
 tag("v2026.11.20")
 open(os.path.join(src, "platform", "VERSION"), "w").write("2\n")
+open(os.path.join(src, "platform", ".env.example"), "w").write(
+    "# words\nMONGO_HOST=127.0.0.1\nMONGO_PASSWORD=\nMADE_UP_NEW=value-of-the-example\nMADE_UP_OFF=2\n#MADE_UP_OPTION=3\nMADE_UP_TOO=\n")
 sh("git", "commit", "-qam", "two", cwd=src); tag("v2026.11.25")
 open(os.path.join(src, "platform", "VERSION"), "w").write("3\n")
 sh("git", "commit", "-qam", "three", cwd=src); sh("git", "tag", "-a", "-m", "unsigned", "v2026.11.26", cwd=src)
@@ -122,6 +125,8 @@ sh("git", "clone", "-q", hub, inst)
 sh("git", "reset", "-q", "--hard", "v2026.11.20", cwd=inst)
 project = os.path.join(inst, "platform")
 
+with open(os.path.join(project, ".env"), "w") as fh:
+    fh.write("MONGO_HOST=127.0.0.1\nexport MONGO_PASSWORD='value-of-this-server'\n# MADE_UP_OFF=1\n")
 UR.PROJECT = project
 UR.STATE = os.path.join(project, "data", "update")
 UR.REQUEST, UR.STATUS, UR.LOG, UR.LOCK = (os.path.join(UR.STATE, n) for n in ("request.json", "status.json", "log.jsonl", "lock"))
@@ -250,6 +255,11 @@ ok("Update: backup, signature, code, libraries, restart, then done", st.get("sta
    and all(s in steps for s in ("backup", "signature", "code", "libraries", "restart")), (st.get("result"), sorted(set(steps))))
 ok("…its result says what deploy/reload.sh proved: a new process, and it answered",
    st.get("result", "").startswith("Updated to v2026.11.25. Looking Glass has restarted and is running. The backup is in "), st.get("result"))
+named = [x["msg"] for x in log if "not in your .env" in x["msg"]]
+ok("…the new settings .env lacks are named: not one that is there or switched off, nor an option the example leaves off",
+   named and named[-1].startswith("2 setting(s)") and ": MADE_UP_NEW, MADE_UP_TOO. What" in named[-1], named)
+ok("…names only: no value of either file is in the log", not any(w in json.dumps(log) for w in ("value-of-this-server", "value-of-the-example")))
+ok("….env itself is as it was", open(os.path.join(project, ".env")).read().count("\n") == 3)
 ok("…on the branch (a fast-forward: a later git pull still works)", sh("git", "symbolic-ref", "--short", "HEAD", cwd=inst) == "main"
    and head() == at("v2026.11.25"))
 ok("…the installed release is now the new one", st.get("installed") == "v2026.11.25", st.get("installed"))

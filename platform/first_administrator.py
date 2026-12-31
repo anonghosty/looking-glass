@@ -4,8 +4,8 @@
 administrator cannot shut out the person who set Looking Glass up.
 
 The mark is data/users.json's "first_admin", the account's sign-in name, beside "users". It is set in two places only:
-at the registration with the one-time setup code (auth.py), and by manage/manage_users.py first NAME on the server. It
-is never worked out from dates, approvals or the audit log: an installation that has no mark says so, on Admin and in
+at the registration with the one-time setup code (auth.py), and by manage/manage_users.py on the server: first NAME, or
+add NAME --admin when neither the accounts' file nor the audit log names an account. It is never worked out from dates, approvals or the audit log: an installation that has no mark says so, on Admin and in
 the bell, until someone runs that command. An older version keeps the entry when it saves the file, and ignores it.
 
 refusal() is the one rule. Every route that can end or change another account's access asks it (auth.py: the account

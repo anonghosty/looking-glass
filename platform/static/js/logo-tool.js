@@ -73,15 +73,19 @@
     return null;
   }
 
+  // a picture is read before its window opens: a second one chosen meanwhile would open a second window
+  let opening = false;
   async function open(file) {
+    if (opening) return null;
+    opening = true;
     let pic;
-    try { pic = await loadImage(file); } catch (e) { await window.LGConfirmList.tell({ title: "The logo could not be opened", text: window.LGLoader.errorText(e, true) }); return null; }
+    try { pic = await loadImage(file); } catch (e) { await window.LGConfirmList.tell({ title: "The logo could not be opened", text: window.LGLoader.errorText(e, true) }); return null; } finally { opening = false; }
     return new Promise((resolve) => {
       const st = { img: pic.img, box: contentBox(pic.img), clear: hasClear(pic.img), trim: true, zoom: 1, dx: 0, dy: 0, bg: "clear" };
       if (!st.clear) st.bg = "clear";
       const prev = document.activeElement;
-      const dlg = el("dialog", "lt-dialog"); dlg.setAttribute("aria-labelledby", "ltTitle");
-      const head = el("h2", null, "Size the logo for the advisories"); head.id = "ltTitle";
+      const dlg = el("dialog", "lt-dialog pop pop-in"); dlg.setAttribute("aria-modal", "true"); dlg.setAttribute("aria-labelledby", "ltTitle");
+      const { head, x } = window.LGDialogs.head({ kind: "Organisation", title: "Size the logo for the advisories", id: "ltTitle", icon: "image" });
       const rec = el("p", "lt-hint", `Recommended: a wide logo, about ${OUT_W} × ${OUT_H} pixels (2:1), PNG. On the advisory it is shown in a white card, ` +
         `about 4 × 2 cm. Your picture: ${pic.img.naturalWidth} × ${pic.img.naturalHeight} pixels${st.clear ? ", with see-through parts" : ""}.`);
       const stage = el("div", "lt-stage"), frame = el("canvas", "lt-frame"); frame.width = OUT_W; frame.height = OUT_H;
@@ -100,9 +104,9 @@
       const card = (label, cls) => { const f = el("figure", `lt-card ${cls}`); const box = el("div", "lt-card-box"); const c = el("canvas"); c.width = 232; c.height = 116; box.append(c); f.append(box, el("figcaption", null, label)); pv.append(f); return c; };
       const cDesigned = card("On the advisory (designed, dark pages)", "lt-on-dark"), cPlain = card("On the advisory (plain, white pages)", "lt-on-light");
       const size = el("p", "lt-size"); size.setAttribute("role", "status");
-      const acts = el("div", "lt-acts"); const use = el("button", "lg-btn primary", "Use this logo"); use.type = "button";
-      const cancel = el("button", "pill-btn", "Cancel"); cancel.type = "button"; acts.append(use, cancel);
-      dlg.append(head, rec, stage, ctl, pv, size, acts); document.body.append(dlg);
+      const acts = el("div", "pop-foot"); const use = el("button", "lg-btn primary", "Use this logo"); use.type = "button";
+      const cancel = el("button", "pill-btn", "Cancel"); cancel.type = "button"; acts.append(cancel, use);
+      const parts = el("div", "pop-body"); parts.append(rec, stage, ctl, pv); dlg.append(head, parts, size, acts);
       let timer = null;
       const redraw = () => {
         render(frame, st); render(cDesigned, st); render(cPlain, st);
@@ -128,11 +132,11 @@
         const step = e.shiftKey ? 0.05 : 0.01, m = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
         if (!m) return; e.preventDefault(); st.dx = Math.max(-0.5, Math.min(0.5, st.dx + m[0])); st.dy = Math.max(-0.5, Math.min(0.5, st.dy + m[1])); redraw();
       });
-      const done = (v) => { dlg.close(); dlg.remove(); URL.revokeObjectURL(pic.url); if (prev && prev.focus) prev.focus(); resolve(v); };
+      const done = (v) => { window.LGDialogs.leave(dlg); URL.revokeObjectURL(pic.url); if (prev && prev.focus) prev.focus(); resolve(v); };
       use.addEventListener("click", async () => { const r = await encode(st); done(r ? r.url : null); });
-      cancel.addEventListener("click", () => done(null));
+      for (const b of [cancel, x]) b.addEventListener("click", () => done(null));
       dlg.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
-      dlg.showModal(); redraw(); frame.focus();
+      window.LGDialogs.show(dlg); redraw(); frame.focus();
     });
   }
   window.LGLogoTool = { open, MAX_KB, OUT_W, OUT_H };

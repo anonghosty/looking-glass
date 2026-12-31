@@ -41,6 +41,7 @@ import report_day
 import small_codes
 from intel import combo_code, cross_code, twin_labels
 from report_map import sibling
+from schedule import never_awaited
 from svc_patterns import MIN_HOSTS
 
 SECTION = "services"
@@ -890,7 +891,9 @@ class ServicesIntel:
         code_of, made = set_codes([who], full=full) if who else (None, [])
         tally = self.tally_of(data, hosts, None, title_of, kind_of, code_of=code_of)
         record_sets(hook, made)
+        waits = (self.ctx.get("awaited") or never_awaited)(data["days"], data.get("comms_days") or [])
         return {"days": data["days"], "stores": report_day.stores(data["days"], data.get("comms_days")), "sources": sources,
+                **({"awaited": waits} if waits else {}),      # the day, while its reports are not in: an empty list is not "none"
                 "any_of": sorted({*data["days"], *(data.get("comms_days") or ())}) if several else [],
                 # "Where these hosts were seen": each host in one group, its exact set of reports ("sources": each
                 # report's own total, shown folded as "88 of N")

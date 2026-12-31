@@ -173,6 +173,13 @@ jobs:
       - name: Spelling in docs and the top-level pages
         run: codespell docs/ *.md
   unit:
+    # the same job on Python 3.12 and, beside it, on 3.13, which the installer accepts too (Ubuntu's own are 3.12 and 3.14).
+    # The first keeps the name "unit"; one that fails never stops the other
+    name: ${{ matrix.python == '3.12' && 'unit' || 'unit on Python 3.13' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
     runs-on: ubuntu-24.04
     env:
       MONGO_HOST: 127.0.0.1      # nothing listens there: a test that needs the database would fail, not pass by accident
@@ -187,7 +194,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Install the platform's and the pipeline's libraries
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r platform/requirements.lock -r database/requirements.lock
@@ -223,11 +230,11 @@ jobs:
                    check_auth_offline check_login_throttle check_single_worker check_audit_write_failure check_feed_alerts check_feed_signed check_feed_pin check_feed_pin_code check_derived_ranges_routes check_csv_stamp check_review_fixes check_csp_sources check_proxy_chain check_https_only check_password_policy check_csrf_routes check_settings_access \
                    check_first_admin_proxy check_retest_reset check_workflow_fixes check_calc_offline \
                    check_audit_portal check_device_note check_cve_titles check_ci_pins check_sbom check_audit_checkpoint check_auditor_portal check_pipeline_settings check_pipeline_link_env check_sender_quarantine check_reports_not_loaded check_scope_reload check_libraries check_requirements_complete check_suite_split \
-                   check_cve_backoff check_timezones check_world_maps check_region_matches check_day_keep check_warmup check_hsts check_request_limits check_at_rest check_file_modes check_report_map \
-                   check_findings_ui check_notifications check_overview check_greetings check_peace check_networks_list check_wrong_types check_kb_report_names check_slow_log check_lockouts check_address_lock check_first_administrator check_sessions_end check_accounts_unreadable check_stored_text check_login_counters check_system_alerts check_response_cache check_task_monitor check_acode_chain check_acode_random check_intelligence check_code_collisions check_finding_watch check_acode_issue check_db_connect check_install_db check_install_cert check_installer_anim check_offline_names check_fetch_names_exit check_ip_nowrap check_acode_dns_items check_attack_map check_advisory_attack check_confirm_all check_cve_attack \
+                   check_cve_backoff check_timezones check_world_maps check_region_map_units check_region_matches check_day_keep check_warmup check_hsts check_request_limits check_at_rest check_file_modes check_report_map \
+                   check_findings_ui check_notifications check_overview check_greetings check_peace check_networks_list check_wrong_types check_kb_report_names check_slow_log check_lockouts check_kept_aside check_address_lock check_first_administrator check_sessions_end check_accounts_unreadable check_stored_text check_login_counters check_system_alerts check_response_cache check_task_monitor check_acode_chain check_acode_random check_intelligence check_code_collisions check_finding_watch check_acode_issue check_db_connect check_install_db check_install_cert check_installer_anim check_offline_names check_fetch_names_exit check_ip_nowrap check_acode_dns_items check_attack_map check_advisory_attack check_confirm_all check_cve_attack \
                    check_beacon_decode check_beacon_findings check_beacon_unknown check_spike_notice check_glossary_sync check_ai_framework check_masked_ids \
                    check_index_refresh check_beacon_keep check_day_skip check_config_page check_findings_live check_pdf_rows check_pdf_refs pdf_pages_check check_no_split_words check_per_key_cache check_recent_days \
-                   check_select_enhancer check_invite_limit check_quarterly_access check_job_overlap check_feature_coverage check_installer_supply check_stale_files check_code_readonly check_code_integrity check_code_links check_data_folder_links check_venv_links check_code_specials check_units_install_all check_downloads check_error_text check_screenshots check_nav_once check_external_masking check_spdx_headers \
+                   check_select_enhancer check_invite_limit check_quarterly_access check_job_overlap check_feature_coverage check_installer_supply check_stale_files check_screenshots check_code_readonly check_code_integrity check_code_links check_data_folder_links check_venv_links check_code_specials check_units_install_all check_downloads check_error_text check_nav_once check_external_masking check_spdx_headers \
                    check_cov_app check_cov_auth_units check_cov_auth_routes check_dbsc check_review_past_day check_repeat_days check_bounded_memory check_exec_trend_note_once check_advisory_pdf_once check_no_generated_units check_cov_security check_cov_admin_tools check_cov_acodes check_cov_mgmt check_cov_lookups check_cov_audit check_cov_audit_portal check_cov_services_kb check_cov_finding_watch check_cov_report_map check_cov_pdf check_cov_combos check_api_no_secrets check_role_refusals check_caddy_front check_attack_audit check_shadowserver_fields check_moved_modules check_stepup check_connectors check_unusual check_signin_check check_no_signin_names check_platform_update check_docs_vs_code check_caddy_adopt_run check_mgmt_charts \
                    check_share_words check_nothing_missing_api check_exec_complete check_mgmt_lists check_cut_lists_data check_page_cut_lists check_fix_q_scroll check_cut_totals_server check_page_cuts_maps check_page_cuts_portals check_page_count_notes check_count_keys check_scope_normalise check_pipeline_problems_shown \
                    check_caddy_paths_run check_installer_caddy_db check_masked_detail_intel_signout check_invite_signup_approve check_facets_bruteforce check_advisory_look_research_scope check_ports_index_old_review check_attack_mergeout_parity check_copy_fail_closed check_welcome_next check_loader_retry check_services_withchosen check_every_route \
@@ -243,20 +250,23 @@ jobs:
           # the module part only: the filter and who sees it need the platform (run_all_checks.sh on the server)
           echo "::group::check_beacon_stats"; LG_UNIT_ONLY=1 python tests/check_beacon_stats.py; echo "::endgroup::"
           # check_no_outside_own_reverse: needs a user namespace; runs on the maintainer's machine (run_all_checks.sh), not here (the user, 2026-12-17)
+          # check_page_back_browser, check_session_use_browser, check_source_keys_browser, check_activity_page_browser, check_incident_browser,
+          # check_activity_profile_browser and check_visitor_report_pages_browser: need Chromium; run on the test systems (run_all_checks.sh), not here
+          # check_popups_browser, check_audit_known_browser, check_glossary_button_browser and check_signin_page_browser: need Chromium; run on the test systems (run_all_checks.sh), not here
           # the prod update's new and changed checks (1 Dec): exit 77 (needs MongoDB, root or a running service) is not a
           # failure here; those run on the server (platform/tests/run_all_checks.sh, LG_NO_SKIP=1). check_special_reports
           # and check_uninstall: their real-database part needs mongod, which this runner does not
           # have (the only MongoDB here is the database job's container): exit 77 here, run in full on the server
           for t in check_special_reports check_uninstall check_account_alerts check_account_setup check_api_path_ids check_audit_damage check_audit_event_labels \
                    check_audit_key_place check_audit_names_masked check_audit_queue check_audit_queue_display \
-                   check_backup_key_place check_backup_status check_banner_min_hosts check_bare_numbers \
+                   check_backup_gpg check_backup_key_place check_backup_pipeline check_backup_status check_banner_min_hosts check_bare_numbers \
                    check_beacon_budget check_beacon_page_budget check_bell_contrast check_bounded_books check_c2_host_demo check_caddy_data_reads \
                    check_checkpoint_unsigned check_ci_tool_hashes check_code_folders_listed check_code_lock check_code_smells \
                    check_across_tally check_advisory_options check_combo_code_held check_combo_demo_results check_compiled_module_named check_compiled_one_entry check_compiled_python \
-                   check_connector_key_address check_connector_key_field check_copy_plain_text check_copy_record_bounds \
+                   check_connector_key_address check_connector_key_field check_source_keys check_copy_plain_text check_copy_record_bounds \
                    check_csv_list_separators check_data_guard_bell check_dbsc_address_rule check_dbsc_every_route check_definition_names \
                    check_definitions_no_unusual check_env_backups check_env_backups_data check_feed_daily_read check_feed_received_only \
-                   check_failures_said check_fetch_same_host check_field_classes \
+                   check_failures_said check_report_page_steps check_fetch_same_host check_field_classes \
                    check_free_text_call_sites check_free_text_paths check_free_text_roles check_held_release_dialog check_hostmask_path_exts check_hostmask_timing \
                    check_installer_last_step check_installer_backup_key check_installer_firewall check_installer_mail check_installer_memory check_installer_rerun check_ip_find_spellings check_isolated_python check_js_link_schemes check_page_questions check_page_syntax \
                    check_json_body_types check_kept_fields check_key_folders_env check_library_copy \
@@ -266,17 +276,20 @@ jobs:
                    check_nested_code check_never_mask check_no_default_db check_no_masking_stubs check_no_real_examples check_number_scope check_own_certificate check_one_network_outputs \
                    check_pages_no_store_ready check_path_lists check_path_shape_linear check_pattern_issues check_peace_recipients check_person_key_damaged \
                    check_pipeline_secret_files check_pipeline_secret_free check_pipeline_shared_reads \
-                   check_pipeline_writers check_place_confirmed check_portal_text_guard check_portal_welcome \
+                   check_pipeline_writers check_place_confirmed check_popups check_portal_text_guard check_portal_welcome \
                    check_proxy_client_address check_quarterly_pdf_pages check_quarterly_status_race \
                    check_readers_of check_reference_files check_region_maps_checked check_release_links check_request_bodies \
                    check_reset_timing check_retest_cleanup check_retest_records check_role_wording check_safe_libraries_split \
                    check_sandbox_selfcheck check_served_build check_served_text_masked check_service_address check_signin_watch \
                    check_service_unit_as_user check_start_check_locale check_set_aside_readers check_settings_admin_only \
                    check_settings_tab_storage check_signed_in_no_store check_stepup_grant_body check_stepup_order \
-                   check_stepup_switch check_store_unencodable check_timing_rows check_top_backup_key \
+                   check_stepup_switch check_store_unencodable check_evidence_send check_lg_keep check_timing_rows check_top_backup_key \
                    check_troubleshooting_one_page check_unit_home_allowlist check_unit_pipeline_secrets \
                    check_unit_sandbox check_units_compared check_unusual_analysts_only check_update_state_files check_update_installed check_apt_wait_holder \
-                   check_verifier_signature_run check_worker_freshness check_working_copy_checked check_zero_compared; do
+                   check_verifier_signature_run check_visitors check_visitor_memory check_page_asked check_page_back check_glossary_button check_abuse_gate check_activity check_activity_payload check_activity_story check_offline_networks check_offline_regions check_location_data check_location_data_route \
+                   check_activity_imports check_activity_names check_activity_groups check_activity_followed check_activity_patterns check_activity_profile check_activity_bell check_activity_switches check_activity_page check_incident check_incident_page \
+                   check_activity_profile_page check_outside_sources check_visitor_report check_visitor_reports check_visitor_report_pdf check_stand_in_answers check_port_reports \
+                   check_door check_awaited_day check_every_test_listed check_worker_freshness check_working_copy_checked check_zero_compared; do
             echo "::group::$t"; rc=0; python tests/$t.py || rc=$?; echo "::endgroup::"
             [ $rc = 0 ] || [ $rc = 77 ] || { echo "$t did not pass (exit $rc)"; exit 1; }
           done
@@ -307,8 +320,8 @@ jobs:
           python -m unittest tests.test_mail_sources
           for t in test_dkim_strict test_download_redirects test_mongo_key_pin test_mongo_tls_pipeline \
                    test_purge_server_confirm test_reserved_names test_settings_written test_shared_files \
-                   test_web_settings test_fuzz_inputs test_report_names test_name_fallback test_quarterly_purge test_throwaway_target; do
-            # test_report_names / test_quarterly_purge: their database part needs an explicit throwaway (none in this
+                   test_web_settings test_fuzz_inputs test_report_names test_name_fallback test_quarterly_purge test_special_copies test_throwaway_target; do
+            # test_report_names / test_quarterly_purge / test_special_copies: their database part needs an explicit throwaway (none in this
             # job): exit 77 here; test_throwaway_target: the no-sudo, no-default rule (stand-ins, no database)
             echo "::group::$t"; rc=0; python tests/$t.py || rc=$?; echo "::endgroup::"
             [ $rc = 0 ] || [ $rc = 77 ] || { echo "$t did not pass (exit $rc)"; exit 1; }

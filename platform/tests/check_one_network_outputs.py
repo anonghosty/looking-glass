@@ -1349,6 +1349,14 @@ try:
         asn = "src_asn" if entry["section"] == "infections" else "asn"
         ips = {n: {e[host] for e in found if (inst.names.get(str(e[asn])) or NONE) == n} for n in nets}
         others = {sub["network"]: sorted(set(re.findall(r"\b\d+\.\d+\.\d+\.\d+\b", json.dumps(inst.F.data["items"][sub["finding"][1:]]["review"]))) - ips[sub["network"]]) for sub in r["subs"]}
+        drills, foreign_ = {sub["network"]: inst.F.data["items"][sub["finding"][1:]]["review"] for sub in r["subs"]}, {}
+        for net_, rv_ in drills.items():
+            own_ids = {e["id"] for e in in_network(inst, entry, found, net_)[0]}
+            path_ = os.path.join(inst.acodes.paths["ids"], f"{rv_.get('drill_code')}.json")
+            ids_ = set(json.load(open(path_))) if os.path.exists(path_) else set()
+            if rv_["drill"]["networks"] != 1 or ids_ - own_ids:
+                foreign_[net_] = (rv_["drill"]["networks"], sorted(ids_ - own_ids))
+        ok("...each one's code holds its own records only, also of a device that two of them report", set(drills) == set(nets) and not foreign_, foreign_)
         ok("...and no organisation's finding holds a device of another's", set(others) == set(nets) and not any(others.values()), others)
 
     print("18. Sent to many organisations, the report reads each record once and one text is kept: counted, not timed")

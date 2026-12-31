@@ -1,5 +1,5 @@
 # Answers for an unattended installation:   ./install.sh --answers my.answers
-# Copy this file, fill it in, keep it private (chmod 600: it holds passwords) and delete it afterwards.
+# Copy this file, fill it in, keep it private (chmod 600: it holds passwords and keys) and delete it afterwards.
 # One KEY=value per line, taken literally. A question with no line here is asked (or, with --yes, takes its default).
 # Every answer is still checked (mailbox login, tokens, MongoDB, ports); a failed check stops the installation
 # unless SKIP_FAILED_CHECKS=yes.
@@ -76,10 +76,20 @@ COUNTRY=GH
 # Start of work: HH:MM (24-hour, in the country's time); yesterday's reports are ready for every role an hour before,
 # once complete. off (the default) = the replay starts whenever the reports arrive. Changeable later in Settings > Country.
 OPS_START=off
+# The tokens and keys below: empty = one already in platform/.env stays; or add them later in Settings -> Keys.
 MAPBOX_TOKEN=
 MALPEDIA_TOKEN=
-# optional: a free NVD API key (50 CVE look-ups per 30 s instead of 5): https://nvd.nist.gov/developers/request-an-api-key
+# optional: a free NVD API key: https://nvd.nist.gov/developers/request-an-api-key
 NVD_API_KEY=
+# optional: your own keys for two outside sources of LG Activity (tested only in Settings -> Keys; a key switches nothing on)
+GREYNOISE_API_KEY=
+ABUSEIPDB_API_KEY=
+# optional: your own MaxMind account (GeoLite), both or neither, for LG Activity only; its terms are yours to accept
+GEOLITE_ACCOUNT_ID=
+GEOLITE_LICENSE_KEY=
+# yes = download location data (DB-IP City Lite and two public network lists, about 125 MB, checked every week) and agree to their
+# terms: docs/CONFIGURATION.md, NETWORK_LISTS and REGION_FILE. Without this line it stays off.
+#LOCATION_DATA=yes
 # optional: your backup key's public line (age-keygen -y looking-glass-backup-key.txt on your own computer; age1...)
 BACKUP_AGE_KEY=
 # local | private | public
@@ -105,7 +115,7 @@ REGISTRATION=no
 SERVICE_NAME=looking-glass
 RUN_CHECKS=yes
 
-# existing .env files: yes = keep a copy and replace them; no = keep them (the installer says which values it still sets)
+# existing .env files: yes = replace them (a copy is kept); no = do not replace them (the installer says which values it still sets)
 #KEEP_DB_ENV=yes
 #KEEP_PF_ENV=yes
 # yes = continue when a check fails (fix it later in the .env files); each failure is still shown with its reason

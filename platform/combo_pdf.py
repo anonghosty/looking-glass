@@ -224,7 +224,7 @@ class AnalystDoc(ex.Doc):
         c = self.c
         xx, yy = x, y
         if not items:
-            self.text(x, y - 9, "the name only (no other indicator)", 8.2, MUTE); return y - 18
+            self.text(x, y - 9, "the name only", 8.2, MUTE); return y - 18
         for i, it in enumerate(items):
             t = self.fit(it, w - 20, size, True)
             tw = c.stringWidth(t, self.F["b"], size) + 14
@@ -555,7 +555,7 @@ def build(d, meta):
         if d["report_sets"]:
             side.append(("Reports these devices were seen in", "Devices per set of reports", d["report_sets"], {"stack": True}, 47))
         if any(r["label"] != NOT_GIVEN for r in d["kinds"]):
-            side.append(("What the devices are", f"{unit} per vendor, type or product, as the reports name them", d["kinds"], {"metric": "count", "stack": True}, 37))
+            side.append(("What the devices are", f"{unit} per vendor, {'type or model' if comms else 'product or version'}, as the reports name them", d["kinds"], {"metric": "count", "stack": True}, 37))
         if d["ports"]:
             side.append(("Destination ports" if comms else "Ports", f"{unit} per port / protocol", d["ports"], {"metric": "count"}, 17))
         after = None                                       # where the explanations may start on this page (charts on their own)

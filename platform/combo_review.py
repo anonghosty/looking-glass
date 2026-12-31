@@ -704,9 +704,8 @@ def install(app, ctx):
         if pattern:
             drilled_ips = {host_of(e) for e in found_all if host_of(e)}
 
-        def drill_of(ips, label):
-            evs = [e for e in found_all if host_of(e) in ips]
-            return drill_build(entry["code"], comms, evs, label, code_of=pattern_selection if pattern else None)
+        def drill_of(ips, label, evs):
+            return drill_build(entry["code"], comms, [e for e in evs if host_of(e) in ips], label, code_of=pattern_selection if pattern else None)
         drill_label = (f"The devices of the pattern {entry['code']}" if pattern
                        else f"The devices the analyst drilled down to in {entry['code']}")
         # the organisations (networks) it is for: none named = the whole combination (an overview, the advisor picks the
@@ -717,7 +716,7 @@ def install(app, ctx):
         if bad:
             return jsonify(error=f"Not a network of this search: {bad[0]}."), 400
         if drilled_ips and not nets:                       # one review on every organisation: the whole drill-down
-            base["drill"], base["drill_code"] = drill_of(drilled_ips, drill_label)
+            base["drill"], base["drill_code"] = drill_of(drilled_ips, drill_label, found_all)
             # where the devices were seen: of the ticked ones, which the report covers, not of the whole search
             base["analyst"] = dict(analyst, **across_tally.narrow(j.get("_seen_in"), drilled_ips))
 
@@ -738,8 +737,8 @@ def install(app, ctx):
             mine = drilled_ips & p["ips"]
             part = across_tally.narrow(j.get("_seen_in"), mine or p["ips"])
             words = lambda xs: [{"name": x["name"], "hosts": x["hosts"], "reports": [r["title"] for r in x.get("reports") or []][:6]} for x in xs]  # noqa: E731
-            # always a code of its own: the portal is never opened on everyone's devices for it
-            fg, cd = drill_of(mine or p["ips"], f"{drill_label if mine else 'The devices of ' + entry['code']}, on {net}")
+            # always a code of its own, of this organisation's records: the portal is never opened on everyone's devices for it
+            fg, cd = drill_of(mine or p["ips"], f"{drill_label if mine else 'The devices of ' + entry['code']}, on {net}", evs)
             return dict(base, network=net, drill=fg, drill_code=cd, codes=[s_["code"] for s_ in sent_n], sent=sent_n, sent_infections=inf_n, sent_issues=iss_n,
                         researcher=dict(researcher_view(researcher["code"], researcher["what"], own), devices=len(p["ips"]), records=p["records"],
                                         networks=1, top_networks=[{"label": net, "devices": len(p["ips"])}]),

@@ -22,6 +22,7 @@ Commands:
   check                verify MongoDB, indexes, data structure, folders and the mailbox login
   status               short overview: MongoDB service, data, last run, schedule
   logs [-f] [N]        show the last N lines (default 40) of the latest run log; -f to follow
+  special-copies       list Special Reports stored under two names; --remove the second copy, --undo TIME
   schedule every 30m   run automatically every 30 minutes (or every 2h, or HH:MM daily; no sudo)
   schedule [show|off]  show the schedule / remove it
   deploy [options]     install/update MongoDB, dependencies and these commands (uses sudo)
@@ -153,7 +154,7 @@ sys.path.insert(0, ".")
 import shadowserver_pipeline as sp
 s = sp.load_settings(argparse.Namespace(env_file=".env", workers=None, days=None))
 db = sp.mongo_client(s.mongo, serverSelectionTimeoutMS=3000)[s.mongo_db]
-svc = [n for n in db.list_collection_names() if not n.startswith(("files_", "discovered_fields_", "system."))]
+svc = [n for n in db.list_collection_names() if not n.startswith(("files_", "discovered_fields_", "system.", "lg_"))]
 rows = sum(db[n].estimated_document_count() for n in svc)
 print(f"{'Database:':<14} {s.mongo_db}: {len(svc)} services, {rows:,} rows")
 PY
@@ -200,12 +201,21 @@ logs() {
   if [[ $follow -eq 1 ]]; then exec tail -n "$n" -F "$log"; else tail -n "$n" "$log"; fi
 }
 
+special_copies() {
+  # isolated (-I: no environment variables, no user site, not the current folder on the path); only the project folder is added
+  local pyx="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"
+  [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
+  exec "$PROJECT_DIR/.venv/bin/python" -I -X "$pyx" -c \
+    'import sys; sys.path.insert(0, sys.argv.pop(1)); import special_copies as c; sys.exit(c.cli(sys.argv[1:]))' "$PROJECT_DIR" "$@"
+}
+
 cmd="${1:-help}"
 case "$cmd" in
   run)            shift; exec "$PROJECT_DIR/run.sh" "$@" ;;
   check)          shift; exec "$PROJECT_DIR/check.sh" "$@" ;;
   deploy)         shift; exec "$PROJECT_DIR/deploy.sh" "$@" ;;
   status)         status ;;
+  special-copies) shift; special_copies "$@" ;;
   schedule|cron)  shift; schedule "$@" ;;
   logs|log)       shift; logs "$@" ;;
   man)            exec man -l "$PROJECT_DIR/docs/shadowserver.1" ;;

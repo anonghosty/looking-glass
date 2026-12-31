@@ -46,6 +46,7 @@ import csvsafe
 import field_labels
 import much_viewed
 import reqjson
+from schedule import never_awaited, note_row
 
 DAYS = 8                     # today and the 7 days it is compared with
 ROW_CAP = 20000              # rows read per report and day at most (a report this size would be unusual)
@@ -161,6 +162,7 @@ def install(app, ctx):
     svc_reports() -> the report names the services platform holds."""
     db, hp = ctx["db"], ctx["has_perm"]
     lock, cache = threading.Lock(), {}
+    awaited = ctx.get("awaited") or never_awaited
 
     def analyst():
         # analysts and administrators only (user, 2026-11-14): not other roles that also see addresses and export
@@ -530,7 +532,7 @@ def install(app, ctx):
         undated = len(rows) - sum(rec_days.values())
         dated = {"basis": "file", "first": min(rec_days) if rec_days else None, "last": max(rec_days) if rec_days else None,
                  "undated": undated,
-                 "text": (f"The report sent on {day} (its file date)"
+                 "text": "" if awaited(day) and not rows else (f"The report sent on {day} (its file date)"
                           + (f"; its records are dated {min(rec_days)}" + (f" to {max(rec_days)}" if max(rec_days) != min(rec_days) else "")
                              if rec_days else "")
                           + (f"; {undated:,} record{'s have' if undated != 1 else ' has'} no time" if undated else "") + ".")}
@@ -542,7 +544,7 @@ def install(app, ctx):
             code = {"possible": len(hosts) <= CODE_HOSTS, "hosts": len(hosts), "max": CODE_HOSTS,
                     "query": "&".join([f"report={name}"] + [f"ip={h}" for h in hosts[:CODE_HOSTS]]),
                     "at": (rec_days.most_common(1)[0][0] + "T12:00:00Z") if rec_days else f"{day}T00:00:00Z"}
-        return jsonify(name=name, title=e.get("title") or name, day=day, days=list(reversed(days())), total=len(rows), stats=stats,
+        return jsonify(name=name, title=e.get("title") or name, day=day, awaited=awaited(day), days=list(reversed(days())), total=len(rows), stats=stats,
                        hosts=len(hosts), shown=min(len(rows), SHOW_CAP), columns=[{"key": k, "label": NAMES.get(k) or field_labels.label(k)} for k in cols],
                        extra=extra, rows=[{k: val(k, x, masked) for k in cols + extra if x.get(k) not in (None, "")} for x in rows[:SHOW_CAP]],
                        facets=facets, filters={k: v for k, v in flt.items()}, q=text,
@@ -578,6 +580,8 @@ def install(app, ctx):
             cut_note = (f"Not every row: this file comes from the first {cap['read']:,} of the {cap['total']:,} rows of this report on "
                         f"{day} in the constituency (Looking Glass reads at most {ROW_CAP:,} rows of a report and day at once).")
             w.writerow([cut_note] + [""] * max(0, len(cols + extra) - 1))
+        if awaited(day):
+            w.writerow(note_row(day, bool(rows), len(cols + extra)))
         ctx["audit"].add("intelligence_export", user=me(), target=name,
                          detail=f"{day} · {len(rows)} row(s)" + (" · filtered" if flt or text else "") + (" · accounts unmasked" if reveal else "")
                          + (f" · capped: first {cap['read']:,} of {cap['total']:,} rows read" if cap["capped"] else ""))

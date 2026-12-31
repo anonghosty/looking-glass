@@ -229,6 +229,9 @@ try:
        and rows[0]["_explained"].startswith("CVE-2024-0001:"), cols)
     ok("file names: safe characters only, empty parts left out",
        A._file_base(["2026-11-20", "a b/c", None]) == "looking-glass_2026-11-20_a-b-c" and A._file_base([]) == "looking-glass_report")
+    ok("…a part over 40 letters ends after a whole word; one without a gap at 40 letters",
+       A._file_base(["Devices calling sinkholes in more than one report"]) == "looking-glass_Devices-calling-sinkholes-in-more-than"
+       and A._file_base(["x" * 50]) == "looking-glass_" + "x" * 40, A._file_base(["Devices calling sinkholes in more than one report"]))
     ok("a time far in the past is kept to the day before the replay day", A.parse_iso("2001-01-01T00:00:00Z", None) == START - timedelta(days=1))
     ok("…an unreadable time gives the default", A.parse_iso("not a time", "d") == "d" and A.parse_iso("", "d") == "d")
     ok("…a time with its own offset is read in UTC",
@@ -510,6 +513,9 @@ try:
         reports_pdf.build = build
     ok("services report asked for without its label: the selection in words, never \"Selection: Selection\"",
        [s["selection"] for s in drawn[:3]] == ["The whole day", "A part of the day's records", "Made-up selection"], [s["selection"] for s in drawn])
+    kev_said = [p for p in drawn[0]["summary_points"] if "CISA confirms" in p]
+    ok("...exploited CVEs: which issues to patch first; which hosts come first is the list's own order, never a second group (point 15)",
+       len(kev_said) == 1 and kev_said[0].endswith("Patch these before the other issues.") and "Hosts with these" not in kev_said[0], drawn[0]["summary_points"])
     points = " ".join(drawn[3]["summary_points"])
     ok("a network's PDF says of its hosts what its page says: in more than one report", "1 of these hosts appears in more than one report" in points
        and "other reports" not in points, points)

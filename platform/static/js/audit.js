@@ -1,13 +1,12 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
-/* Looking Glass · the Audit portal (/audit, audit_portal.py). Read only: the audit log split into tabs, the dashboard
+/* Looking Glass · the Audit portal (/audit, audit_portal.py): the audit log split into tabs, the dashboard
    with the control checks, the access review, who is signed in, and the log's integrity with the evidence exports.
    Every value is inserted as text. Data: /api/audit/* (permission 'audit', checked on the server). */
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
-  const svgEl = (t, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", t); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString("en-GB"));
   const fmtT = (t) => (t ? new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16) : "–");
   const shortUA = (ua) => {
@@ -18,8 +17,8 @@
   };
   const pastIn = (v) => (v.past || []).length > 0;      // the log once did not end where audit.head said: recorded, kept for good
   function banner(msg, bad) { const b = $("banner"); b.className = "st-banner" + (bad ? " err" : ""); b.textContent = msg; b.hidden = false; }
-  async function getJSON(url) {
-    const r = await fetch(url, { cache: "no-store" });
+  async function getJSON(url, how = {}) {
+    const r = await fetch(url, { cache: "no-store", ...how });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || r.statusText);
     return d;
@@ -55,44 +54,7 @@
     if (note) k.append(el("small", null, note)); return k;
   }
   function card(title, sub) { const c = el("div", "au-card"); c.append(el("h3", null, title)); if (sub) c.append(el("p", "au-sub", sub)); return c; }
-  function bars(rows, key, fmtv) {                 // horizontal bars: [{label, n}]
-    const box = el("div", "au-bars"); const max = Math.max(1, ...rows.map((r) => r[key]));
-    if (!rows.length) { box.append(el("p", "muted", "None in the period.")); return box; }
-    for (const r of rows) {
-      const row = el("div", "au-bar"); const b = el("span", "au-bar-f"); b.style.width = `${Math.max(2, (100 * r[key]) / max)}%`;
-      const t = el("span", "au-bar-l", r.label); t.title = r.label;
-      row.append(t, el("span", "au-bar-t", "")); row.lastChild.append(b); row.append(el("span", "au-bar-n", fmtv ? fmtv(r[key]) : fmt(r[key]))); box.append(row);
-    }
-    return box;
-  }
-  function dayChart(days) {                       // sign-ins per day: successful, failed and refused while locked, stacked
-    const W = 720, H = 180, P = 24, n = Math.max(1, days.length), bw = (W - P * 2) / n;
-    const max = Math.max(1, ...days.map((d) => d.ok + d.failed + d.locked));
-    const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "au-chart", role: "img", "aria-label": "Sign-ins per day" });
-    for (let i = 0; i <= 4; i++) { const y = H - P - ((H - P * 2) * i) / 4; s.append(svgEl("line", { x1: P, x2: W - P, y1: y, y2: y, class: "au-grid" })); }
-    days.forEach((d, i) => {
-      let y = H - P; const x = P + i * bw + bw * 0.15, w = Math.max(1, bw * 0.7);
-      for (const [k, cls] of [["ok", "au-c-ok"], ["failed", "au-c-fail"], ["locked", "au-c-lock"]]) {
-        const h = ((H - P * 2) * d[k]) / max; if (!h) continue; y -= h;
-        const r = svgEl("rect", { x, y, width: w, height: h, class: cls }); const t = svgEl("title", {}); t.textContent = `${d.day}: ${d.ok} signed in, ${d.failed} failed, ${d.locked} refused while locked`; r.append(t); s.append(r);
-      }
-    });
-    const lab = (x, t, a) => { const e = svgEl("text", { x, y: H - 6, class: "au-ax", "text-anchor": a }); e.textContent = t; s.append(e); };
-    lab(P, days[0]?.day || "", "start"); lab(W - P, days[days.length - 1]?.day || "", "end");
-    const top = svgEl("text", { x: P, y: P - 8, class: "au-ax" }); top.textContent = `${max} per day`; s.append(top);
-    return s;
-  }
-  function hourChart(hours, work) {
-    const W = 720, H = 150, P = 22, bw = (W - P * 2) / 24, max = Math.max(1, ...hours);
-    const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "au-chart", role: "img", "aria-label": "Sign-ins by hour of the day (UTC)" });
-    s.append(svgEl("rect", { x: P + work[0] * bw, y: P - 6, width: (work[1] - work[0]) * bw, height: H - P * 2 + 6, class: "au-work" }));
-    hours.forEach((v, h) => {
-      const hh = ((H - P * 2) * v) / max, r = svgEl("rect", { x: P + h * bw + bw * 0.15, y: H - P - hh, width: bw * 0.7, height: hh, class: h >= work[0] && h < work[1] ? "au-c-ok" : "au-c-late" });
-      const t = svgEl("title", {}); t.textContent = `${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00 UTC: ${window.LGShare.count(v, "sign-in")}`; r.append(t); s.append(r);
-      if (h % 3 === 0) { const e = svgEl("text", { x: P + h * bw, y: H - 6, class: "au-ax" }); e.textContent = String(h).padStart(2, "0"); s.append(e); }
-    });
-    return s;
-  }
+  const { bars, dayChart, hourChart } = window.LGAuditCharts || {};      // audit-charts.js; missing on a page from before an update: the Overview tab alone says so
   function legend(items) { const l = el("div", "au-legend"); for (const [cls, t] of items) { const i = el("span"); i.append(el("i", cls), document.createTextNode(t)); l.append(i); } return l; }
   function eventTable(rows, cols) {
     const t = el("table", "hosts adm-table au-table"); const h = el("tr"); cols.forEach(([n]) => h.append(el("th", null, n)));
@@ -232,7 +194,7 @@
     if (t.tries) line("Weak passwords:", `${fmt(t.weak)} of ${fmt(t.tries)} tries used a password too weak for the rules here`);
     if (t.shapes) line("Requests:", t.shapes > 1 ? `of ${fmt(t.shapes)} different shapes came from this address` : "all of one shape");
     if (t.agents > 1) line("Browser names:", `one shape came with ${fmt(t.agents)} different ones. A browser gives one; a tool can give any`);
-    if (document.body.dataset.canEnd === "1") box.append(el("div", null, "Removing a list is on Admin, Locked sign-ins."));
+    if (document.body.dataset.canEnd === "1") box.append(el("div", null, "Removing a list is on LG Activity, Access locks."));
     return box;
   }
   // a heading of the list while Suspicious is pressed, with how many stand under it
@@ -258,16 +220,21 @@
     const tr = el("tr"), td = el("td", cls, text); td.colSpan = 8; tr.append(td);
     $("logTable").querySelector("tbody").replaceChildren(tr);
   }
+  /** what the search box holds, sent in the body: it is often an address, and a web address ends in logs */
+  function searched() {
+    const q = $("logSearch").value.trim(); if (!q) return {};
+    const token = document.querySelector('meta[name="csrf-token"]')?.content || "";
+    return { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": token }, body: JSON.stringify({ q }) };
+  }
   async function loadLog(reset) {
     const seq = ++logSeq;
     if (reset) logOffset = 0;
-    const q = encodeURIComponent($("logSearch").value.trim());
     const more = $("logMore"); more.disabled = true;
     // a new search or filter: the old rows give way to the searching line at once (2026-11-15: they stayed on screen)
     if (reset) logLine("lg-loading", "Searching the log…");
     let d;
     try {
-      d = await getJSON(`/api/audit/events?tab=${logTab}&${per()}&q=${q}&limit=200&offset=${logOffset}&alerts=${$("logAlerts").checked ? 1 : 0}&selftests=${$("logTests").checked ? 1 : 0}&suspicious=${oddOnly() ? 1 : 0}`);
+      d = await getJSON(`/api/audit/events?tab=${logTab}&${per()}&limit=200&offset=${logOffset}&alerts=${$("logAlerts").checked ? 1 : 0}&selftests=${$("logTests").checked ? 1 : 0}&suspicious=${oddOnly() ? 1 : 0}`, searched());
     } catch (e) {
       if (seq !== logSeq) return;                          // a newer load is running: it says how it went
       if (reset) { logLine("muted", "Could not load."); $("logOdd").textContent = "Suspicious"; $("logSince").hidden = true; $("logCount").textContent = ""; more.hidden = true; }
@@ -335,7 +302,7 @@
       ["Status", (x) => ({ active: "Active", pending: "Pending", disabled: "Revoked" }[x.status] || x.status)], ["Authenticator", (x) => (x.mfa ? `yes · ${x.recovery_left} recovery codes` : "NO")],
       ["Last sign-in", (x) => (x.last_login ? `${x.last_login} · ${x.last_login_location}` : "never"), "mono"], ["Approved", (x) => [x.approved_by, x.approved_at].filter(Boolean).join(" · ") || "–"],
       ["Signed in now", (x) => (x.sessions ? window.LGShare.count(x.sessions, "session") : "–")], ["Flags", (x) => x.flags.join("; ") || "–", (x) => (x.flags.length ? "au-flags" : "muted")]]));
-    const c2 = card("Roles and what they may do", "Fixed roles cannot be changed by anyone: admin (every permission), management (the Executive portal only), auditor (this portal only, read only).");
+    const c2 = card("Roles and what they may do", "Fixed roles cannot be changed by anyone: admin (every permission), management (the Executive portal only), auditor (this portal and LG Activity, read only).");
     const perms = Object.keys(d.perms);
     const t = el("table", "hosts adm-table au-roles"); const h = el("tr"); h.append(el("th", null, "Permission"));
     for (const r of d.roles) { const th = el("th"); th.append(el("div", null, r.role), el("small", "muted", `${window.LGShare.count(r.accounts, "account")}${r.fixed ? " · fixed" : ""}`)); h.append(th); }
@@ -352,8 +319,8 @@
   // ---------------- signed in now
   const fmtAgo = (s) => (s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`);
   // Data sent out (connectors.py /api/audit/connectors): the targets as set up, and what went out in the period
-  const SENT_WHAT = { sent: "Sent", retry: "Sent again (missing on the platform)", refused: "Refused by the platform",
-    failed: "Failed", paused: "Paused", revoked: "Revoked (the purge removed the day)",
+  const SENT_WHAT = { sent: "Sent", asked: "Visitors' addresses looked up", retry: "Sent again (missing on the platform)", refused: "Refused by the platform",
+    failed: "Failed", paused: "Paused", revoked: "Revoked (the purge removed the day)", kept: "Not taken back (not known to be purged)",
     stopped: "Stopped (the target was deleted, switched off, paused or changed during the run)" };
   async function loadSent() {
     const d = await getJSON(`/api/audit/connectors?${per()}`);
@@ -361,7 +328,7 @@
     $("snSum").textContent = d.targets.length
       ? `${window.LGShare.count(d.targets.length, "target")}. In the period: ${window.LGShare.count(t.sends, "send")} covering ${window.LGShare.count(t.devices, "device-day")} and ${window.LGShare.count(t.objects, "object")}`
         + `${t.revoked ? `, ${window.LGShare.count(t.revoked, "object")} revoked` : ""}, ${window.LGShare.count(t.failed, "failure or pause", "failures or pauses")}.`
-      : "No connector target is set up: nothing is sent out.";
+      : "No connector target is set up.";
     const row = (cells) => { const tr = el("tr"); for (const c of cells) tr.append(window.lgWhole(el("td", null, c))); return tr; };
     const tb = $("snTargets").querySelector("tbody"); tb.replaceChildren();
     for (const x of d.targets) {
@@ -427,7 +394,7 @@
     for (const g of v.removal_gaps || []) {
       b.append(el("p", "au-vf bad", `Attention: ${g.days} days without any entry after ${g.after}. Real use writes more often: ask why, or whether entries were removed and the retention note's dates changed.`));
     }
-    b.append( el("p", "st-hint", "Note the head (hash@entry) and the signing key with your evidence. At the next audit, compare it (Proof to take away): if it is still at that entry, the log up to it is unchanged. Between audits, the daily signed checkpoints kept away from this server do the same."));
+    b.append(...(window.LGAuditKnown?.part(v) || []), el("p", "st-hint", "Note the head (hash@entry) and the signing key with your evidence. At the next audit, compare it (Proof to take away): if it is still at that entry, the log up to it is unchanged. Between audits, the daily signed checkpoints kept away from this server do the same."));
   }
   $("vfRun").addEventListener("click", async () => {
     $("vfRun").disabled = true; window.LGLoader?.busy("Verifying the audit log");
@@ -437,10 +404,10 @@
   async function sha256hex(buf) { const h = await crypto.subtle.digest("SHA-256", buf); return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, "0")).join(""); }
   // through the platform's one download helper (LGLoader.download, r89), which hands back the file and its headers:
   // the page shows the file's SHA-256 and, for the proof package, the head it holds
-  async function download(url, label, boxId = "evDone") {
+  async function download(url, label, boxId = "evDone", how = {}) {
     window.LGLoader.busy(`Preparing ${label}`);
     try {
-      const res = await window.LGLoader.download(url, { name: "audit-evidence" });
+      const res = await window.LGLoader.download(url, { name: "audit-evidence", ...how });
       if (!res.ok) { if (res.message) banner(`Could not prepare ${label}. ${res.message}`, true); return; }
       const buf = await res.blob.arrayBuffer();
       let hex = ""; try { hex = await sha256hex(buf); } catch { /* an old browser without SubtleCrypto */ }
@@ -477,7 +444,7 @@
   $("evCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=all&selftests=1&${per()}`, "the events"));
   // this tab's events as the tab shows them: its self-test and "alerts only" ticks and its search (review 2026-11-30)
   $("logCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=${logTab}&selftests=${$("logTests").checked ? 1 : 0}`
-    + `&alerts=${$("logAlerts").checked ? 1 : 0}&suspicious=${oddOnly() ? 1 : 0}&q=${encodeURIComponent($("logSearch").value.trim())}&${per()}`, "this tab's events"));
+    + `&alerts=${$("logAlerts").checked ? 1 : 0}&suspicious=${oddOnly() ? 1 : 0}&${per()}`, "this tab's events", "evDone", searched()));
   const evPeriod = () => { $("evPeriod").textContent = `For ${$("auFrom").value} to ${$("auTo").value} (UTC, both days included), as chosen above.`; };
 
   // ---------------- tabs
@@ -489,7 +456,6 @@
     : tab === "trace" ? async () => window.LGTrace?.ready()          // leak-trace.js: Trace a leak
     : tab === "sender" ? () => window.LGSender.load(per())          // sender-audit.js: the DKIM sender check
     : tab === "signups" ? () => window.LGSignupConflicts.load()     // signup-conflicts-audit.js: always the last 90 days
-    : tab === "visitors" ? () => window.LGVisitors.load()            // visitors-audit.js: from Caddy's own log
     : tab === "sent" ? loadSent                                      // Data sent out: the connectors
     : () => loadLog(true);
   function show(tab, first) {
@@ -510,6 +476,18 @@
   }
   function reloadCurrent() { show(current); }
   for (const b of tabs) b.addEventListener("click", () => show(b.dataset.tab));
+  // come back to: the period and the ticks (page-back.js); the tab is in the address, a search is typed again
+  window.LGBack?.keep("period", () => ({ days: presets.find((x) => x.getAttribute("aria-pressed") === "true")?.dataset.days || "", from: $("auFrom").value, to: $("auTo").value,
+    alerts: $("logAlerts").checked, tests: $("logTests").checked, odd: $("logOdd").getAttribute("aria-pressed") === "true" }), (v) => {
+    const preset = presets.some((x) => x.dataset.days === v?.days), day = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x) && x <= today;
+    if (preset || (v?.days === "" && day(v.from) && day(v.to))) {
+      presets.forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.days === v.days)));
+      $("auFrom").value = preset ? daysAgo(+v.days - 1) : v.from; $("auTo").value = preset ? today : v.to;
+    }
+    for (const [id, on] of [["logAlerts", v?.alerts], ["logTests", v?.tests]]) if (typeof on === "boolean") $(id).checked = on;
+    if (typeof v?.odd === "boolean") $("logOdd").setAttribute("aria-pressed", String(v.odd));
+  });
+  if (location.hash === "#visitors") { location.replace("/activity#locked"); return; }   // moved to LG Activity, Access locks
   const want = (location.hash || "").slice(1), odd = want === "suspicious";      // "#suspicious": the bell's link
   if (odd) { $("logOdd").setAttribute("aria-pressed", "true"); $("logAlerts").checked = false; }      // a reload may bring the tick back
   show(odd ? "auth" : tabs.some((b) => b.dataset.tab === want) ? want : "overview", true);

@@ -145,7 +145,7 @@
     "population_ntrip": {
       "title": "Accessible NTRIP Report",
       "severity": "info",
-      "url": "info-accessible-ntrip-report/",
+      "url": "accessible-ntrip-report/",
       "def": "NTRIP casters (GNSS/GPS correction streaming) reachable from the internet.",
       "why": "Check that access is intended and protected."
     },

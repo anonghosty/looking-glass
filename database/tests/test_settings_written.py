@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """worker_settings.weakens() judges each Settings → Workers change on the value that is WRITTEN (what validate()
 returns), so spaces around a value, its case or its length never change the verdict:
-- for every rule (MAIL_AUTH, MAIL_AUTH_DOMAIN, REPORT_SOURCE, every ZIP_* limit, QUARANTINE_KEEP_DAYS)
+- for every rule (MAIL_AUTH, MAIL_AUTH_DOMAIN, REPORT_SOURCE, every ZIP_* limit, QUARANTINE_KEEP_DAYS, QUARANTINE_RECORD_DAYS)
   a weaker value with odd spellings around it waits for confirmation whenever the value written would be weaker
 - a value longer than RAW_MAX, or with a control character anywhere (also at its ends), is refused as malformed
 - the whole run (apply_requests): a padded MAIL_AUTH=off is not applied without confirmation, .env stays as it was
@@ -35,6 +35,7 @@ def ok(label, cond, info=""):
 
 
 os.environ.pop("QUARANTINE_KEEP_DAYS", None)        # judged against .env only here
+os.environ.pop("QUARANTINE_RECORD_DAYS", None)
 W = lambda vals, env: WS.weakens({"kind": "settings", "values": vals}, env)
 PAD = " " * 80
 # (key, the current .env, a weaker value): each must wait for confirmation in every spelling below
@@ -46,7 +47,8 @@ RULES = [("MAIL_AUTH", {"MAIL_AUTH": "enforce"}, "off"), ("MAIL_AUTH", {"MAIL_AU
          ("ZIP_MAX_RATIO", {"ZIP_MAX_RATIO": "200"}, "400"),
          ("ZIP_MAX_FILES", {"ZIP_MAX_FILES": "100"}, "1000"),
          ("ZIP_KEEP_FREE_MB", {"ZIP_KEEP_FREE_MB": "1024"}, "512"),
-         ("QUARANTINE_KEEP_DAYS", {"QUARANTINE_KEEP_DAYS": "10"}, "2")]
+         ("QUARANTINE_KEEP_DAYS", {"QUARANTINE_KEEP_DAYS": "10"}, "2"),
+         ("QUARANTINE_RECORD_DAYS", {}, "400"), ("QUARANTINE_RECORD_DAYS", {"QUARANTINE_RECORD_DAYS": "400"}, "90")]
 SPELL = [lambda v: v, lambda v: PAD + v, lambda v: v + PAD, lambda v: PAD + v + PAD, lambda v: " " * 79 + v,
          lambda v: " " * 300 + v, lambda v: "\u3000" + v, lambda v: "\xa0" + v + "\xa0", lambda v: "\t" + v,
          lambda v: v + "\x85", lambda v: v.upper(), lambda v: "0" + v if v.isdigit() else v.title()]

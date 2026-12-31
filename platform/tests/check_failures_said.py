@@ -47,7 +47,7 @@ HEAD = r"""
 let answer = null, calls = 0;
 const unread = { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token '<'"); } };
 const status = (n, d) => ({ ok: n < 400, status: n, json: async () => d || {} });
-window.LGLoader = { errorText: () => "PLAIN WORDS.", later: (p, say) => { p.catch(say ? () => say("PLAIN WORDS.") : keep); }, ready() {}, focusOn(to) { out.focus = to && (to.id || to.textContent); } };
+window.LGLoader = { closeIcon: () => el("svg"), errorText: () => "PLAIN WORDS.", none: window.LGLoader.none, later: (p, say) => { p.catch(say ? () => say("PLAIN WORDS.") : keep); }, ready() {}, focusOn(to) { out.focus = to && (to.id || to.textContent); } };
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const fmt = (n) => String(n);
 const pause = () => new Promise((r) => setTimeout(r, 5));
@@ -148,6 +148,9 @@ ok("a code's answer that cannot be read: said, and no half card", o.get("look") 
 ok("...a refusal keeps the server's own words", o.get("refused") == "No such code.", o.get("refused"))
 ok("a search's answer that cannot be read: said, and the search ends (Search can be pressed again)",
    o.get("poll") == ["The connection was interrupted. Search again."] and o.get("ended") == 1 and o.get("shown") == 0, o)
+o = play("a report with the name only", H.extract(C, ["chips"]) + 'out.none = chips([]).textContent; out.two = chips(["Port: 80", "Tag: x"]).textContent;')
+ok("a report with the name only says no more than that, as the PDF does; its indicators are shown", o.get("none") == "the name only"
+   and o.get("two") == "Port: 80+Tag: x", o)
 o = play("how soon a search is shown", r"""
   const $ = (id) => document.getElementById(id), at = [], q = []; let job = "j1", timer = null, asked = 0, now = 0, end = 200, shown = null;
   const setTimeout = (f, ms) => q.push([now + ms, f]), done = () => {}, failed = () => { shown = "failed"; }, show = () => { shown = now; };
@@ -425,7 +428,7 @@ o = play("the management map", r"""
   const $ = (id) => document.getElementById(id), state = {}, wrap = el("div", "mg-mapwrap"), svg = el("svg"), note = $("mgMapNote"); wrap.append(svg); window.LGRegions = null;
   svg.id = "chMap"; note.append(el("span"), el("a", null, "Open Settings"));
   const seen = () => [wrap.classList.contains("nomap"), note.hidden, lines(note), note.querySelector("a").hidden];
-""" + H.extract(H.page_src("management.js"), ["regionMap"]) + r"""
+""" + H.extract(H.page_src("management.js"), ["waits", "regionMap"], optional=("waits",)) + r"""
   const asked = async (a, country) => { const n = calls; answer = a; await regionMap(svg, [], country); await regionMap(svg, [], country); return calls - n; };
   out.net = await asked("net", "AA"); out.server = await asked(status(500), "AA"); out.unread = await asked(unread, "AA");
   out.said = seen(); note.querySelector("button").click(); await pause(); out.still = [seen(), out.focus];
@@ -456,11 +459,12 @@ ok("the totals that could not be read are said with Retry; a role without them, 
 o = play("the logo tool", r"""
   const said = [], URL = { createObjectURL: () => "blob:1", revokeObjectURL: (u) => { out.freed = u; } }; window.LGConfirmList = { tell: async (o) => { said.push(o.text); } };
   class Image { set src(_) { setTimeout(() => this.onerror(), 0); } }
-""" + H.extract(H.page_src("logo-tool.js"), ["loadImage", "open"]) + r"""
-  out.got = await open({}); out.said = said; out.page = document.body.children.length;
+""" + H.extract(H.page_src("logo-tool.js"), ["loadImage", "opening", "open"]) + r"""
+  out.got = await open({}); out.said = [...said]; out.page = document.body.children.length; await Promise.all([open({}), open({})]); out.twice = said.length;
 """)
 ok("a picture that cannot be read: said, no window opens, and the answer is 'no picture'",
    "got" in o and o["got"] is None and o.get("said") == ["PLAIN WORDS."] and o.get("page") == 0 and o.get("freed") == "blob:1", o)
+ok("...the next one is read again, and one chosen twice at once is read once", o.get("twice") == 2, o.get("twice"))
 o = play("dates", 'let closedPeriod = "all";\n' + H.extract(H.page_src("findings.js"), ["inPeriod"]) + H.extract(H.page_src("quarterly.js"), ["day"]) + r"""
   const bad = new Date("no date"), old = new Date(Date.now() - 400 * 864e5); out.all = inPeriod(old);
   out.periods = ["week", "month", "quarter"].map((p) => { closedPeriod = p; return [inPeriod(bad), inPeriod(null), inPeriod(new Date()), inPeriod(old)]; });
@@ -521,6 +525,7 @@ ok("...both on one day: the page as it was", "(the report day: 2026-12-20)" in i
 
 o = play("the Findings page", r"""
   const $ = (id) => document.getElementById(id), had = [{ id: 1, status: "open", history: [] }]; let state = "open", data = { findings: [], statuses: [] }, loadSeq = 0, watchP = null;
+  const busy = () => false;      // nobody is writing
   const draw = () => { $("fdList").replaceChildren(...data.findings.map((f) => el("p", null, `finding ${f.id}`))); }, seen = () => [data.findings.length, lines($("fdList"))];
 """ + H.extract(H.page_src("findings.js"), ["load"]) + r"""
   answer = unread; await load(); out.first = seen(); answer = status(200, { findings: had, statuses: [] }); await load(); out.read = seen();
@@ -644,7 +649,7 @@ o = play("Restart, the session ended", r"""
     return [asked.splice(0), location.href, document.getElementById("cfMsg").textContent]; };
   out.first = await press(); out.again = await press();      // again: loader.js is already leaving
 """)
-gone = [["/api/admin/config/restart", "/api/me"], "/login?next=%2Fsettings", "Restarting…"]
+gone = [["/api/admin/config/restart", "/api/me"], "/login", "Restarting…"]
 ok("/api/me answers 401 after the restart: the sign-in page opens, asked once, never 'has not come back yet'",
    o.get("first") == gone and o.get("again") == gone and "reloaded" not in o, o)
 
@@ -719,7 +724,7 @@ o = play("the Executive", r"""
   { const openSet = new Set(["X"]), cache = { X: {} }, r = { value: "X" }, kind = "infection", x = el("button"), item = el("div"), inline = el("div"), card = broken;
 """ + M[M.index("      const show = "):M.index('      x.addEventListener("click", () => show(')] + r"""
     show(true); await pause(); out.explain = lines(inline); }
-""" + H.extract(M, ["regionMap", "drawMap"], optional=("drawMap",)) + r"""
+""" + H.extract(M, ["waits", "regionMap", "drawMap"], optional=("waits", "drawMap")) + r"""
   const d = { regions: [], country: "AA" }; answer = status(200, { regions: {} });
 """ + re.search(r'^    \w+\(\$\("chMap"\).*$', M, re.M).group(0) + r"""
   await pause(); out.map = said.splice(0);
@@ -923,8 +928,8 @@ o = play("the tutorial's memory", r"""
 """)
 ok("the tutorial: what the server could not keep is in the console, never swallowed, and this page still knows it",
    o.get("logged") == 2 and o.get("kept") == ["1", "1"], o)
-QUIET = {"app.js": ("loadReportGlossary()", "loadScope()"), "services.js": ("loadGlossary()",), "overview-platforms.js": ("loadReportGlossary()", "loadScope()"),
-         "findings-live.js": ("check()",), "management.js": ("checkUpdates()",), "admin.js": ("loadLocks(true)", "loadLocks(true, true)"), "settings.js": ("idPoll()",), "tour.js": ("go()",)}
+QUIET = {"app.js": ("loadScope()",), "glossary-window.js": ("open()",), "services.js": ("loadGlossary()",), "overview-platforms.js": ("loadReportGlossary()", "loadScope()"),
+         "findings-live.js": ("check()",), "management.js": ("checkUpdates()",), "admin-locks.js": ("load(true)",), "settings.js": ("idPoll()",), "tour.js": ("go()",)}
 bare = [(n, c) for n, calls in QUIET.items() for c in calls for line in H.page_src(n).splitlines()
         if re.search(rf"(?:^|[;){{}}]|else)\s*{re.escape(c)};", line)]
 ok("the quiet refreshes are handed to LGLoader.later, so a fault in one is in the console", not bare, bare)
@@ -1072,16 +1077,19 @@ o = play("the patterns' figures of the whole day", "  const $ = (id) => document
 NO_PATTERNS = ["Could not load the organisational patterns: PLAIN WORDS."]
 ok("the map's analysis window: patterns that cannot be read are said under the figures; a role that may not see them, or a day not counted yet, gets no word",
    o.get("said") == [[NO_PATTERNS, 0], [NO_PATTERNS, 0], [[], 0], [[], 0], [[], 3]], o.get("said"))
-for name, src, load, draw, box, more in (("app.js", A, "loadReportGlossary", "renderGlossaryDlg", "gdCount", ["reportGroups", "drawGlossary"]),
-                                         ("overview-platforms.js", W, "loadReportGlossary", "renderGlossary", "glCount", ["reportGroups", "drawGlossary"]),
-                                         ("services.js", V, "loadGlossary", "renderGlossary", "gCount", ["reportsLost"])):
-    o = play(f"the glossary of {name}", r"""
-  const $ = (id) => document.getElementById(id), GLOSSARY = [{ group: "Terms", items: [{ term: "one", def: "a term" }] }], SVC_GROUP = "", TERMS = { one: ["one", "a term"] }, httpUrl = () => false, state = {}; let down = true;
-  const D = { communications: [], reports: [], families: [] }, getJSON = async () => { if (down) throw new TypeError("Failed to fetch"); return D; };
-  for (const id of ["gdSearch", "glSearch", "gSearch"]) $(id).value = "";
-""" + H.extract(src, more + [load, draw], optional=("reportsLost",)) + f"\n  await {load}(); {draw}(); out.lost = $(\"{box}\").textContent; down = false; await {load}(); {draw}(); out.back = $(\"{box}\").textContent;\n")
-    ok(f"{name}: the glossary says beside its number of terms that the reports' own could not be read, until they are",
-       "could not load the reports' terms: PLAIN WORDS." in o.get("lost", "") and o.get("back", "x")[:1] == "1" and "could not" not in o.get("back", "could not"), o)
+GW = H.page_src("glossary-window.js")
+o = play("the glossary's reports", r"""
+  const $ = (id) => document.getElementById(id), GLOSSARY = [{ group: "Terms", items: [{ term: "one", def: "a term" }] }], httpUrl = () => false, state = {};
+  const D = { communications: [], reports: [], families: [] }, getJSON = async () => { if (answer === "net") throw new TypeError("Failed to fetch"); return D; }; $("glSearch").value = "";
+""" + H.extract(GW, ["draw", "once", "read", "about", "families", "item", "comms", "services", "reports", "lost"]) + "  window.LGGlossary = { draw, about, families, reports, lost };\n"
+         + H.extract(W, ["reportGroups", "renderGlossary", "loadReportGlossary"]) + H.extract(V, ["glossaryLost", "loadGlossary", "reportTerms"]) + r"""
+  for (const [k, a] of [["lost", "net"], ["back", status(200, D)]]) { answer = a; await loadReportGlossary(); renderGlossary(); let svc = "read";
+    try { await reportTerms(); } catch (e) { svc = lost(e); } out[k] = [$("glCount").textContent, svc]; }
+""")
+UNREAD = " · could not load the reports' terms: PLAIN WORDS."
+ok("the glossary says beside its number of terms that the reports' own could not be read, until they are: the Overview's tab, the services platform",
+   o.get("lost") == [f"1 term{UNREAD}", UNREAD] and o.get("back") == ["1 term", "read"], o)
+ok("...and the window says it in the same words, and a file of terms that cannot be read", "said = lost(err)" in GW and "`Could not load the terms: ${window.LGLoader.errorText(err)}" in GW)
 o = play("the pattern window", r"""
   N.prototype.contains = () => false; Object.defineProperty(N.prototype, "lastChild", { get() { return this.children[this.children.length - 1] || null; } });      // the made-up page has none
   const $ = (id) => document.getElementById(id), box = el("section"), back = el("div"), body = el("div"), shell = () => {}, SEC = {}, GROUPS = ["Infections"], STATE_META = {}, ITEM_SLOW_MS = 1000, SLOW_TEXT = "";

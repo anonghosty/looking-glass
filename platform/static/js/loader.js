@@ -12,13 +12,73 @@
 (() => {
   "use strict";
   // the session ended (timeout, logout elsewhere, password changed): any API answer 401 goes to the login page,
-  // which brings the viewer back to the same place afterwards
+  // and the same person comes back to the same place after signing in (keepPlace). Text typed and perhaps not saved is
+  // not lost: it stays to be copied, and nothing else of the page does (keepText)
   const nativeFetch = window.fetch.bind(window);
-  let leaving = false;
+  let leaving = false, staying = false;
+  const typed = new Set();                       // the text fields the person wrote in
+  document.addEventListener("input", (e) => { if (e.isTrusted && e.target.tagName === "TEXTAREA") typed.add(e.target); }, true);
+  function signedOut() {
+    leaving = true;
+    dropPins();
+    keepPlace();
+    const signIn = () => { location.href = "/login"; };
+    const texts = [...typed].filter((t) => t.isConnected && t.value.trim() && t.value !== t.defaultValue).map((t) => t.value);
+    if (texts.length) keepText(texts, signIn); else signIn();
+  }
+  // this page with its "#" part, for this tab and with the person's opaque code: welcome.js takes it, for nobody else
+  function keepPlace() {
+    try {
+      const who = document.body.dataset.user || document.getElementById("pageBack")?.dataset.who.split("|")[0];
+      if (who) sessionStorage.setItem("lg.place", JSON.stringify([who, location.pathname + location.search + (location.hash || "")]));
+    } catch { /* private mode, or a page without the code: the start page opens */ }
+  }
+  // The session has ended: the texts, the notice and Sign in are all that can be seen or reached, also by the keyboard and a
+  // screen reader. The body is not drawn at all, nor is anything a script still puts into it; no window opens over this, and
+  // window.fetch (below) sends nothing more. What a page sent another way, the server would refuse: the session is over
+  function keepText(texts, signIn) {
+    staying = true;
+    document.title = "Signed out";
+    HTMLDialogElement.prototype.showModal = () => {};
+    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    for (const f of document.querySelectorAll("iframe")) f.remove();
+    document.body.style.setProperty("display", "none", "important");
+    const make = (tag, style, more) => { const e = Object.assign(document.createElement(tag), more); Object.assign(e.style, style); return e; };
+    const box = make("div", { position: "fixed", inset: "0", zIndex: "2147483647", overflow: "auto", boxSizing: "border-box", padding: "24px",
+      display: "flex", flexDirection: "column", gap: "16px", background: "#1d1d22", color: "#ededef", font: "16px/1.5 system-ui, sans-serif" });
+    const said = make("p", { margin: "0" }, { textContent: "You are signed out. Your text was perhaps not saved: copy it, then sign in." });
+    said.setAttribute("role", "alert");
+    const fields = texts.map((value, i) => {
+      const t = make("textarea", { flex: "1 0 8em", boxSizing: "border-box", width: "100%", padding: "10px", resize: "vertical", background: "#26262d", color: "#ededef",
+        border: "1px solid #6a6a76", borderRadius: "8px", font: "inherit" }, { value, readOnly: true });
+      t.setAttribute("aria-label", texts.length > 1 ? `Your text, ${i + 1} of ${texts.length}` : "Your text");
+      return t;
+    });
+    const go = make("button", { alignSelf: "flex-start", padding: "10px 18px", borderRadius: "8px", border: "1px solid #ededef", background: "#ededef", color: "#1d1d22", font: "inherit", cursor: "pointer" },
+      { type: "button", textContent: "Sign in" });
+    go.addEventListener("click", signIn);
+    box.append(said, ...fields, go);
+    document.documentElement.append(box);
+    fields[0].focus();
+  }
+  // a person's press, key or scrolling is use of the session, whatever it asks of the server; what a page asks by itself is
+  // not (auth.py, BY_ITSELF). Said once a minute at most; opening the page was use too. The wheel and the finger, never
+  // "scroll": a script, a place found again and an animation cause that one too. "click": a screen reader's press has no other
+  let usedAt = Date.now();
+  function used(e) {
+    if (!e.isTrusted || leaving || Date.now() - usedAt < 60000) return;
+    usedAt = Date.now();
+    window.fetch("/api/me", { cache: "no-store", lgRetry: false }).catch(() => { /* the next press says it again */ });
+  }
+  for (const what of ["pointerdown", "click", "keydown", "wheel", "touchmove"]) document.addEventListener(what, used, { capture: true, passive: true });
   // the map's pinned events (app.js, "tm.pins:<account>") hold full detail: removed when the session ends (an API
-  // answer 401) and when the person logs out (any form posting to /logout), as well as on the login page (auth-card.js)
+  // answer 401) and when the person logs out (any form posting to /logout), as well as on the login page (auth-card.js);
+  // so are the notes of the Back button (page-back.js, "lg.back"), the leaving logo's words ("lg.arrive") and the page to come
+  // back to ("lg.place"; an ended session notes its own after this)
   function dropPins() {
     try { for (const k of Object.keys(localStorage)) if (k === "tm.pins" || k.startsWith("tm.pins:")) localStorage.removeItem(k); }
+    catch { /* private mode */ }
+    try { sessionStorage.removeItem("lg.back"); sessionStorage.removeItem("lg.arrive"); sessionStorage.removeItem("lg.place"); }
     catch { /* private mode */ }
   }
   // not in the capture phase: a page that asks first (config-page.js) stops the form there, and Cancel keeps the pins
@@ -35,6 +95,10 @@
   const UNREACH = "Looking Glass could not be reached just now (it may be restarting).";
   const WAITING = `${UNREACH} Trying again…`;
   const WAITS = [2000, 4000, 8000, 15000];
+  // too many requests from this address (abuse_gate.py: 429, Retry-After 1): a read waits that long and up to a second more,
+  // so that the pages behind one address do not all ask again at once. Longer times are other limits: their answer stands.
+  const BUSY = "Many requests from your network at once.";
+  const busyFor = (r) => { const s = r.status === 429 ? Number(r.headers.get("Retry-After")) : 0; return s > 0 && s <= 2 ? s : 0; };
   // the browsers' own words for a request that got no answer (Chrome and Edge, Firefox, Safari, older ones), for an
   // answer that was not JSON (a gateway or sign-in page instead of Looking Glass's answer) and a gateway's status line
   const NET_RE = /^(Failed to fetch|NetworkError when attempting to fetch resource|Load failed|Network request failed|The network connection was lost|The Internet connection appears to be offline|A network error occurred|net::ERR_)/i;
@@ -93,6 +157,7 @@
   }
   const netHide = () => { if (netBar && !netWaiting && !netKept) netBar.remove(); };
   window.fetch = async (input, init) => {
+    if (staying) return new Promise(() => {});    // signed out, and only the person's own text is left (keepText): no answer comes
     const opts = init || {};
     const method = String(opts.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const again = (method === "GET" || method === "HEAD") && opts.lgRetry !== false;
@@ -105,10 +170,11 @@
     let r = null, waited = false;
     try {
       for (let i = 0; ; i++) {
-        let failed = null;
+        let failed = null, busy = 0;
         try {
           r = await nativeFetch(input, init);
           if (again && i < WAITS.length && [502, 503, 504].includes(r.status) && !/json/i.test(r.headers.get("Content-Type") || "")) failed = "gateway";
+          else if (again && i < WAITS.length && (busy = busyFor(r))) failed = "busy";
         } catch (e) {
           if (!again || !lost(e) || opts.signal?.aborted) throw e;
           if (i >= WAITS.length) {
@@ -118,10 +184,11 @@
           failed = e;
         }
         if (!failed) break;
-        if (onWait) onWait(WAITING);
-        else { if (!waited) netWaiting++; netLine(WAITING); }
+        const words = busy ? `${BUSY} Waiting a moment…` : WAITING;
+        if (onWait) onWait(words);
+        else { if (!waited) netWaiting++; netLine(words); }
         waited = true;
-        await sleep(WAITS[i]);
+        await sleep(busy ? (busy + Math.random()) * 1000 : WAITS[i]);
         if (opts.signal?.aborted) throw new DOMException("The request was stopped.", "AbortError");
       }
     } catch (e) {
@@ -131,6 +198,7 @@
     if (waited && !onWait) netWaiting--;
     if (r.ok) netHide();                         // Looking Glass answers again: the line goes
     else if (waited && !onWait && r.status >= 500) netLine(UNREACH, true);
+    else if (waited && !onWait && busyFor(r)) netLine(BUSY, true);
     // a high-value action asks for a fresh check first (stepup.py, the user 2026-11-24): the person confirms with a
     // passkey or an authenticator code in a small dialog (lg-stepup.js), then the same request is sent once more,
     // with the one-time grant for an action that asks every time. Cancelled or failed: the refusal stands.
@@ -146,11 +214,7 @@
         }
       }
     }
-    if (r.status === 401 && !leaving) {
-      leaving = true;
-      dropPins();
-      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
-    }
+    if (r.status === 401 && !leaving) signedOut();
     return r;
   };
   const calm = () => document.documentElement.classList.contains("lite") || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -237,6 +301,20 @@
     a.finished.then(go, go);
     setTimeout(go, DRAW_MAX);
   }
+  // away from this page, for go() and back() alike. Entries that are not saved are asked about here, before the logo: a page is not told
+  // for certain how the browser's own question was answered. No question window here: the browser asks, and no logo is raised
+  function leave(withLogo, plain) {
+    if (window.dispatchEvent(new Event("beforeunload", { cancelable: true }))) { withLogo(() => {}); return; }
+    if (!window.LGConfirmList) { plain(); return; }
+    const answer = window.LGConfirmList.ask({ title: "Leave this page", text: "You have entries that are not saved yet. Leave without saving them?", yes: "Leave", danger: true });
+    window.LGLoader.later(answer.then((yes) => { if (yes) withLogo(unasked); }), plain);
+  }
+  // Leave was the answer: the browser does not ask again, for this one leaving. An address that opens no page leaves this one standing: entries
+  // made after that are new ones, and whatever makes them (a press, a key, words put in) has the browser ask as before
+  function unasked() {
+    anew = true;
+    for (const what of ["pointerdown", "click", "keydown", "input"]) window.addEventListener(what, () => { anew = false; }, { capture: true, once: true });
+  }
   // quick: an arrival's cover only fades out, over --motion-out (n21); otherwise the logo's own leaving (zoom and fade)
   function hide(quick) {
     document.documentElement.classList.remove("lg-arriving");
@@ -246,7 +324,7 @@
   }
   const LABELS = { "/advisory/": "Opening the advisory", "/advisory": "Opening the advisory portal", "/findings": "Opening the findings",
     "/review/": "Opening the review", "/combinations": "Opening the combination search", "/management": "Opening the Executive portal",
-    "/intel/": "Opening the analyst's selection", "/intelligence": "Opening Abused or Compromised", "/audit": "Opening the Audit portal", "/overview": "Opening the overview",
+    "/intel/": "Opening the analyst's selection", "/intelligence": "Opening Abused or Compromised", "/audit": "Opening the Audit portal", "/activity": "Opening LG Activity", "/incident": "Opening the incident assessment", "/overview": "Opening the overview",
     "/publicly-accessible-services": "Opening publicly accessible / vulnerable services", "/services": "Opening publicly accessible / vulnerable services", "/network-communications": "Opening reported network communications", "/settings": "Opening settings", "/security": "Opening security",
     "/definitions": "Opening definitions and intel", "/admin": "Opening administration", "/?intro": "Opening the overview", "/": "Opening the overview" };
   const labelFor = (url) => LABELS[Object.keys(LABELS).find((k) => url.startsWith(k) && (k !== "/" || url === "/"))] || "Opening";
@@ -319,9 +397,32 @@
         return;
       }
       const text = label || labelFor(url);
-      try { sessionStorage.setItem("lg.arrive", text); } catch { /* private mode */ }
-      document.documentElement.classList.add("lg-leaving");      // n21f: the page's own frame loop stands still (app.js)
-      afterDrawing(show(text), () => { location.href = url; });
+      leave((said) => {
+        try { sessionStorage.setItem("lg.arrive", text); } catch { /* private mode */ }
+        document.documentElement.classList.add("lg-leaving");      // n21f: the page's own frame loop stands still (app.js)
+        afterDrawing(show(text), () => { said(); location.href = url; });
+      }, () => { location.href = url; });
+    },
+    /** the same for the page the Back button goes to (page-back.js): step() asks the browser to go back in its history.
+        Not gone after all, and the browser says so: the logo is taken down */
+    back(step, path) {
+      const text = labelFor(path), root = document.documentElement;
+      const start = (stays) => {
+        const { committed, finished } = step();
+        finished.catch(() => {});                                // committed says it already
+        committed.catch(stays);
+      };
+      leave((said) => {
+        try { sessionStorage.setItem("lg.arrive", text); } catch { /* private mode */ }
+        root.classList.add("lg-leaving");
+        afterDrawing(show(text), () => {
+          said();
+          start(() => {
+            try { sessionStorage.removeItem("lg.arrive"); } catch { /* private mode */ }
+            root.classList.remove("lg-leaving"); anew = false; hide();
+          });
+        });
+      }, () => start(() => {}));
     },
     /** on arrival: the logo the last page showed is already on screen (arrive-fade.js, from the first frame); it only
         fades out, as soon as the page is drawn (n21) */
@@ -462,6 +563,15 @@
     },
     /** Words at the foot of the page, for what no part of the page in sight can say; they stay until the page is left. */
     foot: (text) => netLine(text, false, true),
+    /** What a page says where a list is empty: `words`, or that the reports are still awaited when the answer names
+        an awaited day (schedule.py awaited_words: the same words). how: "some" when a part of the day's reports is
+        in, "short" under a figure or beside a name. */
+    none(awaited, words, how) {
+      if (!awaited) return words;
+      if (how === "short") return "reports still awaited";
+      return how === "some" ? `The reports of ${awaited} are still awaited: these figures hold only what has arrived so far.`
+        : `Nothing yet: the reports of ${awaited} are still awaited.`;
+    },
     /** The words a page shows for a caught error (r90: one shared function, tests/check_error_text.py). The server's
         own message (an Error the page made from its JSON "error") is kept as it is; the browser's own text never
         reaches the page: no answer or no JSON answer gives UNREACHABLE for a read and NOT_DONE for an action
@@ -592,6 +702,8 @@
   if (document.body) window.LGLoader.arrive(); else document.addEventListener("DOMContentLoaded", () => window.LGLoader.arrive());
   // Back (or Forward) to a page the browser kept as it was, the leaving logo still on it (2026-11-25: Back "hangs on
   // the loading screen"): take it down, and forget the label the next page would have carried on
+  let anew = false;                                 // the browser asks its listeners in the order they came: this one stands before the pages' own
+  window.addEventListener("beforeunload", (b) => { if (anew) { anew = false; b.stopImmediatePropagation(); } }, { capture: true });      // once: asked already
   window.addEventListener("pageshow", (e) => {
     if (!e.persisted) return;
     try { sessionStorage.removeItem("lg.arrive"); } catch { /* private mode */ }
@@ -601,6 +713,14 @@
     arriving = false; arrived = null; clearTimeout(arriveTimer);
     // r26: nor does a cover held for the first content stay (the page is already drawn): what it waited for is let go
     held.clear(); clearTimeout(arriveMax); declared = false;
+    // ...and the page is loaded anew, every time: the browser's copy may hold what this person may no longer see. Nothing of
+    // it is seen meanwhile (app.css, html.lg-asking); its tab and place come back as on any way back (page-back.js). A part
+    // inside a page is loaded with that page. Entries left on the copy were asked about on leaving: not a second time
+    if (window.top !== window) return;
+    document.documentElement.classList.add("lg-asking");
+    window.LGBack?.again();
+    anew = true;
+    location.reload();
   });
 
   // every page opens with the logo animation: the header's page buttons (templates/_page_nav.html) and any other link
@@ -627,12 +747,13 @@
   });
 
   // keyboard focus for every dialog on every page (dialog-focus.js) and the fresh check before high-value actions
-  // (lg-stepup.js, hand-click.js): loaded from here, which every page already has
+  // (lg-stepup.js, hand-click.js): loaded from here, which every page already has. Run in this order, whichever comes first:
+  // the fresh check's window is built by dialog-focus.js, which every page with a header has before any script that needs it
   for (const f of ["dialog-focus.js", "lg-stepup.js", "hand-click.js"]) {
     if (document.querySelector(`script[src*="${f}"]`)) continue;
     const s = document.createElement("script");
     s.src = (document.currentScript?.src || "/static/js/loader.js").replace(/loader\.js(\?.*)?$/, `${f}$1`);   // the same ?v= (static_cache.py)
-    s.defer = true;
+    s.async = false;
     document.head.append(s);
   }
 })();

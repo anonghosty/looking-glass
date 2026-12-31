@@ -17,6 +17,8 @@
   if (location.pathname.startsWith("/login")) {
     try {
       for (const k of Object.keys(localStorage)) if (k === "tm.pins" || k.startsWith("tm.pins:")) localStorage.removeItem(k);
+      sessionStorage.removeItem("lg.back");               // where the Back button could go (page-back.js)
+      sessionStorage.removeItem("lg.arrive");             // the words of a page that was opening (loader.js)
     } catch { /* private mode: nothing was stored */ }
   }
   // ---------------- views (init runs again on a card put in place by auth-step.js, ISSUES row 27, or by go() below)

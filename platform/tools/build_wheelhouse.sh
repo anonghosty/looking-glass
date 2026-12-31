@@ -24,8 +24,8 @@ if [[ -f "$TOP/install.sh" ]] && [[ -d "$TOP/database" ]]; then DB="$TOP/databas
 else DB="${LG_PIPELINE_DIR:-$TOP/shadowserver}"; DOCS="$PF/tools/release_root/docs"; fi
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-python3 -m venv "$T/v"                      # its pip only downloads; nothing is installed from here
-PIP=("$T/v/bin/python" -m pip --disable-pip-version-check --no-input)
+python3 -I -X "$LG_PYX" -m venv "$T/v"                      # its pip only downloads; nothing is installed from here
+PIP=("$T/v/bin/python" -I -X "$LG_PYX" -m pip --disable-pip-version-check --no-input)
 B="$T/bundle"; mkdir -p "$B/locks"
 problems=0
 for part in platform:"$PF" database:"$DB" docs:"$DOCS"; do
@@ -41,7 +41,7 @@ for part in platform:"$PF" database:"$DB" docs:"$DOCS"; do
     if ! ( set -o pipefail; "${PIP[@]}" download --timeout 30 --retries 5 --no-cache-dir --require-hashes --no-deps -r "$lock" -d "$d" "${tags[@]}" 2>&1 \
            | tee "$T/log" | { grep --line-buffered -E "Downloading|File was already|Saved|ERROR" | sed -u "s/^/    /" || true; } ); then
       # which libraries have no file for this computer (one by one)
-      missing=$(python3 - "$PF/deploy" "$lock" <<'EOF'
+      missing=$(python3 -I -X "$LG_PYX" - "$PF/deploy" "$lock" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
 import safe_libraries as s
@@ -63,7 +63,7 @@ EOF
   done; done
 done
 # every file again against its lock, and SHA256SUMS
-python3 - "$PF/deploy" "$B" <<'EOF' || problems=1
+python3 -I -X "$LG_PYX" - "$PF/deploy" "$B" <<'EOF' || problems=1
 import os, sys
 sys.path.insert(0, sys.argv[1])
 import safe_libraries as s

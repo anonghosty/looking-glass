@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- The Glossary button of every page with a header, before the bell, the gear and Log out: _page_nav.html (an icon, as its
+    neighbours) and _platform_gear.html (gl_named: with its word). With peace of mind too. The window:
+    glossary-window.js, which fetches glossary.js at the first press. data-reports: this role may read the reports' own terms and
+    their counts (/api/report_glossary, /api/svc/glossary ask for 'view'). tests/check_glossary_button.py #}
+      <button type="button" class="demo-btn{% if not gl_named %} nav-ic{% endif %}" id="btnGlossary"{% if "view" in lg_perms %} data-reports{% endif %} title="Glossary: every term in plain words" aria-label="Glossary">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10"/></svg><span>Glossary</span></button>
+      <script src="{{ url_for('static', filename='js/glossary-window.js') }}" defer></script>

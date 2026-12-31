@@ -11,12 +11,12 @@ its address on shadowserver.org (a link).
 
 alone(adv, meta): the advisory's pages on their own, for a finding without a kept search (no report to put below).
 """
-import io
 import re
 
 from reportlab.lib.colors import Color, HexColor
-from reportlab.lib.utils import ImageReader, simpleSplit
+from reportlab.lib.utils import simpleSplit
 
+import pdf_logo
 from executive_pdf import AMBER, BLUE, DIM, M, MUTE, RED, SLATE, TXT, VIOLET, W, hard_lines as _hard
 
 LEVEL = {"critical": RED, "high": AMBER, "medium": BLUE, "low": SLATE}
@@ -411,44 +411,9 @@ def _other_days(earlier):
 
 
 def _logo_section(doc, a, y):
-    """The logo section, top left: the organisation's logo (or its initial), its name and the advisory's title."""
-    c = doc.c
-    bw, bh = 132, 74
-    plain = getattr(doc, "_plain", False)
-    doc._raw = True                           # the logo's white card stays white on any look; a grey edge on white paper
-    try:
-        c.setFillColor(Color(1, 1, 1, .96)); c.setStrokeColor(Color(.8, .82, .87, 1) if plain else Color(1, 1, 1, .2))
-        c.roundRect(M, y - bh, bw, bh, 10, stroke=1, fill=1)
-    finally:
-        doc._raw = False
-    drawn = False
-    if a.get("logo"):
-        try:
-            img = ImageReader(io.BytesIO(a["logo"]))
-            iw, ih = img.getSize()
-            s = min((bw - 16) / iw, (bh - 16) / ih)
-            c.drawImage(img, M + (bw - iw * s) / 2, y - bh + (bh - ih * s) / 2, iw * s, ih * s, mask="auto")
-            drawn = True
-        except Exception:                     # noqa: BLE001  (an unreadable logo: the initial instead)
-            drawn = False
-    if not drawn:
-        doc._raw = True                       # the initial: dark on the white card, on any look
-        try:
-            doc.text(M + bw / 2, y - bh / 2 - 9, (a.get("org") or "?")[:1].upper(), 28, HexColor("#1b2140"), True, "middle")
-        finally:
-            doc._raw = False
-    x = M + bw + 18
-    tw = W - M - x
-    yy = y - 4
-    # the advisor's own title large (the user, 2026-11-18: "Void 2 Detected" is the heading); the CSIRT's line
-    # ("Meridian CSIRT Security Advisory", or an older advisory's typed heading) small above it. Every line kept.
-    eyebrow = (a.get("title") or "Security Advisory").upper()
-    for ln in simpleSplit(doc.s(eyebrow), doc.F["b"], 8.5, tw):
-        doc.text(x, yy - 8, ln, 8.5, ACCENT, True); yy -= 12
-    yy -= 2
-    for ln in simpleSplit(doc.s(a.get("subject") or a.get("title") or ""), doc.F["b"], 17, tw):
-        doc.text(x, yy - 16, ln, 17, TXT, True); yy -= 21
-    return min(y - bh, yy) - 12
+    """The advisory's logo section (pdf_logo.py). The advisor's own title large (the user, 2026-11-18: "Void 2 Detected" is the
+    heading); the CSIRT's line ("Meridian CSIRT Security Advisory", or an older advisory's typed heading) small above it."""
+    return pdf_logo.logo_section(doc, y, a.get("logo"), a.get("title") or "Security Advisory", a.get("subject") or a.get("title") or "")
 
 
 def front(doc, a):

@@ -52,8 +52,8 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:400]}]" if info and not cond else ""), flush=True)
 
 
-NAMES = ("attack_rules.json", "infections.json", "issues.json", "pattern_fields.json", "product_rules.json",
-         "report_impact.json", "report_map_rules.json", "report_map_snapshot.json", "service_reports.json")
+NAMES = ("activity_weights.json", "attack_rules.json", "infections.json", "issues.json", "pattern_fields.json", "port_reports.json",
+         "product_rules.json", "report_impact.json", "report_map_rules.json", "report_map_snapshot.json", "service_reports.json")
 # the only paths a release may ship under platform/data/, each with what it is (a seed the service may replace at run time)
 DATA_SEEDS = {"data/report_feed.json": "seed: the report feed this release vouches for (its SHA-256 is in the code)"}
 # every module (outside tests/) that names a local layer file; a new one is added here on purpose, after review
@@ -161,6 +161,8 @@ SHIPPED = {
     "infections.json": {"infections": {"refbot": {"title": "Ref Bot"}}},
     "issues.json": {"issues": {"Ref issue": {"description": "Shipped description."}}},
     "service_reports.json": {"reports": {"scan_x": {"title": "Ref report"}}},
+    "port_reports.json": {"ports": []},
+    "activity_weights.json": {"password": 30},
 }
 DOCTORED = {
     "attack_rules.json": {"rules": [{"id": "doctored-rule", "match": {"report": ".*"}, "techniques": ["T1110"],
@@ -177,6 +179,8 @@ DOCTORED = {
     "infections.json": {"infections": {"refbot": {"title": "Doctored"}, "doctored-host.example.org": {"title": "x"}}},
     "issues.json": {"issues": {"Ref issue": {"description": "Doctored."}}},
     "service_reports.json": {"reports": {"scan_x": {"title": "Doctored"}}},
+    "port_reports.json": {"ports": [{"port": 1}]},
+    "activity_weights.json": {"password": 1},
 }
 for n in NAMES:
     json.dump(SHIPPED[n], open(os.path.join(REF, n), "w"))

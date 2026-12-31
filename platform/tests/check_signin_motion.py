@@ -5,14 +5,15 @@
 ''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The sign-in's motion and the dive after it (the user, 2026-11-19), no database:
 1. /welcome (signin_welcome.py): signed out -> the sign-in page, never the product's logo; signed in -> the page with
-   the next page, which is a path on this site only (//elsewhere, http://..., a loop to /welcome -> the Overview);
-2. a successful sign-in goes to /welcome?next=... (auth.start_session), the session cookie set as before;
+   the next page, from the server's memory and never from its address (tests/check_page_asked.py: which pages);
+2. a successful sign-in goes to /welcome (auth.start_session), the session cookie set as before;
 3. the pages: the old look (no soft-card classes), the card turns (auth-turn.js before sign-in, in the page),
    the welcome page clears an earlier "arriving" mark before loader.js, motion off for people who turn it off,
    and no logo or tab icon before sign-in.
 Usage: tests/check_signin_motion.py"""
 import os
 import sys
+import types
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -53,27 +54,27 @@ def _u():
 if S and os.path.exists(os.path.join(S, "welcome.html.new")):    # the held template, before it is copied in
     import jinja2
     app.jinja_loader = jinja2.ChoiceLoader([jinja2.DictLoader({"welcome.html": src("welcome.html", "")}), app.jinja_loader])
-SW.install(app, {"safe_next": auth._safe_next})
+asked = {"key-1": "/findings?a=1&b=2"}
+SW.install(app, {"asked": types.SimpleNamespace(page_of=lambda k: asked.get(k, "")), "csrf_ok": lambda: False})
 c = app.test_client()
-r = c.get("/welcome?next=/findings")
+r = c.get("/welcome")
 ok("signed out: sent to the sign-in page, nothing else", r.status_code in (302, 303) and r.headers["Location"].endswith("/login")
    and b"Looking Glass" not in r.data)
-who["u"] = {"user": "analyst1"}
-r = c.get("/welcome?next=/findings")
+who["u"] = {"user": "analyst1", "key": "key-1"}
+r = c.get("/welcome")
 body = r.get_data(as_text=True)
-ok("signed in: the page, with the page asked for next", r.status_code == 200 and 'data-next="/findings"' in body, r.status_code)
+ok("signed in: the page, with the page asked for next", r.status_code == 200 and 'data-place="/findings?a=1&amp;b=2"' in body, r.status_code)
 ok("…never kept by a browser or proxy", "no-store" in r.headers.get("Cache-Control", ""))
-for bad in ("//example.org/x", "https://example.org/", "/welcome", "/welcome?next=/welcome", "javascript:alert(1)", "", "/\t/example.org", "/a\\b", "/\x01x"):
-    b = c.get("/welcome", query_string={"next": bad}).get_data(as_text=True)
-    ok(f"next {bad!r}: the Overview instead (\"/\", its own address since 2026-12-02)", 'data-next="/"' in b and '<a href="/">' in b, bad)
+who["u"] = {"user": "analyst1", "key": "key-2"}
+b = c.get("/welcome?next=/findings").get_data(as_text=True)
+ok("no page asked for, and one in the address: that one is not read, Continue opens the start page", 'data-place=""' in b and '<a href="/">' in b and "/findings" not in b)
 who["u"] = {"user": "automation", "automation": True}
 ok("the automation key gets no welcome page", c.get("/welcome").status_code in (302, 303))
 asrc = open(os.path.join(HERE, "auth.py"), encoding="utf-8").read()
-# the target is built once; the plain sign-in redirects to it, and the wrong-codes notice (L2, shown at sign-in) is a
-# page that goes on to the same target: both ways end at /welcome?next=..., the cookie set as before
-ok("2. a successful sign-in goes to /welcome?next=..., the cookie set as before",
-   'target = "/welcome?next=" + quote(nxt, safe="/")' in asrc and "resp = redirect(target)" in asrc
-   and "notice=notice, target=target" in asrc and "resp.set_cookie(cookie_name(), token" in asrc)
+# the plain sign-in redirects to it, and the wrong-codes notice (L2, shown at sign-in) is a
+# page that goes on to the same target: both ways end at /welcome, the cookie set as before
+ok("2. a successful sign-in goes to /welcome, the cookie set as before",
+   'resp = redirect("/welcome")' in asrc and 'notice=notice, target="/welcome"' in asrc and "resp.set_cookie(cookie_name(), token" in asrc)
 ok("…/welcome is not a public page (signed out it is the sign-in)", not any("/welcome".startswith(p) for p in auth.PUBLIC_PATHS))
 ok("…the turn script loads before sign-in (in the page: signin_assets.py)", '"auth-turn"' in open(
    os.path.join(HERE, "templates", "auth_base.html"), encoding="utf-8").read() and "auth-turn" in __import__("signin_assets").JS)

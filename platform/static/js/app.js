@@ -191,7 +191,7 @@
     catch (err) { wrap.replaceChildren(el("p", "mp-err", `Look-up failed: ${window.LGLoader.errorText(err)}`)); return; }
     renderMalpedia(wrap, r, value);
   }
-  const { httpUrl, extLink } = window.LGMp;      // mp-cards.js
+  const { extLink } = window.LGMp;      // mp-cards.js
   function renderMalpedia(wrap, r, value) {
     wrap.replaceChildren();
     const card = el("div", "mp-card");
@@ -1046,6 +1046,7 @@
           : r.hosts === 1 ? " Its IP address is already in the charts and statistics: click them to analyse it, or find it on the map."
             : ` Their ${fmt(r.hosts)} IP addresses are already in the charts and statistics: click them to analyse them, or find them on the map.`);
     }
+    if (r.total === 0) msg = window.LGLoader.none(r.awaited, msg);
     state.emptyMsg = msg;
     if (!state.waiting) $("streamEmpty").textContent = msg || "Waiting for attacks in the replay window…";
   }
@@ -1110,7 +1111,7 @@
       if (!f.beacon || !state.facets) return;
       state.facets.beacon = f.beacon; delete state.facets.beacon_pending;
       $("fBeaconLabel").hidden = false;
-      fillSelect($("fBeacon"), f.beacon.length ? "All records" : "No decoded beacons today", f.beacon, (v) => v, "beacon");
+      fillSelect($("fBeacon"), f.beacon.length ? "All records" : window.LGLoader.none(f.awaited, "No decoded beacons today"), f.beacon, (v) => v, "beacon");
     } catch (err) { /* the next page load asks again */ }
   }
 
@@ -1503,17 +1504,17 @@
       body.append(xs);
     }
     // its own loading line with the logo, as tall as the seven rows that replace it: the window does not grow (2026-11-15)
-    const related = section("This host yesterday", ev.src_ip ? [] : [["Status", "No source address in this record"]]);
-    if (ev.src_ip) { const hold = el("div", "lg-loading", "Looking up this host's day…"); hold.style.minHeight = "11.5em"; related.append(hold); }
+    const related = section("This host yesterday", ev.src_ref ? [] : [["Status", ev.src_ip ? "Not available" : "No source address in this record"]]);
+    if (ev.src_ref) { const hold = el("div", "lg-loading", "Looking up this host's day…"); hold.style.minHeight = "11.5em"; related.append(hold); }
     body.append(related);
     body.append(section("Provenance", [["Timestamp", ev.timestamp], ["Logged", ev.logged_date], ["Extracted", ev.extracted_date], ["Report file", ev.filename], ["Line hash", ev.line_hash], ["Public source", ev.public_source], ["Forwarded by", ev.forwarded_by], ["Event ID", ev.event_id], ["Detail", ev.detail]], true));
 
     $("modal").hidden = false; $("modalScrim").hidden = false;
     $("btnModalClose").focus();
 
-    if (ev.src_ip) {
+    if (ev.src_ref) {      // the server's reference to the host: its address never goes into an address
       try {
-        const r = await getJSON(`/api/related?ref=${encodeURIComponent(ev.src_ref || ev.src_ip)}&at=${encodeURIComponent(new Date(replayNow()).toISOString())}`);
+        const r = await getJSON(`/api/related?ref=${encodeURIComponent(ev.src_ref)}&at=${encodeURIComponent(new Date(replayNow()).toISOString())}`);
         if (state.modalEv !== ev) return;
         related.replaceWith(section("This host yesterday", [
           ["Events", fmt(r.count)], ["First seen", r.first && `${r.first.replace("T", " ").slice(0, 19)} UTC${LT().also(r.first)}`], ["Last seen", r.last && `${r.last.replace("T", " ").slice(0, 19)} UTC${LT().also(r.last)}`],
@@ -1580,10 +1581,9 @@
   }
   function closeModal() { $("modal").hidden = true; $("modalScrim").hidden = true; state.modalEv = null; }
   $("btnModalClose").addEventListener("click", closeModal);
-  // one click on the background closes the top layer only: the glossary, when open over these, closes on its own
-  // (its listener below), and the analysis or record under it stays (review 2026-11-13: both closed at once)
-  $("modalScrim").addEventListener("click", () => { if (!$("glossaryDlg").hidden) return; if (!$("insight").hidden) closeInsight(); else closeModal(); });
-  $("mHost").addEventListener("click", () => { if (state.modalEv) openInsight("src_ip", state.modalEv.src_ref || state.modalEv.src_ip); });
+  // one click on the background closes the top layer only
+  $("modalScrim").addEventListener("click", () => { if (!$("insight").hidden) closeInsight(); else closeModal(); });
+  $("mHost").addEventListener("click", () => { if (state.modalEv?.src_ref) openInsight("src_ip", state.modalEv.src_ref); });
   $("mPin").addEventListener("click", () => state.modalEv && togglePin(state.modalEv));
   $("mCopy").addEventListener("click", async () => {
     if (!state.modalEv) return;
@@ -1603,12 +1603,11 @@
     const bounds = new mapboxgl.LngLatBounds(a, a).extend(b);
     map.fitBounds(bounds, { padding: 120, maxZoom: 5, pitch: 50, duration: 1800 });
   });
-  // one Escape closes one layer, the top-most (audit 2026-11-27, 9-5: it closed the Glossary and the drawer under it, or
-  // a list's drop-down and the drawer): the Glossary dialog, the insight, the details, the drawer. An Escape a drop-down,
-  // a dialog or the tour (tour.js, capture phase) already used (defaultPrevented) closes nothing more.
+  // one Escape closes one layer, the top-most (audit 2026-11-27, 9-5: it closed a list's drop-down and the drawer under
+  // it): the insight, the details, the drawer. An Escape a drop-down, a dialog (the glossary: glossary-window.js) or the
+  // tour (tour.js, capture phase) already used (defaultPrevented) closes nothing more.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
-    if (!$("glossaryDlg").hidden) { e.preventDefault(); closeGlossaryDlg(); return; }
     if (!$("insight").hidden) closeInsight(); else if (!$("modal").hidden) closeModal(); else { setDrawer(false); return; }
     e.preventDefault();
   });
@@ -1703,7 +1702,7 @@
     const bLabel = $("fBeaconLabel");
     if (bLabel) {
       bLabel.hidden = !f.beacon;
-      if (f.beacon) fillSelect($("fBeacon"), f.beacon.length ? "All records" : "No decoded beacons today", withChosen(f.beacon, "beacon"), (v) => v, "beacon");
+      if (f.beacon) fillSelect($("fBeacon"), f.beacon.length ? "All records" : window.LGLoader.none(state.facets.awaited, "No decoded beacons today"), withChosen(f.beacon, "beacon"), (v) => v, "beacon");
     }
   }
   function chip(value, key, dotColor, count) {
@@ -2373,7 +2372,7 @@
     const t = (s) => (s ? s.replace("T", " ").slice(11, 19) : "n/a");
     const day = String(d.as_of || d.first || new Date(replayNow()).toISOString()).slice(0, 10);
     const dw = dayWord(day);
-    $("iRange").textContent = d.total ? `Attacks reported by Shadowserver as of ${day}` : `No attacks reported by Shadowserver yet for ${day}`;
+    $("iRange").textContent = d.total ? `Attacks reported by Shadowserver as of ${day}` : window.LGLoader.none(d.awaited, `No attacks reported by Shadowserver yet for ${day}`);
     $("iRange").title = `${dw === day ? "" : `${dw}, `}${day} (UTC), the day being replayed`;
     renderParts(d);
     if (d.kind === "infection") renderKb($("iKb"), d.value);
@@ -2385,7 +2384,7 @@
     const drill = el("section", "m-sec i-drill"); drill.hidden = true;
     // every figure opens the list behind it (hosts to follow up, domains, destinations, reports)
     const kpi = (v, k, metric) => {
-      const b = el("div", "i-kpi"); b.append(el("div", "v", v), el("div", "k", k)); kpis.append(b);
+      const b = el("div", "i-kpi"); b.append(el("div", "v", d.awaited && !d.total ? "–" : v), el("div", "k", k)); kpis.append(b);
       if (!metric || !d.total) return;
       b.classList.add("click"); b.tabIndex = 0; b.setAttribute("role", "button"); b.dataset.metric = metric;
       b.setAttribute("aria-label", `${k}: ${v}. Show the details`);
@@ -2414,7 +2413,7 @@
     const grid = el("div", "i-grid");
     const f = el("section", "m-sec"); f.append(el("h3", null, "Key findings"));
     const ul = el("ul", "i-findings");
-    for (const s of d.insights.length ? d.insights : ["No events have been reported for this selection yet."]) ul.append(el("li", null, s));
+    for (const s of d.insights.length ? d.insights : [window.LGLoader.none(d.awaited, "No events have been reported for this selection yet.")]) ul.append(el("li", null, s));
     f.append(ul);
     // composition donut: attack types when mixed, otherwise infections / categories, otherwise reports
     const B = d.breakdowns;
@@ -2524,7 +2523,7 @@
         if (h.label) { const a = el("a", "hp-shared", h.label); a.href = "/unusual#cardPat"; a.title = h.label === "Abnormal issue count" ? "Often many devices behind this address (not proven): its infections may belong to different devices" : "Some signs of many users behind this address"; a.addEventListener("click", (ev) => { ev.stopPropagation(); if (openAbnormal()) ev.preventDefault(); }); ipCell.append(" ", a); }
         tr.append(ipCell, el("td", "mono nw", fmt(h.count)), el("td", "mono", h.infections.join(", ")), el("td", null, titleCase(h.city)),
           el("td", null, h.asn || "n/a"), el("td", "mono nw", t(h.first)), el("td", "mono nw", t(h.last)));
-        tr.addEventListener("click", () => drillTo(d, "src_ip", h.ref || h.ip, h.ip));
+        tr.addEventListener("click", () => { if (h.ref) drillTo(d, "src_ip", h.ref, h.ip); });
         tb.append(tr);
       }
       tbl.append(tb); wrap.append(tbl); sec.append(wrap); body.append(sec);
@@ -2614,7 +2613,7 @@
       const det = el("details", "mp-batch"); det.append(el("summary", null, `${mpSummary(r.mp)}. Show each name and its sources`));
       renderMpList(det, r.mp); box.append(det);
     }
-    if (!r.rows.length) { box.append(el("p", "drill-empty", r.empty)); return; }
+    if (!r.rows.length) { box.append(el("p", "drill-empty", window.LGLoader.none(r.awaited, r.empty))); return; }
 
     const hostRows = r.row_kind === "src_ip";
     const canOpen = hostRows || PIVOTS.has(r.row_kind);
@@ -2726,6 +2725,7 @@
       if (st) cells.push(...st.cells.map(q));
       lines.push(cells.join(","));
     }
+    if (r.awaited) lines.push(q(window.LGLoader.none(r.awaited, "", r.rows.length ? "some" : "")));      // the file says that it is not the whole day
     const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const day = String(d.as_of || "").slice(0, 10);
     const name = String(d.value_label || d.value).replace(/[^\w.-]+/g, "-").slice(0, 40);
@@ -2947,74 +2947,22 @@
     node.classList.add("term");
     attachTip(node, () => [tipLine(it.term), tipLine(null, it.def),
       ...(node.closest(".kpi.click, .i-kpi.click") ? [el("div", "tt-hint", "Click to analyse")] : []),
-      el("div", "tip-more", "Full list: Overview, then Glossary")]);
+      el("div", "tip-more", "Full list: Glossary")]);
   }
   function autoExplain(root) {
     const sel = "h2, h3, .kpi-label, .stream-cols span, .grid2 label > span, .i-kpi .k, .intro-stat .k";
     for (const n of root.querySelectorAll(sel)) {
-      if (n.dataset.term || n.closest(".intro-reports, .legend, #glGroups")) continue;
+      if (n.dataset.term || n.closest(".intro-reports, .legend, .gl-groups")) continue;
       // only the label's own text (headings may contain a count span)
       const own = [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(" ").trim() || n.textContent;
       const key = termFor(own);
       if (key) explain(n, key);
     }
   }
-  // draws glossary groups into a box; reports carry a link to their page on shadowserver.org
-  function drawGlossary(box, groups, q) {
-    box.replaceChildren();
-    let shown = 0;
-    for (const g of groups) {
-      const items = g.items.filter((it) => !q || it.term.toLowerCase().includes(q) || it.def.toLowerCase().includes(q));
-      if (!items.length) continue;
-      const sec = el("section", "gl-group"); sec.append(el("h3", null, g.group));
-      const dl = el("dl");
-      for (const it of items) {
-        const dd = el("dd", null, it.def);
-        if (httpUrl(it.url)) { const a = el("a", "gl-link", "Shadowserver report page ↗"); a.href = it.url; a.target = "_blank"; a.rel = "noopener"; dd.append(" ", a); }
-        dl.append(el("dt", null, it.term), dd); shown++;
-      }
-      sec.append(dl); box.append(sec);
-    }
-    if (!shown) box.append(el("p", "muted", "No matching terms."));
-    return shown;
-  }
-  const SVC_GROUP = "Publicly accessible / vulnerable services";
-  // (the Glossary of both platforms is the Overview's tab, on its own page: overview-platforms.js)
-  // every report the platforms detected, defined from Shadowserver's report pages (reference/service_reports.json)
-  // reportsLost: why the reports' terms are not in the glossary
-  let reportGroups = [], reportsLost = "";
-  async function loadReportGlossary() {
-    try {
-      const [a, b] = await Promise.all([getJSON("/api/report_glossary"), getJSON("/api/svc/glossary")]);
-      const item = (r) => ({ term: `${r.label}${r.title && r.title !== r.label ? ` (${r.title})` : ""}`, url: r.url,
-        def: `${r.def || "No definition yet."}${r.why ? ` Why it matters: ${r.why}` : ""}${r.rating ? ` Shadowserver rating: ${r.rating}.` : ""} ${r.rows ? `${window.LGShare.count(r.rows, "record")} on the replayed day.` : "No records on the replayed day."}` });
-      const byRows = (x, y) => (y.rows || 0) - (x.rows || 0) || x.label.localeCompare(y.label);
-      reportsLost = "";
-      reportGroups = [
-        { group: `Network communication reports (${a.communications.length}), defined from Shadowserver's report pages`, comms: true, items: a.communications.slice().sort(byRows).map(item) },
-        { group: `Publicly accessible / vulnerable services reports (${b.reports.length})`, items: b.reports.map(item) },
-        { group: "Publicly accessible / vulnerable services: report families", items: b.families.map((f) => ({ term: f.name, def: f.def[0].toUpperCase() + f.def.slice(1) + "." })) },
-      ];
-    } catch (err) { reportsLost = ` · could not load the reports' terms: ${window.LGLoader.errorText(err)}`; }      // said beside the number of terms
-  }
-  window.LGLoader.later(loadReportGlossary());
-
-  // ---- Glossary button in the top bar: only this platform (network communications terms and reports, with links
-  // to Shadowserver); the services platform has its own, and the intro page's Glossary tab has both
-  function renderGlossaryDlg() {
-    const groups = [...GLOSSARY.filter((g) => g.group !== SVC_GROUP), ...reportGroups.filter((g) => g.comms)];
-    const n = drawGlossary($("gdBody"), groups, $("gdSearch").value.trim().toLowerCase());
-    $("gdCount").textContent = `${window.LGShare.count(n, "entry", "entries")}${reportsLost}`;
-  }
-  function closeGlossaryDlg() { $("glossaryDlg").hidden = true; if ($("modal").hidden && $("insight").hidden) $("modalScrim").hidden = true; }
-  $("btnGlossary").addEventListener("click", async () => {
-    if (!reportGroups.length) await loadReportGlossary();
-    renderGlossaryDlg(); $("glossaryDlg").hidden = false; $("modalScrim").hidden = false; $("gdSearch").focus();
-  });
-  $("btnGlossaryClose").addEventListener("click", closeGlossaryDlg);
-  $("gdSearch").addEventListener("input", renderGlossaryDlg);
-  $("modalScrim").addEventListener("click", () => { if (!$("glossaryDlg").hidden) closeGlossaryDlg(); });
-  // Escape closes the Glossary dialog in the one Escape handler above (only the top-most layer closes)
+  // the header's Glossary on this platform (glossary-window.js): its own terms and its own reports; the Overview's has both
+  window.LG_GLOSSARY_PAGE = { title: "Reported network communications", find: "Search, for example badbox",
+    hint: "Terms and reports of this platform. The overview's Glossary covers both platforms.",
+    terms: () => GLOSSARY.filter((g) => g.group !== "Publicly accessible / vulnerable services"), reports: () => window.LGGlossary.comms() };
 
   // ---- Settings: constituency label in the top bar and on the intro page (both platforms share the settings)
   async function loadScope() {
@@ -3066,6 +3014,36 @@
     for (const v of q.getAll("source")) if (v) state.filters.source.add(v);
     if (/^\d{1,10}$/.test(q.get("src_asn") || "")) state.filters.src_asn = q.get("src_asn");
   }
+  // come back to: the filters as they were left (page-back.js), never those that name a host, a network, a request or a
+  // decoded beacon (they are chosen again); a network only by its AS number, and only in the same view (demo mode has names
+  // of its own). What came back and is in none of the day's lists is let go once they are in (keepKnown, at the start)
+  const LISTED = [...SET_KEYS, "src_city", "dst_geo", "tag", "dst_port", "src_geo"], NETS = ["src_asn", "dst_asn"];
+  const keepable = ([k, x]) => (LISTED.includes(k) && typeof x === "string") || (NETS.includes(k) && /^\d{1,10}$/.test(x));
+  let cameBack = false;
+  window.LGBack?.keep("filters", () => ({ demo: state.demo, pairs: [...filterParams()].filter(keepable) }), (v) => {
+    if (!Array.isArray(v?.pairs)) return;
+    cameBack = true;
+    for (const k of [...LISTED, ...NETS]) { if (state.filters[k] instanceof Set) state.filters[k].clear(); else state.filters[k] = ""; }
+    for (const [k, x] of v.pairs.filter((p) => Array.isArray(p) && keepable(p))) {
+      if (NETS.includes(k) && v.demo !== state.demo) continue;
+      if (state.filters[k] instanceof Set) state.filters[k].add(x); else state.filters[k] = x;
+    }
+    renderFilterBar();
+  });
+  async function keepKnown() {
+    if (!cameBack || !state.facets) return;
+    cameBack = false;
+    let gone = false;
+    for (const k of LISTED) {
+      const has = new Set((state.facets[k] || []).map((r) => String(r.value))), f = state.filters[k];
+      for (const x of f instanceof Set ? [...f] : [f]) {
+        if (!x || has.has(x)) continue;
+        if (f instanceof Set) f.delete(x); else state.filters[k] = "";
+        gone = true;
+      }
+    }
+    if (gone) { renderFilterBar(); await loadFacets(); }
+  }
 
   // r26: on arrival the loading screen (loader.js) stays until the page's first content is in, LGLoader.ARRIVE_MAX at
   // most: the first figures, filters and lists, and the whole-day map drawn and settled. Each part is a promise handed
@@ -3104,6 +3082,7 @@
       await loadKb();
       setInterval(loadKb, 10 * 60000);   // pick up new definitions without a reload
       await loadFacets();
+      await keepKnown();
       await refreshStats();
     } finally { figuresIn(); }
     if (covering) window.LGLoader.ready();

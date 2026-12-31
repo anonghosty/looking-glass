@@ -20,7 +20,7 @@ does not decide alone) and **accountability** (every step recorded for an audito
 | **Analyst** | Which devices are affected, and where? | Turns a pattern into real devices: the Combinations search, analyst codes, drill-downs, CSV and PDF reports; sends the evidence to management. | Nothing: this role sees addresses. |
 | **Management** | Does this matter, and do we act? | The Executive portal (trends, a 7-day baseline, figures only); approves or rejects findings, decides what the advisory carries and names the advisor. | Addresses: counts and trends only. |
 | **Advisor** | What do we tell the organisation? | Writes the advisory (subject, description, recommended actions), generates each organisation's PDF and CSV, marks it sent. | Only the devices of the findings handed to them. |
-| **Auditor** | Was everything done properly? | The Audit portal: who did what and when, access review, controls mapping, Trace a leak. | The threat data. |
+| **Auditor** | Was everything done properly? | The Audit portal: who did what and when, access review, controls mapping, Trace a leak; LG Activity. | The threat data. |
 | **Administrator** | Does the platform run? | Accounts and roles, settings, installation and updates; can act in any role (recorded as such). | Nothing. |
 | **External viewer** | How do the trends compare? | A constituent or another CSIRT's member: three read-only pages: network communications, publicly accessible / vulnerable services, and Abused or Compromised. | Addresses, host names, organisations, e-mail addresses, free-text details and real network names (masked); no ransomware victims; no downloads, look-ups or other pages. |
 
@@ -118,7 +118,9 @@ No 5.1 *Monitoring and detection*: Looking Glass reads what Shadowserver detecte
 
 **Security operations** use Looking Glass daily (researchers, analysts, advisors); **the head of the
 division**, senior managers or **team leads** the Executive portal (Management), so not every decision waits on
-management; **GRC** uses the Audit portal (Auditor), never the threat data: the separation of duties it checks.
+management; **GRC** uses the Audit portal and LG Activity (Auditor), read only, never the data of the reports: the separation of duties
+it checks. LG Activity shows this role visitors' addresses, whoever they belong to, and does not say whether one is a
+constituent's.
 
 ## Sources
 

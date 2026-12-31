@@ -55,14 +55,16 @@ from jinja2 import Environment, FileSystemLoader  # noqa: E402
 import auth  # noqa: E402
 import external_access  # noqa: E402
 import finding_rules  # noqa: E402
+import template_names  # noqa: E402
 
 env = Environment(loader=FileSystemLoader(os.path.join(HERE, "templates")))
 env.globals.update(url_for=lambda *a, **k: "/static/" + str(k.get("filename", "")),
                    lg_findings_team=lambda perms: finding_rules.is_team(lambda p: p in (perms or ())),
                    lg_external=external_access.is_external)
+template_names.fill(env)      # the others, Flask's own too
 ROLES = {k: sorted(v) for k, v in auth.DEFAULT_ROLES.items()}
 PAGES = ["/", "/network-communications", "/publicly-accessible-services", "/intelligence", "/unusual", "/definitions",
-         "/advisory", "/management", "/combinations", "/findings", "/account", "/settings", "/security", "/admin", "/audit"]
+         "/advisory", "/management", "/combinations", "/findings", "/account", "/settings", "/security", "/admin", "/activity", "/incident", "/audit"]
 
 
 def nav(role, peace=False, here="x", src=None):
@@ -76,9 +78,9 @@ def dests(html):
 
 
 def top_level(html):
-    """The header's own buttons: plain entries and menu buttons (not the entries inside a menu), Log out apart."""
+    """The header's own buttons: plain entries and menu buttons (not the entries inside a menu), Log out and the Glossary apart."""
     outside = re.sub(r"<details\b.*?</details>", "<MENU>", html, flags=re.S)
-    return len(re.findall(r'class="demo-btn nav-ic"', outside)) + outside.count("<MENU>")
+    return len(re.findall(r'class="demo-btn nav-ic"(?! id="btnGlossary")', outside)) + outside.count("<MENU>")
 
 
 # ---------------------------------------------------------------- the checks as functions (the negatives call them)
@@ -130,7 +132,7 @@ def not_offered_but_open(html, paths, role):
     """Pages the header does NOT offer that the list still lets through (a moved page that stopped refusing).
     /overview's "/" and the route-checked pages (Your account, Admin, Audit: their routes check) are left out."""
     offered = set(dests(html))
-    return [p for p in PAGES if p not in offered and p not in ("/", "/account", "/admin", "/audit")
+    return [p for p in PAGES if p not in offered and p not in ("/", "/account", "/admin", "/activity", "/audit")
             and not auth.path_in(p, auth.ROUTE_CHECKS_PATHS) and auth.path_in(p, paths)
             and not (p == "/findings" and not finding_rules.is_team(lambda q: q in ROLES[role]))]
 

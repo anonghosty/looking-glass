@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
-/* Looking Glass · Audit portal → Visitors (visitors.py): who asked the front door for what, from Caddy's log, and what is
-   remembered about them (visitor_memory.py). Read only: Unlock and the exceptions are on Admin -> Locked sign-ins.
+/* Looking Glass · LG Activity → Access locks → Visitors (visitors.py): who asked the front door for what, from Caddy's log, and what is
+   remembered about them (visitor_memory.py). Read only: Unlock and the exceptions stand above it (admin-visitors.js).
    All of it is what strangers sent: set as text (textContent), never as markup and never as a link. An address is a button
-   that shows its newest requests below the list. audit.js calls LGVisitors.load() when the tab opens. */
+   that shows its newest requests below the list. activity-locks.js calls LGVisitors.load(). */
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -16,8 +16,11 @@
     return k;
   }
 
-  async function ask(url) {
-    const r = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+  /** body: what stays out of the web address, which ends in logs; it goes with the form's token */
+  async function ask(url, body) {
+    const token = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
+    const how = body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": token() }, body: JSON.stringify(body) } : {};
+    const r = await fetch(url, { cache: "no-store", credentials: "same-origin", ...how });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `The visitors could not be read (HTTP ${r.status}).`);
     return j;
@@ -31,7 +34,7 @@
     if (ip.includes(":")) window.lgBreak($("visAskedTitle"), /(:)/);
     box.scrollIntoView({ block: "nearest" });
     try {
-      const j = await ask(`/api/audit/visitors/requests?ip=${encodeURIComponent(ip)}`);
+      const j = await ask("/api/audit/visitors/requests", { ip });
       if (mine !== newest) return;
       said.textContent = j.total > j.rows.length ? `The newest ${fmt(j.rows.length)} of ${fmt(j.total)}.` : `${fmt(j.total)} in all.`;
       for (const r of j.rows) {
@@ -73,7 +76,7 @@
   async function memory() {
     const j = await ask("/api/audit/visitors/memory"), body = $("visMemTable").tBodies[0], exc = $("visExcTable").tBodies[0];
     body.replaceChildren(); exc.replaceChildren(); $("visMemory").hidden = false; $("visExc").hidden = !j.exceptions.length;
-    $("visMemSaid").textContent = `${fmt(j.addresses)} remembered, ${fmt(j.locked)} on the list of locks.${j.addresses > j.rows.length ? ` ${fmt(j.rows.length)} are listed, locks first.` : ""}${j.full ? ` The list of locks is full (${fmt(j.full)}): nobody new is locked until some end or are unlocked.` : ""}`;
+    $("visMemSaid").textContent = `${fmt(j.addresses)} remembered, ${fmt(j.locked)} on the list of locks.${j.addresses > j.rows.length ? ` ${fmt(j.rows.length)} are listed, locks first.` : ""}${j.full ? ` The list of locks is full (${fmt(j.full)}).` : ""}${j.early ? ` ${fmt(j.early.n)} locks ended early to make room, those quiet longest first, the last at ${j.early.at}.` : ""}`;
     for (const r of j.rows) {
       const tr = el("tr", r.state === "watch" ? "" : "adm-alert");
       tr.append(address(r.key), el("td", null, STATE[r.state] + (r.state === "time" ? ` ${r.until}` : "") + (r.spared ? `; not locked: ${r.spared}` : "")),

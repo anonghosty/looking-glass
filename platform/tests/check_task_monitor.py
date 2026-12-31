@@ -54,6 +54,9 @@ try:
     ok("the background jobs are named in plain words", all(x.get("name") and " " in x["name"] for x in j.get("jobs", [])))
     ok("the cache: time, entries, hits and misses", all(k in (j.get("cache") or {}) for k in ("ttl_s", "entries", "hit", "miss")))
     ok("the machine: load, memory, disk", all(k in j.get("machine", {}) for k in ("memory_available_mb", "disk_free_gb")))
+    al = j.get("address_limits") or {}
+    ok("too many requests from one address: the allowance and the numbers, and only numbers", set(al) == {"per_second", "burst", "lock", "refused", "slowed", "went_on"}
+       and al["per_second"] > 0 and all(isinstance(v, int) for v in al.values()), str(al))
     print("Processes, users, performance")
     import request_tracker as RT, time as _t
     ok("the new sections are there", all(k in j for k in ("processes", "users", "performance", "users_window_min")), str(sorted(j)))

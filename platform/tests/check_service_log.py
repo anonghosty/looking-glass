@@ -6,6 +6,7 @@
    journal: gunicorn's own logger, started with gunicorn.conf.py, also after the file is opened again
 2. work that a stop reaches is one plain line in the journal, not a failure with a traceback (stopping.py); any other error
    is as before. Read from the error output of a process that loads the web app as the service does
+3. the web app loads and answers when none of static/data (the maps, the countries' names) can be read
 Throwaway folders; no service, no database.
 Run: ./tests/check_service_log.py"""
 import io
@@ -114,6 +115,32 @@ for name, front in (("app", r"\[[^\]]+\] WARNING in \S+: "), ("management", ""))
     lines = parts.get(f"{name} made_up", [])
     ok(f"{name}: any other error is as before, with its traceback", len(lines) > 2 and lines[0].endswith(f"{name} day load failed")
        and lines[1].startswith("Traceback") and lines[-1] == "ValueError: made up, interpreter shutdown", lines)
+
+print("3. The web app without static/data: the maps and the countries' names")
+CHILD = r'''
+import builtins, os, sys
+sys.path.insert(0, sys.argv[1])
+import lg_inproc
+lg_inproc.platform_copy("lg-test-no-maps")
+real, asked = builtins.open, set()
+
+
+def without(file, *a, **k):
+    if isinstance(file, (str, os.PathLike)) and "/static/data/" in os.fspath(file):
+        asked.add(os.path.basename(os.fspath(file)))
+        raise FileNotFoundError(2, "made up: not there", os.fspath(file))
+    return real(file, *a, **k)
+
+
+builtins.open = without
+import app
+c = app.app.test_client()
+print("== answers", *(c.get(p, base_url="http://127.0.0.1").status_code for p in ("/healthz", "/login")), "index.json" in asked, flush=True)
+os._exit(0)
+'''
+r = subprocess.run([sys.executable, "-B", "-c", CHILD, os.path.join(ROOT, "tests")], capture_output=True, text=True, timeout=90,
+                   stdin=subprocess.DEVNULL, env={**os.environ, "LG_QUIET": "1", "THREATMAP_SCHEDULE": "0"})
+ok("it loads and answers /healthz and /login, and the list of countries was asked for", "== answers 200 200 True" in r.stdout, r.stdout[-200:] + r.stderr[-1500:])
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

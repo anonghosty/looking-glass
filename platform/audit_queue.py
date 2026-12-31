@@ -50,7 +50,7 @@ DONE_KEEP = 2000           # queue ids remembered in data/audit_queue_done.json
 REFUSED_EVENT = "audit_queue_refused"
 ACTORS = {"update": "Settings → Update", "cli": "Looking Glass"}
 EVENTS = {"update": re.compile(r"(update_[a-z_]{1,30}|reference_copy_changed)\Z"),
-          "cli": re.compile(r"(backup_signed|audit_signing_key)\Z")}
+          "cli": re.compile(r"(backup_signed|audit_signing_key|evidence_feed_set|evidence_feed_removed)\Z")}
 
 
 def _state_fd(data_dir, create=False):

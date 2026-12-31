@@ -251,6 +251,14 @@ try:
 except TypeError:                                        # the earlier code dropped it without a word
     pass
 ok("a report no page is known for is given back by its name", missing == ["No such report of any map"], missing)
+for names, pages in ((["Made Up Thing"], 1), ([], 0)):       # nothing to list (L119: the section was left out without a word)
+    only, at = doc(), []
+    t2 = only.text
+    only.text = lambda x, y, t, *a, **k: (at.append(str(t)), t2(x, y, t, *a, **k))[1]
+    before = only.page
+    R.draw(only, [], R.intro_text([], missing=names))
+    ok(f"no page to list, {len(names)} reports without one: " + ("said on a References page" if names else "no page"),
+       only.page - before == pages and (("No page is known for: Made Up Thing." in " ".join(at)) == bool(names)) and "The sources behind" not in " ".join(at), at[:6])
 
 
 said.clear(); images.clear()

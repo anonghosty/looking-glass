@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The administrators' bell when a sign-in lock was lifted from an address that was itself locked (2026-12-21).
 
-Admin > Locked sign-ins may be used from a locked address, with a fresh code or passkey (stepup.py). Whoever holds an
+LG Activity > Access locks may be used from a locked address, with a fresh code or passkey (stepup.py). Whoever holds an
 administrator's open session there would do the same, so every such lift rings for 7 days. Kept that long in
 data/lock_lifts.json (owner only; auth.py prunes it with the sessions): who, what kind of lock, what kind of address,
 when. No address and no other account's name: the audit log has the lock itself."""
@@ -11,16 +11,22 @@ import os
 import threading
 import time
 
+import kept_aside
+
 FILE = "lock_lifts.json"
 SHOW_S = 7 * 86400
 KEEP = 200
 _LOCK = threading.Lock()
 
 
+def _lifts(data):
+    return [{**r, "at": float(r["at"])} for r in data["lifts"]]
+
+
 def _rows(data_dir, file=FILE):
     try:
         with open(os.path.join(data_dir, file), encoding="utf-8") as f:
-            return [{**r, "at": float(r["at"])} for r in json.load(f)["lifts"]]
+            return _lifts(json.load(f))
     except (OSError, ValueError, KeyError, TypeError):
         return []
 
@@ -33,6 +39,7 @@ def kept(data_dir, file, now):
 def _write(data_dir, rows, file=FILE):
     path = os.path.join(data_dir, file)
     try:
+        kept_aside.before_write(path, _lifts)
         fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"lifts": rows}, f)
@@ -78,4 +85,4 @@ def bell(data_dir, who, when, now, first, command):
              "text": (f"{who(r.get('user'))} lifted {r.get('what')} at {when(r['at'])}, from an address that was locked itself "
                       f"({r.get('place')}). If this was not them, someone else is using their open session: "
                       + _way_out(r.get("user"), first, command)),
-             "at": r["at"], "link": "/admin#locks", "perms": ("users",)} for r in kept(data_dir, FILE, now)]
+             "at": r["at"], "link": "/activity#locked", "perms": ("users",)} for r in kept(data_dir, FILE, now)]

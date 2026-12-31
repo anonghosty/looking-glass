@@ -17,7 +17,6 @@
     <span>Account: Looking Glass ({{ name }}) · Time based</span></details>
   <div class="fl"><input id="e-code" name="code" placeholder=" " inputmode="numeric" autocomplete="one-time-code" required maxlength="6" pattern="\d{6}"{% if error %} aria-invalid="true" aria-describedby="e-err"{% endif %}><label for="e-code">Code shown in the app</label></div>
   <input type="hidden" name="step" value="enrol">
-  <input type="hidden" name="next" value="{{ next }}">
   <button class="auth-btn" type="submit"><span>Confirm</span></button>
 </form>
 {% endblock %}

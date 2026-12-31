@@ -74,11 +74,12 @@ button { font: inherit; color: inherit; }
 
 /* ------------------------------------------------ Lite display (smart TVs, older computers) */
 /* Blurring the panels over a constantly redrawing map is the most expensive effect on weak graphics chips. */
-.lite .panel, .lite .hud, .lite .intro, .lite .modal, .lite .drawer { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--surface-solid) !important; }
-.lite .panel, .lite .hud, .lite .popup, .lite .modal { box-shadow: none !important; }
+.lite .panel, .lite .hud, .lite .intro, .lite .pop, .lite .drawer { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--surface-solid) !important; }
+.lite .panel, .lite .hud, .lite .popup, .lite .pop { box-shadow: none !important; }
 .lite .fx-vignette { display: none; }
-.lite .row.flash, .lite .popup, .lite .popup.out, .lite .modal, .lite .intro-inner > *, .lite .wire i { animation: none !important; }
+.lite .row.flash, .lite .popup, .lite .popup.out, .lite .intro-inner > *, .lite .wire i { animation: none !important; }
 .lite * { transition-duration: 0s !important; }
+.lite .pop-back, .lite dialog.pop::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; transition: none; }
 
 /* Display quality switch in the filter panel */
 .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
@@ -340,31 +341,67 @@ body.is-paused #replayDate, body.is-paused #clockDate, body.is-waiting #replayDa
 @keyframes popIn { from { opacity: 0; transform: translate(-50%, calc(-100% - 6px)); } }
 @keyframes popOut { to { opacity: 0; transform: translate(-50%, calc(-100% - 20px)); } }
 
-/* ------------------------------------------------ dialogs */
-.modal-scrim { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .6); }
-.modal {
-  position: fixed; z-index: 21; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  width: min(920px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column;
-  background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 12px;
-  box-shadow: 0 24px 64px rgba(0,0,0,.6); animation: modalIn var(--motion-in) var(--ease-out);
-}
-.modal.insight { width: min(1040px, calc(100vw - 32px)); z-index: 22; }
-/* Event details: the whole panel scrolls as one, so a long description or Malpedia result never squeezes
-   the host / destination details; the action buttons stay pinned at the bottom. */
-#modal { overflow-y: auto; overscroll-behavior: contain; }
-#modal > .m-head, #modal > .m-route, #modal > .m-body { flex: none; }
-#modal > .m-body { overflow: visible; }
-#modal > .m-foot { position: sticky; bottom: 0; z-index: 2; background: var(--surface-solid); }
-/* the analysis view likewise: title, description and selection chips scroll together with the figures */
-#insight { overflow-y: auto; overscroll-behavior: contain; }
-#insight > .m-head, #insight > .i-body { flex: none; }
-#insight > .i-body { overflow: visible; }
-@keyframes modalIn { from { opacity: 0; transform: translate(-50%, -49%); } }
-@keyframes modalFade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .modal { animation: modalFade var(--motion-out) linear; } }
-.m-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
+/* ------------------------------------------------ pop-ups
+   One design for every window of the platform; dialog-focus.js (LGDialogs) builds, shows and closes them. A window has the
+   class pop and one size: pop-s a question, pop-m guided steps, none for details, pop-w a wide table. Its own rules say
+   what is in it and which layer it lies on, never its backdrop, corners, width or entrance (tests/check_popups.py). */
+:root { --pop-in: 220ms; --pop-out: 150ms; }      /* --pop-out: also LGDialogs.wait */
+:root.pop-held.pop-held { overflow: hidden; } :root.pop-bar { scrollbar-gutter: stable; }
+.pop-back { position: fixed; inset: 0; z-index: 40; }
+.pop-back, dialog.pop::backdrop { background: rgba(7, 8, 12, .58); backdrop-filter: blur(7px) saturate(.85); -webkit-backdrop-filter: blur(7px) saturate(.85); }
+.pop { position: fixed; z-index: 41; inset: 0; margin: auto; box-sizing: border-box; width: min(860px, calc(100vw - 32px)); max-width: none; height: fit-content; max-height: min(88vh, 920px); max-height: min(88dvh, 920px);
+  display: flex; flex-direction: column; padding: 0; overflow: hidden; border: 1px solid rgba(255, 255, 255, .1); border-radius: 18px;
+  background: linear-gradient(180deg, #191a20 0, #131318 120px); color: var(--text);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 32px 80px rgba(0, 0, 0, .6), 0 8px 24px rgba(0, 0, 0, .35); }
+.pop-s { width: min(480px, calc(100vw - 32px)); } .pop-m { width: min(560px, calc(100vw - 32px)); } .pop-w { width: min(1240px, calc(100vw - 32px)); }
+dialog.pop:not([open]) { display: none; }
+/* between the head and the buttons, which stay where they are, pop-body scrolls: its scroll bar begins below the head and ends above the
+   buttons, or above the round corners. A form that holds both the fields and the buttons is no box of its own */
+.pop > * { flex: none; } .pop > form { display: contents; }
+.pop-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.pop-in .pop-body { margin-top: -4px; padding: 4px 20px 8px; } .pop .pop-body:not(:has(~ :is(.pop-foot, .m-foot))) { margin-bottom: 16px; padding-bottom: 4px; }
+/* it rises in and fades out; a browser that cannot fade a window that closes shows and closes it at once */
+.pop, .pop-back, dialog.pop::backdrop { transition: opacity var(--pop-in) cubic-bezier(.2, .8, .2, 1), transform var(--pop-in) cubic-bezier(.2, .8, .2, 1),
+  display var(--pop-out) allow-discrete, overlay var(--pop-out) allow-discrete; }
+/* a <dialog> that carries a window and its backdrop (the browser's top layer: above every other window): the whole screen, nothing of its own to see */
+.cl-top { width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: none; color: inherit; transition: display var(--pop-out) allow-discrete, overlay var(--pop-out) allow-discrete; }
+.cl-top::backdrop { background: none; }
+.pop[hidden], .pop-back[hidden], dialog.pop:not([open]), dialog.pop:not([open])::backdrop, .cl-top:not([open]) > :is(.pop, .pop-back) { opacity: 0; pointer-events: none; transition-duration: var(--pop-out); transition-timing-function: ease-in; }
+.pop[hidden], dialog.pop:not([open]), .cl-top:not([open]) > .pop { transform: translateY(8px) scale(.985); }
+@starting-style { .pop { opacity: 0; transform: translateY(14px) scale(.975); } .pop-back, dialog.pop[open]::backdrop { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pop, .pop-back, .cl-top, dialog.pop::backdrop { transition: none; } }
+/* the page windows of the platforms, one over the other: the one below steps back */
+.modal-scrim { z-index: 20; }
+.modal { z-index: 21; }
+.modal.insight { z-index: 22; }
+.modal:has(~ .modal.insight:not([hidden])) { filter: brightness(.5); }
+/* the head: icon, small line, title, Close */
+.m-head { display: flex; flex: none; gap: 14px; align-items: flex-start; padding: 18px 20px 16px; }
+.pop-ic { --t: #8fb0f5; display: grid; flex: none; place-items: center; width: 36px; height: 36px; border: 1px solid color-mix(in srgb, var(--t) 28%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--t) 14%, transparent); color: var(--t); }
+.pop-ic.warn { --t: #f5b54a; } .pop-ic.bad { --t: #ff8a8f; }
+.pop-ic svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.m-title { flex: 1; min-width: 0; }
 .m-kicker { font-size: 12px; font-weight: 500; color: var(--muted); }
-.m-head h2 { margin: 2px 0 8px; font: 600 22px/1.2 var(--mono); letter-spacing: -0.02em; word-break: break-all; display: flex; align-items: center; gap: 10px; }
+.m-head h2 { margin: 0; font: 600 19px/1.25 var(--font); letter-spacing: -0.01em; overflow-wrap: anywhere; display: flex; align-items: center; gap: 10px; }
+.m-head .m-badges:not(:empty) { margin-top: 6px; }
+.m-head > .icon-btn { width: 36px; height: 36px; border-radius: 50%; border-color: rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .04); }
+.m-head > .icon-btn:hover { background: rgba(255, 255, 255, .1); }
+.pop-body > .kb:not(:empty) { margin: 0 20px 14px; }
+/* the buttons: bottom right, the main one last, Back on the left. m-foot has a line above it */
+.pop-foot, .m-foot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.pop-foot { padding: 10px 20px 20px; } .pop-in > :not(.m-head, .pop-body, form, .pop-foot, .m-foot) { margin: 0 20px; }      /* what a press gave, in sight above the buttons */
+.wk-ask > :not(.wk-in) { flex: 1 1 100%; }
+.m-foot { padding: 12px 20px; border-top: 1px solid var(--border); background: #131318; }
+.m-foot:not(:has(button:not([hidden]))) { visibility: hidden; height: 16px; box-sizing: border-box; padding: 0; border: 0; }      /* no button: only the room below the scroll bar */
+:is(.pop-foot, .m-foot) :is(button, a) { min-width: 88px; min-height: 42px; justify-content: center; } :is(.pop-foot, .m-foot) > .is-back { margin-right: auto; }
+@media (max-width: 700px) {
+  .pop { width: calc(100vw - 20px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); border-radius: 16px; }
+  .m-head { gap: 10px; padding: 14px; } .pop-in .pop-body { padding: 4px 14px 8px; } .pop-in > :not(.m-head, .pop-body, form, .pop-foot, .m-foot) { margin: 0 14px; } .pop-body > .kb:not(:empty) { margin: 0 14px 12px; } .m-foot { padding: 12px 14px; } .pop-foot { padding: 10px 14px 14px; }
+}
+/* "Confirm it is you" (lg-stepup.js) */
+.lg-stepup-text { margin: 0; font-size: 14px; } .lg-stepup-error { min-height: 1.2em; margin: 8px 0 0; color: #ff8a8a; }
+.lg-stepup-label { display: block; margin-top: 12px; }
+.lg-stepup-code { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: #0f0f12; color: var(--text); font: inherit; font-size: 18px; letter-spacing: 3px; }
 .m-head h2 .swatch { width: 10px; height: 10px; }
 .m-badges { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .badge { padding: 1px 7px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); font-size: 11px; color: var(--text-2); }
@@ -496,6 +533,7 @@ a.account-btn { text-decoration: none; }
 .adm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .adm-actions .pill-btn, .adm-rolehead .pill-btn { padding: 4px 10px; font-size: 12px; }
 .pill-btn.warn { border-color: rgba(245,181,74,.55); color: #f5d9a8; }
+:is(.pill-btn, .lg-btn)[aria-busy="true"]:not(:disabled) { opacity: .6; cursor: progress; }      /* pressed, its window is on its way */
 .pill-btn.danger, .lg-btn.danger, .lg-btn.danger:hover:not(:disabled) { border-color: rgba(229,72,77,.55); color: #ffb4b6; }   /* lg-btn: the question windows (confirm-list.js) */
 .pill-btn.primary { border-color: var(--accent); color: #fff; background: var(--accent-soft); }
 .adm-status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border-strong); white-space: nowrap; }
@@ -649,6 +687,7 @@ a.intro-cta, a.intro-alt { text-decoration: none; display: inline-flex; align-it
 .gl-group dd a { color: var(--accent); text-decoration: none; white-space: nowrap; }
 .gl-group dd a:hover { text-decoration: underline; }
 .gl-hint { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+.gl-win .gl-groups { max-height: none; margin-top: 12px; padding: 0; overflow: visible; }      /* the window's middle part scrolls */
 @media (max-width: 900px) { .gl-groups { grid-template-columns: 1fr; max-height: none; } }
 
 /* demo mode */
@@ -720,7 +759,7 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
 .m-wire::after { content: ""; position: absolute; right: -2px; bottom: -4px; border-left: 8px solid var(--border-strong); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
 .wire i { position: absolute; top: 0; left: -30%; width: 30%; height: 100%; background: linear-gradient(90deg, transparent, var(--mc, var(--accent))); animation: wire 1.6s linear infinite; }
 @keyframes wire { to { left: 100%; } }
-.m-body { overflow-y: auto; padding: 16px 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.m-body { padding: 16px 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .m-sec { border: 1px solid var(--border); border-radius: 9px; padding: 12px 14px; background: rgba(255,255,255,.015); min-width: 0; }
 .m-sec.wide { grid-column: 1 / -1; }
 .m-sec h3 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--text); }
@@ -741,13 +780,11 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
 .bc-notes { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.55; color: var(--text); }
 .bc-notes li + li { margin-top: 3px; }
 .bc-msg { margin: 0; font-size: 12px; color: var(--muted); }
-.m-foot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--border); }
 
 /* analytics */
-.i-actions { display: flex; gap: 8px; align-items: center; }
-.i-body { overflow-y: auto; padding: 16px 20px 20px; }
+.i-body { padding: 4px 20px 20px; }
 .i-loading { padding: 40px; text-align: center; color: var(--muted); }
-.i-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; margin-bottom: 16px; }
+.i-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 50% - 1px), 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; margin-bottom: 16px; }
 .i-kpi { background: var(--surface-solid); padding: 10px 14px; }
 .i-kpi .v { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
 .i-kpi .k { font-size: 11px; color: var(--muted); }
@@ -895,15 +932,10 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
   .r-src::before { content: "From"; font-size: 11px; color: var(--muted); width: 30px; flex: none; }
   .r-dst::before { content: "To"; font-size: 11px; color: var(--muted); width: 30px; flex: none; }
   .r-req .url { display: none; }
-  .modal, .modal.insight { top: 0; left: 0; transform: none; width: 100vw; max-height: none; height: 100%; border-radius: 0; animation: none; border: 0; }
-  .m-head { padding-top: calc(14px + env(safe-area-inset-top)); flex-wrap: wrap; }
-  .m-head h2 { font-size: 18px; }
-  .i-actions { width: 100%; order: -1; justify-content: flex-end; }
   .m-route { grid-template-columns: 1fr; }
   .m-wire { flex-direction: row; } .wire { width: 80px; }
   .m-body, .i-body { padding: 12px; } .m-body { grid-template-columns: 1fr; }
   .i-breaks { grid-template-columns: 1fr; }
-  .m-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1071,13 +1103,8 @@ td.mp-cell { min-width: 260px; max-width: 420px; white-space: normal; }
 .am-nofit { font-size: 12.8px; color: var(--text-2); }
 .am-q, .am-note { box-sizing: border-box; border-color: var(--border-strong); }
 .am-note { resize: vertical; font: inherit; }
-/* "Confirm all": the confirmation dialog that lists what will change (confirm-list.js), on st-modal */
-.st-modal.cl-modal { display: flex; flex-direction: column; gap: 10px; max-height: min(86vh, 760px); background: #141418;   /* solid (settings.css loads later): a long list must read cleanly */
-  overflow-wrap: anywhere; }   /* a long account or connector name in a title or a sentence stays inside on a phone */
-/* the <dialog> around it (the browser's top layer: above every other window): the whole screen, nothing of its own to
-   see; st-modal-back and st-modal inside it are the look */
-.cl-top { width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: none; color: inherit; }
-.cl-top::backdrop { background: none; }
+/* "Confirm all": the confirmation dialog that lists what will change (confirm-list.js) */
+.cl-modal { overflow-wrap: anywhere; } .cl-modal > .pop-body { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }   /* a long account or connector name in a title or a sentence stays inside on a phone */
 .cl-intro { margin: 0; }
 .cl-count { margin: 0; font-size: 12px; color: var(--muted); }
 .cl-list { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 0; flex: 1 1 auto; border: 1px solid var(--border); border-radius: 10px; }
@@ -1087,7 +1114,13 @@ td.mp-cell { min-width: 260px; max-width: 420px; white-space: normal; }
 .cl-sub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .cl-techs { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; color: var(--text-2); }
 .cl-tid { color: #a9c3ff; font-weight: 600; }
-.cl-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+/* a question that says what it changes: from, to, and a few points */
+.cl-modal > .pop-body:has(> .cl-change) { gap: 14px; }
+.cl-change { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; padding: 11px 14px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255, 255, 255, .035); font-size: 13.5px; }
+.cl-change > b { flex: 1 1 140px; min-width: 0; font-weight: 600; } .cl-change > .dz-pill { margin: 0; white-space: normal; } .cl-arrow { color: var(--muted); }
+.cl-points { display: grid; gap: 5px; margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--text-2); }
+.cl-modal:has(.cl-change) > .cl-foot > .lg-btn.danger, .cl-modal:has(.cl-change) > .cl-foot > .lg-btn.danger:hover:not(:disabled) { border-color: transparent; background: #c62f34; color: #fff; }
+@media (max-width: 700px) { .cl-modal:has(.cl-change) > .cl-foot { flex-direction: column-reverse; } .cl-modal:has(.cl-change) > .cl-foot > .lg-btn { width: 100%; } }
 .am-bulk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
 .am-bulk .dz-by { margin: 0; }
 .am-ctid { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
@@ -1106,12 +1139,8 @@ td.mp-cell { min-width: 260px; max-width: 420px; white-space: normal; }
 .mp-kev-line { color: #ff9a9e; font-weight: 600; font-size: 12.5px; margin: 4px 0; }
 details.mp-mini.kev > summary { color: #ff9a9e; }
 /* Look-up progress window (issues / CVEs, Malpedia) */
-.lk-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 80; }
-.lk-modal { position: fixed; z-index: 81; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(680px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px); overflow: auto; background: var(--surface, #141418); border: 1px solid var(--border-strong); border-radius: 14px;
-  padding: 18px 20px 20px; box-shadow: 0 24px 80px rgba(0, 0, 0, .55); }
-.lk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.lk-head h2 { margin: 0; margin-block: calc((32px - 1lh) / 2); font-size: 16px; }   /* its first line level with the Close button (32px), also when it wraps */
+.lk-back { z-index: 80; }
+.lk-modal { z-index: 81; }
 .lk-intro { color: var(--text-2); font-size: 12.5px; line-height: 1.5; margin: 8px 0 0; }
 .lk-bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 14px 0 12px; }
 .lk-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #5b8def, #8b5cf6); transition: width .4s ease; }
@@ -1226,11 +1255,9 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .ac-btn { border-color: rgba(245, 181, 74, .45) !important; color: #f5d9a8 !important; }
 /* the pages beside the platforms (_page_nav.html): icon buttons like the platforms', the name in the tooltip */
 .hud-right .nav-ic { padding: 0 9px; }
-.hud-right .nav-ic > span { display: none; }.ac-back { position: fixed; inset: 0; z-index: 120; background: rgba(3, 4, 8, .7); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.ac-modal { position: fixed; z-index: 121; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto;
-  display: grid; gap: 10px; padding: 20px 22px; border-radius: 18px; background: linear-gradient(180deg, #19170f, #111114 160px);
-  border: 1px solid rgba(245, 181, 74, .3); box-shadow: 0 30px 90px rgba(0, 0, 0, .6); }
-.ac-modal h2 { margin: 0; font-size: 18px; color: #fff; }
+.hud-right .nav-ic > span { display: none; }
+.ac-back { z-index: 120; }
+.ac-modal { z-index: 121; } .ac-modal > .pop-body { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); padding-top: 14px; }
 .ac-sel { margin: 0; font-size: 13px; color: #f5d9a8; overflow-wrap: anywhere; }
 .ac-lead { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
 /* "Send to": whom a finding goes to (people-pick.js) */
@@ -1249,7 +1276,6 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 @media (max-width: 520px) { .ac-ask { grid-template-columns: 1fr; } }
 .ac-in { width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13.5px; resize: vertical; }
 .ac-in:focus { outline: none; border-color: #f5b54a; box-shadow: 0 0 0 3px rgba(245, 181, 74, .15); }
-.ac-row { display: flex; justify-content: flex-end; gap: 8px; }
 .ac-go { background: rgba(245, 181, 74, .18) !important; border-color: rgba(245, 181, 74, .55) !important; color: #f5d9a8 !important; }
 .ac-msg { display: grid; gap: 8px; font-size: 13px; color: var(--text-2); } .ac-msg:empty { display: none; }
 .ac-msg.bad { color: #ffb4b6; } .ac-msg.ok { padding: 12px; border-radius: 12px; background: rgba(143, 240, 196, .06); border: 1px solid rgba(143, 240, 196, .25); }
@@ -1343,10 +1369,15 @@ html.lg-nocopy input, html.lg-nocopy textarea, html.lg-nocopy select, html.lg-no
 .lg-tour-acts .lg-tour-never + .lg-tour-skip { margin-right: 0; }
 .lg-tour-acts button:disabled { opacity: .4; cursor: default; }
 .lg-tour-acts button:focus-visible { outline: 3px solid #9db5ff; outline-offset: 2px; }
-.lg-tour-offer { position: fixed; right: 20px; bottom: 20px; z-index: 2400; width: min(360px, calc(100vw - 40px)); padding: 14px 16px 12px;
+/* bottom: above the bar at the foot of the page (settings.css, .st-apply) while one shows, however tall it is */
+.lg-tour-offer { position: fixed; right: 20px; bottom: 20px; bottom: calc(anchor(--foot-bar top, 0px) + 20px); z-index: 2400; width: min(360px, calc(100vw - 40px)); padding: 14px 16px 12px;
   border-radius: 12px; background: #141826; color: #eef0f6; border: 1px solid rgba(143, 176, 255, .35); box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
   font: 13.5px/1.45 var(--font, Inter, system-ui, sans-serif); animation: lgTourIn .35s ease both; }
+@supports not (bottom: anchor(--foot-bar top, 0px)) { :root:has(.st-apply:not([hidden], .st-tab-off)) .lg-tour-offer { bottom: 84px; } }      /* a browser without anchors */
 .lg-tour-offer p { margin: 4px 0 12px; color: #cfd3e1; }
+.st-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }      /* for a screen reader alone */
+#lgTourSaid { top: 0; }      /* the last part of the page: at its end it would make the page longer */
+.pop-held .lg-tour-offer { display: none; }      /* never over an open window: on a phone it hid the window's end and its buttons */
 @keyframes lgTourIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .lg-tour-spot, .lg-tour-card { transition: none; } .lg-tour-offer { animation: none; } }
 
@@ -1468,3 +1499,27 @@ a.i-kpi.i-pat { color: inherit; text-decoration: none; }   /* the pattern tiles 
 /* the last tile's own colour runs on to the end of its row: no empty grey field */
 .i-kpis > :last-child { position: relative; }
 .i-kpis > :last-child::after { content: ""; position: absolute; inset: 0 auto 0 calc(100% + 1px); width: 100vw; background: var(--surface-solid); pointer-events: none; }
+
+/* ------------------------------------------------ Back, at the top of every page's content (_page_back.html, page-back.js) */
+.page-back { box-sizing: border-box; max-width: 1180px; margin: 0 auto; padding: 14px 16px 0; }      /* as wide as the page's own content, so the two begin on one line */
+.page-back .pill-btn { gap: 4px; }      /* the button is a flex box: the space after the arrow is not drawn */
+.page-back:not([hidden]) ~ main { padding-top: 12px; }
+:is(.ov-page, .ax-page) > .page-back { max-width: 1100px; }
+:is(.cb-page, .fd-page) > .page-back { max-width: 1040px; }
+.admin-page > .page-back { max-width: 1560px; }
+:is(.av-page, .it-page) > .page-back { max-width: 1400px; }
+.rv-page > .page-back { max-width: none; }
+:is(.ov-page, .av-page, .it-page, .rv-page) > .page-back { padding-inline: clamp(12px, 2vw, 32px); }
+.mg > .page-back { position: relative; z-index: 1; max-width: 1440px; padding-inline: clamp(16px, 3vw, 40px); }
+/* the two platforms fill the window (LG Activity has figures in its header too, but is a page that scrolls): it stands at the top left of the map, and what is centred there keeps clear of it */
+body:not(.settings-page):has(> .hud > .kpis) > .page-back { position: fixed; z-index: 5; margin: 0; padding: 0;
+  top: calc(var(--hud-h) + var(--gutter) * 2 + env(safe-area-inset-top)); left: calc(var(--left-w) + var(--gutter) * 2); }
+body:not(.settings-page):has(> .hud > .kpis):has(> .map-missing) > .page-back { z-index: 6; }
+body:not(.settings-page):has(> .hud > .kpis):has(> .page-back:not([hidden])) > .toast.stays { left: calc(var(--left-w) + var(--gutter) * 2 + 76px); }
+@media (max-width: 1099px) {
+  body:not(.settings-page):has(> .hud > .kpis) > .page-back { left: var(--gutter); }
+  body:has(> .page-back:not([hidden])) .stage-bar { left: calc(var(--gutter) * 2 + 76px); }
+}
+/* a page the browser kept for Back is asked for again: nothing of it is seen meanwhile */
+html.lg-asking body { visibility: hidden; }
+@media print { .page-back { display: none; } }

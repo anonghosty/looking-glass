@@ -32,6 +32,7 @@ import ast
 import builtins
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -306,11 +307,10 @@ try:
                 walkers.add(fn.name)
                 if any(k.arg == "followlinks" for k in c.keywords):
                     walkers.add(f"{fn.name} (followlinks)")
-    ok("stale_files.py: only the known walks list folders (write_list, code_files, _files_in, checked_links, "
-       "_unit_writable, unlisted_entries, _walk_files, importable_names), none follows a link",
-       walkers <= {"write_list", "code_files", "_files_in", "checked_links", "_unit_writable", "unlisted_entries",
-                   "_walk_files", "importable_names", "compiled_files", "start_refusals", "nested_code", "unit_templates_sha"}
-       and "checked_links" in walkers, sorted(walkers))
+    known = {"write_list", "code_files", "_files_in", "checked_links", "_unit_writable", "unlisted_entries", "_walk_files",
+             "importable_names", "compiled_files", "start_refusals", "nested_code", "unit_templates_sha", "out_of_sight"}
+    ok("stale_files.py: only the known walks list folders, none follows a link", walkers <= known and "checked_links" in walkers,
+       sorted(walkers - known))
     for name in ("code_integrity.py", "deploy/verify_install.py"):
         src = open(os.path.join(PLAT, *name.split("/")), encoding="utf-8").read()
         t = ast.parse(src)
@@ -381,6 +381,20 @@ try:
         wt = open(os.path.join(PLAT, "deploy", wname + ".service.template"), encoding="utf-8").read()
         ok(f"{wname}.service (it runs platform code) has the same check before every run",
            f"ExecCondition={py} -I -X pycache_prefix=%t/%N-pycache @PROJECT@/deploy/verify_install.py --links-only --part platform" in wt.splitlines())
+    # every unit of the release, also one that comes later. An account of its own (not @USER@) may be unable to look at a part of the
+    # code: its line says so, and where the bell reads a refusal
+    line = re.compile(r"ExecCondition=(?:@PROJECT@/\.venv/bin/python|/usr/bin/python3) -I -X pycache_prefix=\S+ @PROJECT@/deploy/verify_install\.py "
+                      r"--links-only --part platform( --own-account %t/%N/start_check\.json)?")
+
+    def asks(text):
+        found = [line.fullmatch(ln) for ln in text.splitlines() if ln.startswith("ExecCondition=")]
+        return len(found) == 1 and bool(found[0]) and bool(found[0][1]) != ("\nUser=@USER@\n" in text)
+    units = {n: open(os.path.join(PLAT, "deploy", n), encoding="utf-8").read() for n in sorted(os.listdir(os.path.join(PLAT, "deploy")))
+             if n.endswith(".service.template")}
+    ok(f"every service template ({len(units)}) asks for the check before each start", len(units) >= 7 and all(map(asks, units.values())),
+       [n for n, text in units.items() if not asks(text)])
+    ok("...and that rule sees one without it, one that ignores it and one that only mentions it", not any(asks(text.replace("ExecCondition=", new))
+       for text in units.values() for new in ("ExecStartPre=", "ExecCondition=-", "# ExecCondition=")))
     shutil.copy2(os.path.join(PLAT, "deploy", "verify_install.py"), os.path.join(plat, "deploy", "verify_install.py"))
     # a normal installation: .venv -> .venvs/<one>, whose inside is full of links (python, lib64)
     v = os.path.join(plat, ".venvs", "venv-1")
@@ -396,11 +410,11 @@ try:
     for r in ("evil.py", "tests/y.py"):
         unlink(os.path.join(plat, *r.split("/")))
 
-    def start():
+    def start(*more):
         if not cond:
             return None, ["the unit has no ExecCondition"]
         # systemd's specifiers as it fills them in: %t the runtime folder, %N the unit's name
-        argv = [a.replace("%t", os.path.join(W, "run")).replace("%N", "looking-glass") for a in cond.split()]
+        argv = [a.replace("%t", os.path.join(W, "run")).replace("%N", "looking-glass") for a in cond.split()] + list(more)
         p = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=plat,
                            env={"PATH": "/usr/bin:/bin", "HOME": home})
         # spool/ (this check's own unlisted folder, a unit's ReadWritePaths) is named at every start: left out here
@@ -409,6 +423,40 @@ try:
     rc, lines = start()
     ok("(1) a normal installation with its venv (its own links inside .venvs/): starts, exit 0, nothing said",
        rc == 0 and not lines, (rc, lines))
+    # the evidence feed's account: data/ and the settings are closed to it, and a part of the code may be
+    told = os.path.join(W, "told", "start_check.json")
+    os.makedirs(os.path.dirname(told))
+    put(plat, ".env", "MADE_UP=1\n")
+
+    def closed(*rels):
+        """The start with these closed: (exit, its lines, what the bell gets to read)."""
+        modes = {p: os.stat(p).st_mode & 0o7777 for p in (os.path.join(plat, *r.split("/")) for r in ("data", ".env", *rels))}
+        if os.path.exists(told):
+            os.remove(told)
+        try:
+            for p in modes:
+                os.chmod(p, 0)
+            got = start("--own-account", told)
+        finally:
+            for p, mode in modes.items():
+                os.chmod(p, mode)
+        return *got, json.load(open(told, encoding="utf-8")) if os.path.exists(told) else {}
+    if os.geteuid():                                           # nothing is closed to root
+        rc, lines, said = closed()
+        ok("an account of its own, data/ and .env closed to it: starts, neither is asked for", rc == 0 and not said
+           and not any("not started" in ln for ln in lines), (rc, lines, said))
+        for what, kind in (("tools", "folder"), ("static/js", "folder"), ("manage/m.py", "file"), (".release_fingerprints", "list"), (".release_files", "list"), (".venvs/venv-1/lib", "folder")):
+            rc, lines, said = closed(what)
+            ok(f"...{what} closed as well: it cannot look, so exit 4, named, and for the bell its kind and place alone", rc == 4 and said == {"kind": f"closed {kind}", "path": what}
+               and any(f"cannot look at platform/{what} " in ln for ln in lines), (rc, lines, said))
+        ok("...readable for the web service's account", os.stat(told).st_mode & 0o777 == 0o644)
+        y = os.path.join(plat, "tests", "y.py")
+        for kind, make in (("link", lambda: os.symlink(os.path.join(plat, "app.py"), y)), ("second name", lambda: os.link(os.path.join(home, "h.py"), y)), ("special file", lambda: os.mkfifo(y))):
+            make()
+            rc, lines, said = closed()
+            os.remove(y)
+            ok(f"...a {kind} in the code is seen with data/ closed: exit 4, its kind and place", rc == 4 and said == {"kind": kind, "path": "tests/y.py"} and any("platform/tests/y.py" in ln for ln in lines), (rc, lines, said))
+    os.remove(os.path.join(plat, ".env"))
     link(os.path.join(plat, "app.py"), os.path.join(plat, "tests", "y.py"))
     rc, lines = start()
     ok("(3) a link that points to no writable place: refused all the same (exit 4, no link is allowed), one line "

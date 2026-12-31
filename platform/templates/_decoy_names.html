@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- The decoy names (decoy_names.py): administrators only, never the auditor. Filled by static/js/admin-decoys.js. -#}
+{% if "users" in lg_perms and "audit" in lg_perms %}
+<div id="decoys">
+  <h2>Decoy names</h2>
+  <p class="muted">Sign-in names that belong to nobody. One try at such a name is a sign of an attack: it stands under Suspicious and rings the bell. Never use one a colleague could type by mistake. A common name such as admin also catches every passing scanner.</p>
+  <div class="table-wrap"><table class="hosts adm-table keep-last" id="decoyTable"><thead><tr>
+    <th>Name</th><th>Tries since the start</th><th>Last try (UTC)</th><th></th></tr></thead><tbody></tbody></table></div>
+  <div class="st-row st-tools">
+    <input class="search adm-newrole" id="newDecoy" aria-label="New decoy name" placeholder="New decoy name" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <button class="pill-btn" id="addDecoy" type="button">Add decoy</button>
+  </div>
+  <p class="muted" id="decoyNote" role="status" hidden></p>
+</div>
+{% endif %}

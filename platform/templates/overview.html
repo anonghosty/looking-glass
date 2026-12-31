@@ -61,7 +61,7 @@
     <section class="ov-day" aria-label="The report day">
       <div class="intro-tabs" role="tablist" aria-label="Overview sections">
         <button role="tab" aria-selected="true" data-itab="overview">Overview</button>
-        <button role="tab" aria-selected="false" data-itab="glossary"{% if lg_peace %} hidden{% endif %}>Glossary</button>
+        <button role="tab" aria-selected="false" data-itab="glossary">Glossary</button>
       </div>
       <div class="intro-pane" id="introOverview">
         <div class="intro-stats" id="introStats"></div>
@@ -96,12 +96,12 @@
       </div>
       <div class="intro-pane" id="introGlossary" hidden>
         <div class="gl-top">
-          <input type="search" class="search gl-search" id="glSearch" aria-label="Search the glossary" placeholder="Search the glossary, for example median, sinkhole, demo" autocomplete="off">
+          <input type="search" class="search gl-search" id="glSearch" aria-label="Search the glossary" placeholder="Search, for example sinkhole" autocomplete="off">
           <span class="muted" id="glCount"></span>
         </div>
         <div class="gl-groups" id="glGroups"></div>
         <p class="gl-hint">This glossary covers both platforms: reported network communications and publicly accessible / vulnerable services, with a link to each report's page on shadowserver.org.
-          Each platform's own Glossary button shows only its terms and reports. Tip: on a platform, hover over any label with a dotted underline to see its explanation.</p>
+          On a platform, the Glossary button shows only its terms and reports. Tip: on a platform, hover over any label with a dotted underline to see its explanation.</p>
       </div>
     </section>
 {%- endif %}

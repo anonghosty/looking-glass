@@ -9,7 +9,9 @@ Three kinds (the user chose which may change from the browser):
   reads its setting; a value kept here takes precedence over .env. Each has a range; nothing outside it is kept.
 * READ-ONLY: the security switches (who can reach it, sign-in codes, sessions, the proxy, HTTPS hardening, sign-in
   locks), the audit log and its control checks, and the database connection. Shown with the line to change in .env:
-  a stolen administrator session must not be able to weaken them (the user's decision).
+  a stolen administrator session must not be able to weaken them (the user's decision). Two of them are switched in LG
+  Activity instead (activity_switches.py; the user, 2026-12-29), and shown here as they are: ABUSE_LOCK, there only ever
+  on, for that tightens; and ACTIVITY_BELL, both ways, for switching it off stands in every administrator's bell.
 * SECRETS (passwords, tokens, keys): never shown, only whether one is set.
 
   GET  /api/admin/config            every setting: value in use, where it comes from, default, range, help
@@ -23,6 +25,7 @@ import logging
 import os
 import reqjson
 import signal
+import location_switch
 import switches
 import threading
 import time
@@ -137,6 +140,11 @@ READ_ONLY = [
     ("LOGIN_CODE_FAILS", "Sign-in locks", "Wrong authenticator codes before an account's codes are locked", "10",
      "Counted for the account from every address together (5 to 50)."),
     ("LOGIN_CODE_WINDOW_MIN", "Sign-in locks", "Authenticator code window (minutes)", "60", "15 to 1440."),
+    ("ABUSE_PER_SECOND", "Too many requests", "Requests a second from one address for good", "50", "More are answered \"too many requests\"; 0: no limit."),
+    ("ABUSE_BURST", "Too many requests", "Requests at once from one address after a pause", "1500", "100 to 100000."),
+    ("ABUSE_LOCK", "Too many requests", "Lock an address that goes on all the same", "0", "Switched on in LG Activity, or here for good. Off: only counted who it would be."),
+    ("ABUSE_LOCK_OVER", "Too many requests", "Refused requests a minute, three minutes running, before that lock", "600", "60 to 100000."),
+    ("ACTIVITY_BELL", "Alerts", "Attack stories of LG Activity in the administrators' bell", "0", "Switched in LG Activity, or here for good. On: one message for each story that needs a decision."),
     ("DATA_ACCESS_LOG", "Audit", "Views of host-level data are logged", "1", ""),
     ("AUDIT_RETENTION_DAYS", "Audit", "Days archived audit entries are kept", "400", ""),
     ("SIGNUP_CONFLICT_KEEP_DAYS", "Audit", "Days what was typed at a sign-up that made no account is kept", "90",
@@ -181,15 +189,19 @@ READ_ONLY = [
     ("OPS_MISSING", "Country", "If yesterday's reports are late (wait or switch)", "wait", "Changed on the General tab (Country > Start of work)."),
     ("CONSTITUENT_ASNS", "Country", "Constituency AS numbers", "", "Changed on the General tab (Constituency)."),
     ("CONSTITUENT_CIDRS", "Country", "Constituency address ranges", "", "Changed on the General tab (Constituency)."),
+    ("NETWORK_LISTS", "Country", "Location data: networks and countries of visitors", "no", "One switch for both, on the General tab (Location data)."),
+    ("REGION_FILE", "Country", "Location data: regions and cities of visitors", "no", "One switch for both, on the General tab (Location data)."),
     ("CACHE_TTL_S", "Memory and speed", "Heavy answers kept (seconds)", "180", "Changed in Settings → Task monitor."),
 ]
 # never shown: only whether one is set
 SECRETS = [("MONGO_PASSWORD", "Database password"), ("MAPBOX_TOKEN", "Mapbox token"), ("MALPEDIA_TOKEN", "Malpedia token"),
-           ("NVD_API_KEY", "NVD API key"), ("REF_SECRET", "Host reference secret"),
+           ("NVD_API_KEY", "NVD API key"), ("GREYNOISE_API_KEY", "GreyNoise API key"), ("ABUSEIPDB_API_KEY", "AbuseIPDB API key"),
+           ("GEOLITE_ACCOUNT_ID", "MaxMind account ID"), ("GEOLITE_LICENSE_KEY", "MaxMind license key"),
+           ("REF_SECRET", "Host reference secret"),
            ("CONNECTOR_KEY_SECRET", "Connector keys' encryption secret")]
 SECRET_KEYS = {k for k, _ in SECRETS}
 GROUPS = ["Replay", "Loading and counting", "Memory and speed", "Findings", "Alerts", "Access and security", "Sign-in locks",
-          "Audit", "Database", "Country", "Secrets"]
+          "Too many requests", "Audit", "Database", "Country", "Secrets"]
 assert not (TUNING_KEYS & ({k for k, *_ in READ_ONLY} | SECRET_KEYS)), "a setting in two kinds"
 
 
@@ -304,6 +316,27 @@ def apply_problem(base_dir, environ=os.environ):
     return None
 
 
+def _switched_there(key, environ):
+    """What is different for one of the two switches of LG Activity while .env has no value for it: nothing when it has one."""
+    import activity_switches
+    what = next(w for w, k in activity_switches.SETTING.items() if k == key)
+    if activity_switches.fixed(what, environ):
+        return {}
+    on = activity_switches.STORE.on(what, environ)
+    got = {"value": str(int(on)), "source": activity_switches.PAGE if activity_switches.STORE.kept(what) else "default"}
+    if what == "lock" and on:                 # off only on the server
+        return {**got, "env_line": f"{key}=0"}
+    return {**got, "env_line": None, "where": activity_switches.PAGE}
+
+
+def _location_there(key, environ):
+    """What is different for a part of the location data while no person wrote it into .env: Settings switches it."""
+    if location_switch.by_hand(key, environ):
+        return {}
+    got = {"value": "yes" if location_switch.on(key, environ) else "no", "env_line": None, "where": "Settings → General → Location data"}
+    return got if location_switch.choice() is None else {**got, "source": "Settings → General"}
+
+
 def snapshot(base_dir, environ=os.environ):
     kept = load(base_dir)
     envf = _env_file(base_dir)
@@ -331,7 +364,9 @@ def snapshot(base_dir, environ=os.environ):
                 "source": ".env" if key in envf else "default", "editable": False, "env_line": f"{key}={value}"}
         if key in switches.SWITCHES and not switches.read(key, now)[1]:         # as it counts, not only as written
             item["help"] = f"Neither on nor off, so it counts as {'on' if switches.on(key, environ) else 'off'}. {helptext}"
-        if group == "Country":                  # chosen on the General tab, which takes precedence: .env is the start value
+        if key in location_switch.NAMES:
+            item.update(_location_there(key, environ))
+        elif group == "Country":                # chosen on the General tab, which takes precedence: .env is the start value
             item.update(value="set on the General tab", source="Settings → General", env_line=None, where="Settings → General")
         elif key == "CACHE_TTL_S":              # Settings → Task monitor keeps its own choice (response_cache.py)
             item.update(env_line=None, where="Settings → Task monitor")
@@ -341,10 +376,15 @@ def snapshot(base_dir, environ=os.environ):
                             source="Settings → Task monitor" if response_cache._override() is not None else item["source"])
             except Exception:                   # noqa: BLE001
                 pass
+        elif key in ("ABUSE_LOCK", "ACTIVITY_BELL"):
+            item.update(_switched_there(key, environ))
         items.append(item)
+    import source_keys                          # here: this module is read before .env is
     for key, label in SECRETS:
+        ours = key in source_keys.OF_ENV
         items.append({"key": key, "group": "Secrets", "label": label, "editable": False, "secret": True,
-                      "set": bool(environ.get(key)), "help": "Never shown here. Set in .env."})
+                      "set": bool(environ.get(key)) or ours and source_keys.BOX.where(source_keys.OF_ENV[key]) == "stored",
+                      "help": "Never shown here. Set on the Keys tab, or in .env." if ours else "Never shown here. Set in .env."})
     return {"groups": GROUPS, "items": items, "pending_restart": any(i.get("pending") for i in items),
             "file": f"data/{FILE}", "apply_problem": apply_problem(base_dir, environ)}
 

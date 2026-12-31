@@ -43,7 +43,6 @@
     <div class="fl"><input id="s-user" name="username" placeholder=" " autocomplete="username" required maxlength="40" value="{{ username or '' }}"><label for="s-user">User name</label></div>
     {{ pw("s-pw", "password", "Password", "current-password") }}
     <label class="auth-check"><input type="checkbox" name="remember" value="1"><span>Stay signed in</span></label>
-    <input type="hidden" name="next" value="{{ next }}">
     <button class="auth-btn" type="submit"><span>Continue</span></button>
     {# Back is a card button and turns the card in place from the markup already here (auth-card.js; ISSUES row 27b) #}
     <button type="button" class="auth-btn ghost" data-show="choice"><span>Back</span></button>
@@ -87,7 +86,6 @@
     <p class="auth-sub">Enter the code from your authenticator app.</p>
     <div class="fl"><input id="m-code" name="code" placeholder=" " inputmode="numeric" autocomplete="one-time-code" required maxlength="14"><label for="m-code">Authentication code</label></div>
     <input type="hidden" name="step" value="mfa">
-    <input type="hidden" name="next" value="{{ next }}">
     <button class="auth-btn" type="submit"><span>Verify</span></button>
     <p class="auth-hint">Lost your phone? Enter one of your recovery codes instead.</p>
     <button type="button" class="auth-btn ghost" data-show="signin"><span>Back</span></button>
@@ -100,7 +98,6 @@
     <h1>Verify it's you</h1>
     <p class="auth-sub">Use your passkey: this computer's sign-in (fingerprint, face or PIN), your phone, or your security key.</p>
     <input type="hidden" name="step" value="passkey">
-    <input type="hidden" name="next" value="{{ next }}">
     <input type="hidden" name="credential" id="pkCredential" value="">
     <button class="auth-btn" type="button" id="pkGo"><span>Use your passkey</span></button>
     <div class="auth-alert err" id="pkErr" role="alert" hidden></div>
@@ -117,7 +114,6 @@
     <div class="wide">{{ pw("x-pw", "password", "New password", "new-password", meter=True, minlength=12) }}</div>
     <div class="wide">{{ pw("x-pw2", "password2", "Repeat the new password", "new-password", match="x-pw", minlength=12) }}</div>
     <input type="hidden" name="step" value="expired">
-    <input type="hidden" name="next" value="{{ next }}">
     <button class="auth-btn" type="submit"><span>Save and continue</span></button>
     <p class="auth-hint">It cannot be the password that expired. Your other open sessions end when it is saved.</p>
   </form>

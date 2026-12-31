@@ -7,6 +7,7 @@ source, so a new route fails until it is placed; tests/check_planted_route_walk.
 An address a person signed in from, a range or an AS number is not a device in the reports."""
 import ast
 import glob
+import inspect
 import os
 
 import data_access
@@ -32,11 +33,11 @@ LOGS_ITSELF = {
 
 NO_ADDRESS = {
     "a page: a template or the logo, no record in it": """
-        GET / GET /account GET /admin GET /advisory GET /advisory/<fid> GET /audit GET /combinations GET /definitions
-        GET /findings GET /forgot GET /intelligence GET /login GET /logout GET /management
+        GET / GET /account GET /activity GET /admin GET /advisory GET /advisory/<fid> GET /audit GET /combinations GET /definitions
+        GET /findings GET /forgot GET /incident GET /intelligence GET /login GET /logout GET /management
         GET /network-communications GET /organisation/logo GET /overview GET /publicly-accessible-services
         GET /register GET /review/<fid> GET /security GET /services GET /settings GET /unusual GET /welcome
-        POST /forgot POST /login POST /logout POST /register""",
+        POST /forgot POST /login POST /logout POST /register POST /welcome GET visitor_reports.py:activity_report_page""",
     "counts: the devices are counted before the answer is built": """
         GET /api/admin/quarterly GET /api/admin/quarterly/<quarter>/<kind> GET /api/advisory/quarterly
         GET /api/advisory/quarterly/<quarter>/<kind> GET /api/beacon/code GET /api/clock GET /api/diagnostics
@@ -68,23 +69,34 @@ NO_ADDRESS = {
         GET /api/asns/identify GET /api/settings GET /api/settings/address-blocks GET /api/settings/asn-ranges
         GET /api/settings/public GET /api/settings/region-matches""",
     "the installation and its accounts: an address there is one a person signed in from": """
-        GET /api/admin/code-check GET /api/admin/config GET /api/admin/decoys GET /api/admin/invites GET /api/admin/lockouts
+        GET /api/admin/activity/place GET /api/admin/code-check GET /api/admin/config GET /api/admin/decoys
+        GET /api/admin/invites GET /api/admin/keys GET /api/admin/location-data GET /api/admin/lockouts
         GET /api/admin/monitor GET /api/admin/roles GET /api/admin/sessions GET /api/admin/signin-check
         GET /api/admin/signin-name GET /api/admin/signup-conflicts GET /api/admin/tried-names GET /api/admin/update GET /api/admin/users
         GET /api/audit/connectors GET /api/connectors GET /api/connectors/<tid>/log GET /api/me GET /api/ops/status
         GET /api/organisation GET /api/passkeys GET /api/password-policy GET /api/peace GET /api/pipeline/settings
         GET /api/stepup/status GET /api/tour GET /healthz""",
     "who came to the front door, from Caddy's log: visitors, not devices of a report": """
-        GET /api/audit/visitors GET /api/audit/visitors/memory GET /api/audit/visitors/requests""",
+        GET /api/audit/visitors GET /api/audit/visitors/memory POST /api/audit/visitors/locks POST /api/audit/visitors/requests
+        POST /api/activity POST /api/activity/export.csv POST /api/activity/live POST /api/activity/outside
+        POST /api/activity/patterns.csv POST /api/activity/payload POST /api/activity/profile POST /api/activity/reported
+        POST /api/admin/activity/outside/ask POST /api/admin/activity/report GET /advisory/activity/<code>/preview/<ident>
+        POST /api/activity/report POST /api/activity/report/apart POST /api/activity/report/charts POST /api/activity/report/confirm
+        POST /api/activity/report/copy POST /api/activity/report/decide POST /api/activity/report/drafted POST /api/activity/report/file
+        POST /api/activity/report/held POST /api/activity/report/look POST /api/activity/report/make POST /api/activity/report/release
+        POST /api/activity/report/save POST /api/activity/report/sent POST /api/activity/report/summary""",
     "the audit log: what a person did, and from where": """
         GET /api/admin/audit GET /api/audit/access GET /api/audit/continuity GET /api/audit/events
         GET /api/audit/export.csv GET /api/audit/overview GET /api/audit/proof.zip GET /api/audit/report.pdf
-        GET /api/audit/signup-conflicts GET /api/audit/verify""",
+        POST /api/admin/audit GET /api/audit/signup-conflicts GET /api/audit/verify POST /api/audit/events POST /api/audit/export.csv
+        GET /api/incident POST /api/incident POST /api/incident/lines POST /api/incident/export.csv POST /api/incident/report.pdf""",
     "the reports' files and e-mails: names, senders and results, no row of a report": """
         GET /api/admin/reports-not-loaded GET /api/admin/reports-not-loaded.csv
         GET /api/admin/reports-not-loaded/files GET /api/audit/sender GET /api/audit/sender/quarantine.csv
         GET /api/audit/sender/quarantine.pdf GET /api/pipeline/held GET /api/pipeline/sender-week""",
     "a change or a start: it answers with what it did, text just typed, a code or counts": """
+        POST /api/admin/activity/case POST /api/admin/activity/outside/switch POST /api/admin/activity/place
+        POST /api/admin/activity/protection POST /api/admin/audit/known POST /api/admin/keys/remove POST /api/admin/keys/save POST /api/admin/location-data
         POST /api/admin/code-check/approve POST /api/admin/code-check/approve-all
         POST /api/admin/code-check/mark-compiled POST /api/admin/code-check/quarantine
         POST /api/admin/code-check/quarantine-all POST /api/admin/code-check/run
@@ -93,8 +105,8 @@ NO_ADDRESS = {
         POST /api/admin/invites POST /api/admin/invites/<iid>/revoke POST /api/admin/lockouts/unlock
         POST /api/admin/monitor/cache POST /api/admin/quarterly/make POST /api/admin/quarterly/purge
         POST /api/admin/roles POST /api/admin/sessions/<sid>/end POST /api/admin/signin-check
-        POST /api/admin/signin-name POST /api/admin/tried-names/remove POST /api/admin/update POST /api/admin/users/<name>
-        POST /api/admin/users/<name>/passkeys/reset POST /api/admin/visitors/exceptions POST /api/admin/visitors/unlock POST /api/analyst-codes POST /api/asns/identify
+        POST /api/admin/signin-name POST /api/admin/tried-names/remove POST /api/admin/update POST /api/admin/users/change
+        POST /api/admin/users/passkeys/reset POST /api/admin/visitors/exceptions POST /api/admin/visitors/unlock POST /api/analyst-codes POST /api/asns/identify
         POST /api/attack/ctid-trust POST /api/attack/mapping POST /api/attack/mapping/bulk POST /api/audit/trace
         POST /api/beacon/decode POST /api/beacon/finding POST /api/beacon/unknown/<fid>/state
         POST /api/combo-codes/new POST /api/combos/search POST /api/combos/search/<jid>/acode
@@ -102,7 +114,7 @@ NO_ADDRESS = {
         POST /api/connectors/<tid>/<action> POST /api/connectors/<tid>/scope POST /api/connectors/<tid>/tlp
         POST /api/connectors/test POST /api/copy/record POST /api/findings/<fid>/decision
         POST /api/findings/<fid>/reply POST /api/findings/<fid>/review-decision POST /api/findings/<fid>/status
-        POST /api/intel/acode/<code>/issue POST /api/kb/check POST /api/kb/entry POST /api/kb/product-rules
+        POST /api/incident/close POST /api/incident/confirm POST /api/intel/acode/<code>/issue POST /api/kb/check POST /api/kb/entry POST /api/kb/product-rules
         POST /api/kb/service/fields POST /api/kb/severity-map/rate POST /api/lookups POST /api/lookups/<jid>/stop
         POST /api/name-sources/refresh POST /api/networks/entry POST /api/networks/lookup POST /api/networks/types
         POST /api/notes POST /api/notes/delete POST /api/notifications/clear POST /api/organisation
@@ -145,17 +157,44 @@ def _of(call, fn, name):
     return [f"{m} {path}" for m in (ast.literal_eval(methods) if methods else ("GET",))]
 
 
+def _by_hand(node):
+    """Does this make a route without a decorator that names it: add_url_rule, app.route as a value or called by hand, getattr(app, "route")?"""
+    if isinstance(node, ast.Attribute):
+        return node.attr in ("route", "add_url_rule", "register_blueprint")
+    if not isinstance(node, ast.Call):
+        return False
+    made = node.func.func if isinstance(node.func, ast.Call) else None        # app.post("/x")(view)
+    first = node.func.args[0] if made and node.func.args else None
+    named = isinstance(first, ast.Constant) and not str(first.value).startswith("/")      # ctx.get("fresh")(): of a dict; Flask takes no path without a "/"
+    return (isinstance(made, ast.Attribute) and made.attr in SHORT and not named
+            or isinstance(node.func, ast.Name) and node.func.id == "getattr" and isinstance(node.args[1], ast.Constant) and node.args[1].value in ("route", "add_url_rule"))
+
+
 def in_source(base):
-    """{"METHOD /path": file} for every route the platform's modules make; add_url_rule is named too (none uses it)."""
+    """{"METHOD /path": file} for every route the platform's modules make with a decorator. One made any other way cannot be followed: it
+    is "UNREAD file:function", in no list, so the check fails until the route is written out."""
     out = {}
     for file in sorted(glob.glob(os.path.join(base, "*.py"))):
         name = os.path.basename(file)
         with open(file, encoding="utf-8") as fh:
             tree = ast.parse(fh.read())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_url_rule":
-                out[f"RULE {name}:{node.lineno}"] = name
+        read, inside = set(), {}
+        for node in ast.walk(tree):                             # from the outside in: the innermost function stays
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                inside.update((id(x), node.name) for x in ast.walk(node))
             for d in getattr(node, "decorator_list", ()):
                 if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr in ("route", *SHORT):
+                    read.add(id(d.func))
                     out.update(dict.fromkeys(_of(d, node.name, name), name))
+        out.update((f"UNREAD {name}:{inside.get(id(node), 'module')}", name) for node in ast.walk(tree) if id(node) not in read and _by_hand(node))
+    return out
+
+
+def unread(source, app):
+    """The routes of the running app that in_source() did not find, as "METHOD /path"."""
+    out = []
+    for r in app.url_map.iter_rules():
+        view = inspect.unwrap(app.view_functions[r.endpoint]).__name__
+        out += [f"{m} {r.rule}" for m in sorted(r.methods - {"HEAD", "OPTIONS"})
+                if r.endpoint != "static" and f"{m} {r.rule}" not in source and not any(x.startswith(f"{m} ") and x.endswith(f".py:{view}") for x in source)]
     return out

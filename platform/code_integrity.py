@@ -75,6 +75,9 @@ KIND_TEXT = {"changed": "Changed: not what the release shipped", "unknown": "Not
 # a file kept as yours earlier that changed since
 AGAIN_TEXT = {"changed": "Changed again since it was kept as yours: not what the release shipped",
               "unknown": "Changed again since it was kept as yours: not in the release, added here"}
+# an editor's temporary copy of .env (deploy/stale_files.py ENV_COPY)
+ENV_COPY_TEXT = "Not in the release: an editor's temporary copy of .env, it can hold passwords"
+ENV_COPY_DO = "Close the editor. If none is open, delete the file."
 GUIDE = ("Check the whole installation against the signed release: on the server, in the Looking Glass folder, run "
          "platform/deploy/verify_install.py --fetch (and, for the database pipeline, add --folder database). It fetches "
          "the release's signed tag from GitHub, checks its signature and compares every code file. A shipped file that "
@@ -249,7 +252,7 @@ def scan(base):
                             "lines": len(rec["lines"]), "accepted": []}
         links = SF.checked_links(folder, part)
         twice = {ln["rel"] for ln in links if ln.get("hard")}      # a file with two names: its link finding says it
-        files = [r for r in SF.checked_files(folder, part) if not SF.kept(r) and not SF.maintainer_path(r, listed, wc)]
+        files = [r for r in SF.checked_files(folder, part) if not SF.not_checked(r) and not SF.maintainer_path(r, listed, wc)]
         p.update(checked=True, files=len(files))
         if wc:
             p["maintainer"] = [f"{pre}: {why}" for pre, _a, why in SF.maintainer_entries(wc)]
@@ -415,6 +418,13 @@ def is_compiled(f):
     return bool(f.get("compiled")) or k.endswith((".pyc", ".pyo")) or "/__pycache__/" in k or k.endswith("/__pycache__/")
 
 
+def is_env_copy(f):
+    """An editor's temporary copy of .env: named as such, neither kept nor moved to quarantine (it can hold passwords),
+    and never read beyond its SHA-256. One that is HIGH (code) stays a file like any other."""
+    return f.get("kind") == "unknown" and not f.get("high") \
+        and stale_files(os.path.dirname(os.path.abspath(__file__))).is_env_copy(str(f.get("key") or ""))
+
+
 def is_shadowing(f):
     """A compiled file that Python imports by its own name in place of a module (deploy/stale_files.py
     compiled_module_named)."""
@@ -541,7 +551,7 @@ def _check(base, audit, now):
                                   f"{f.get('why') or ''}"))
                 audited.add(mark)
                 continue
-            detail = f"{KIND_TEXT[f['kind']]}; sha256 {f['sha256']}"
+            detail = f"{ENV_COPY_TEXT if is_env_copy(f) else KIND_TEXT[f['kind']]}; sha256 {f['sha256']}"
             if f["kind"] == "link":
                 detail = (("HIGH: " if f.get("high") else "") + f"{KIND_TEXT['link']}: {link_text(f)}; it resolves to "
                           f"{f.get('real')}")
@@ -731,7 +741,8 @@ def bell(base, now=None):
         ident = hashlib.sha256("\n".join(sorted(f"{f['key']}|{f.get('sha256')}" for f in code_fs)
                                          + ["landed:" + x for x in held_ids]).encode()).hexdigest()[:16]
         changed = [f["key"] for f in code_fs if f.get("kind") in ("changed", "link")]    # a link is reported as changed
-        unknown = [f["key"] for f in code_fs if f.get("kind") not in ("changed", "link")]
+        env = [f["key"] for f in code_fs if is_env_copy(f)]
+        unknown = [f["key"] for f in code_fs if f.get("kind") not in ("changed", "link") and f["key"] not in env]
         high = [f for f in fs if f.get("kind") == "link" and f.get("high")]
         if high:
             out.append({"key": "code-integrity-link:" + hashlib.sha256("\n".join(sorted(
@@ -771,7 +782,8 @@ def bell(base, now=None):
 
         def names(xs):
             return ", ".join(xs[:5]) + (f" and {len(xs) - 5} more" if len(xs) > 5 else "")
-        bits = ([f"changed: {names(changed)}"] if changed else []) + ([f"not in the release: {names(unknown)}"] if unknown else [])
+        bits = ([f"changed: {names(changed)}"] if changed else []) + ([f"not in the release: {names(unknown)}"] if unknown else []) \
+            + ([f"{ENV_COPY_TEXT[0].lower()}{ENV_COPY_TEXT[1:]}: {names(env)}"] if env else [])
         waiting = sum(1 for f in code_fs if ((st.get("decided") or {}).get(f["key"]) or {}).get("sha256") == f.get("sha256"))
         if waiting:
             bits.append(f"{waiting} marked not ours wait{'s' if waiting == 1 else ''} to be moved on the server (the "
@@ -779,9 +791,10 @@ def bell(base, now=None):
         if code_fs:
             out.append({"key": f"code-integrity:{ident}", "problem": True,
                         "title": f"{len(code_fs)} code file{'s' if len(code_fs) != 1 else ''} not as the release shipped them",
-                        "text": ("the daily code check found " + "; ".join(bits) + ". In Security → Code check, keep each "
-                                 "as yours (with your password) or move it to quarantine; then check the installation "
-                                 "against the signed release (deploy/verify_install.py --fetch)."),
+                        "text": ("the daily code check found " + "; ".join(bits) + "." + (f" {ENV_COPY_DO}" if env else "")
+                                 + (f" In Security → Code check, keep each{' of the others' if env else ''} as yours (with your "
+                                    "password) or move it to quarantine; then check the installation against the signed "
+                                    "release (deploy/verify_install.py --fetch)." if changed or unknown else "")),
                         "at": at, "link": "/security#cardCode", "perms": ("settings",)})
         hi = [x for x in out if x["key"].startswith("code-integrity-high:")]      # after the list of every file
         out = [x for x in out if x not in hi] + hi
@@ -853,9 +866,10 @@ def batch_movable(findings, listed=()):
     """What "Move all added files to quarantine" may mark at once: files the release does not ship, not yet marked
     differently, and never one that is HIGH but not compiled Python (a file Python imports or the web server serves, a
     link: one by one, with its own warning; the architect, B, 2026-12-08: the batch marked platform/head_as_get.py
-    twice), never one listed in live_edits/ADDED (never moved). The page lists the same files (code-integrity.js)."""
+    twice), never one listed in live_edits/ADDED (never moved), never an editor's copy of .env (is_env_copy). The page
+    lists the same files (code-integrity.js)."""
     return [f for f in findings if f.get("kind") != "changed" and not (f.get("high") and not is_compiled(f))
-            and f.get("key") not in listed]
+            and f.get("key") not in listed and not is_env_copy(f)]
 
 
 def quarantine_run_commands(base):
@@ -955,9 +969,11 @@ def install(app, ctx):
                 kt = ("HIGH: " if f.get("high") else "") + f"{kt} ({link_text(f)})"
             elif is_shadowing(f):
                 kt = f"HIGH: {f.get('why') or 'compiled Python imported in place of a module'}; {kt}"
+            elif is_env_copy(f):
+                kt = ENV_COPY_TEXT
             fs.append({"key": visible(f["key"]), "kind": f["kind"], "kind_text": visible(kt), "high": bool(f.get("high")),
                        "compiled": is_compiled(f), "listed": f["key"] in listed, "kept_before": again,
-                       "landed": landed(f, shas),
+                       "landed": landed(f, shas), "todo": ENV_COPY_DO if is_env_copy(f) else "",
                        "sha256": f["sha256"], "expected": f.get("expected", ""), "former": bool(f.get("former")),
                        "first_seen": _when(f.get("first_seen")),
                        "decided": {"by": d.get("by", ""), "at": _when(d.get("at")), "command": d.get("command", "")} if d else None})
@@ -1061,6 +1077,8 @@ def install(app, ctx):
         if not f:
             return jsonify(error="That file is no longer flagged, or it changed since this page was opened: look again.",
                            **view(st)), 409
+        if is_env_copy(f):
+            return jsonify(error=f"{ENV_COPY_TEXT}: it cannot be kept. {ENV_COPY_DO}", **view(st)), 409
         if f["kind"] == "link":                      # a link in a code folder is always reported: it cannot be kept
             return jsonify(error=("A symbolic link in a code folder cannot be kept: Python, the templates and the web "
                                   "server follow it. Move it to quarantine and put the file itself there."), **view(st)), 409
@@ -1098,6 +1116,8 @@ def install(app, ctx):
         if not f:
             return jsonify(error="That file is no longer flagged, or it changed since this page was opened: look again.",
                            **view(st)), 409
+        if is_env_copy(f):                           # quarantine would keep the passwords in backups/
+            return jsonify(error=f"{ENV_COPY_TEXT}: it is not moved. {ENV_COPY_DO}", **view(st)), 409
         if f["key"] in added_list(base):             # deploy/quarantine_run.py never moves it: no mark that does nothing
             return jsonify(error=(f"{f['key']} is listed in live_edits/ADDED (added on this server for the next release): "
                                   "it is kept until the next release and never moved. Take it out of that list first."),

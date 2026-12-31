@@ -70,9 +70,11 @@ fi
 # file per line; the release checklist checks that the two parts together ran every row. LG_SCREENSHOTS_AT_END=1:
 # the docs screenshot check runs at the screenshot stage, on the final build (the screenshots are retaken last).
 list_of() { [[ -n "${1:-}" ]] && [[ -f "$1" ]] && sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$1" | grep -v '^$'; }
-ELSEWHERE=$(list_of "${LG_ROWS_ELSEWHERE:-}"); ONLY=$(list_of "${LG_ROWS_ONLY:-}")
+# LG_ROWS_SHOW names a file of test files whose own lines are shown whole when they pass, not their NOTE lines alone.
+ELSEWHERE=$(list_of "${LG_ROWS_ELSEWHERE:-}"); ONLY=$(list_of "${LG_ROWS_ONLY:-}"); SHOW=$(list_of "${LG_ROWS_SHOW:-}")
 [[ -n "${LG_ROWS_ELSEWHERE:-}" ]] && [[ -z "$ELSEWHERE" ]] && { echo "LG_ROWS_ELSEWHERE names an empty or missing file"; exit 2; }
 [[ -n "${LG_ROWS_ONLY:-}" ]] && [[ -z "$ONLY" ]] && { echo "LG_ROWS_ONLY names an empty or missing file"; exit 2; }
+[[ -n "${LG_ROWS_SHOW:-}" ]] && [[ -z "$SHOW" ]] && { echo "LG_ROWS_SHOW names an empty or missing file"; exit 2; }
 elsewhere=0; at_end=0
 # the row's test file: a word of its own, or in the text of bash -c "cd ... && .venv/bin/python tests/x.py"
 ROW_IN_TEXT='(^|[[:space:]])tests/([A-Za-z0-9_./-]+[.](py|sh))([[:space:]]|$)'
@@ -128,6 +130,8 @@ run() {
   if [[ "$LG_SUITE" != all ]] && is_maint "$@"; then maint=$((maint + 1)); return; fi
   local rf; rf=$(row_file "$@")
   local why above cut=300 most=400     # why: what a row that did not run (77) says; above: a red row's FAIL lines
+  local seen='s/^NOTE: /    &/p'       # what a passing row wants seen; every line for a row of LG_ROWS_SHOW
+  if [[ -n "$rf" ]] && printf '%s\n' "$SHOW" | grep -qxF "$rf"; then seen='s/^/    /p'; fi
   if [[ -n "$ONLY" ]] && [[ -z "$rf" ]]; then
     # a row without a test file cannot be looked for in LG_ROWS_ONLY: said and counted as not run, never left out in silence
     printf '%-34s ' "$name"
@@ -158,7 +162,7 @@ run() {
   elif [[ $rc = 0 ]] && printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | grep -qE '(^|[^0-9,./])0 ?(of|/) ?0([^0-9/]|$)'; then
     # a row that compared nothing (its last line says 0 of 0, or 0/0) is not a pass (tests/check_zero_compared.py)
     echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "    compared nothing (its last line says 0 of 0): not a pass"
-  elif [[ $rc = 0 ]]; then echo "passed"; pass=$((pass + 1)); printf '%s\n' "$out" | sed -n 's/^NOTE: /    &/p'   # what a passing row wants seen
+  elif [[ $rc = 0 ]]; then echo "passed"; pass=$((pass + 1)); printf '%s\n' "$out" | sed -n "$seen"
   elif [[ $rc = 77 ]]; then echo "skipped"; skip=$((skip + 1)); skipped+=("$name"); echo "$why" | sed 's/^/    /'
   else
     echo "FAILED"; fail=$((fail + 1)); failed+=("$name")
@@ -214,6 +218,7 @@ run "one address finder for every masker" $PY tests/check_ip_find.py
 run "label fields shown unless an address is written as one; researchers see dates" $PY tests/check_label_fields_and_dates.py
 run "display time zones (every country)" $PY tests/check_timezones.py
 run "world maps (every country)" $PY tests/check_world_maps.py
+run "region maps: names corrected only while the source is wrong, no two units of one name, no new sign of a missing one" $PY tests/check_region_map_units.py
 run "region matches (Settings)" $PY tests/check_region_matches.py
 run "days kept while unchanged; settle" $PY tests/check_day_keep.py
 run "warm-up after the days change" $PY tests/check_warmup.py
@@ -249,6 +254,30 @@ run "every setting the code reads is in .env.example and CONFIGURATION.md (shrin
 run "Sign-up conflicts: the auditor's view, the keeping time (SIGNUP_CONFLICT_KEEP_DAYS) from the audit log, with what was typed" $PY tests/check_signup_conflicts_audit.py
 run "Visitors: Caddy's log read as strangers' text, the signs, who may see it, each view logged" $PY tests/check_visitors.py
 run "Visitors remembered: the rules, who is never locked, unlock and exceptions, who may change them" $PY tests/check_visitor_memory.py
+run "The door: who is shut out of the website, who never, its firewall rules, safe to run as root" $PY tests/check_door.py
+run "The copy to a second computer: once and in order, nothing readable of a name, a changed log found, 600/700 without it" $PY tests/check_evidence_send.py
+run "The second computer: what it takes and never takes, its budgets, backups, mails, and the comparison after a break-in" $PY tests/check_lg_keep.py
+run "Too many requests from one address: slowed down alike, the fixed table, who would be locked, the preview, the answer" $PY tests/check_abuse_gate.py
+run "LG Activity: the log's figures, networks, payloads, every cap, who may see it" $PY tests/check_activity.py
+run "LG Activity: what followed the ? of a page that does not exist: kept when, without secrets, 7 days, joined to its entry" $PY tests/check_activity_payload.py
+run "LG Activity: attack stories and their cases, each figure at its bound, on made-up logs" $PY tests/check_activity_story.py
+run "LG Activity: the name for how a host behaved: each sign at its least, led by a picture, the same under every filter" $PY tests/check_activity_names.py
+run "LG Activity: linked hosts and what is kept of them: no address in the file, 180 days, keyed, damaged, full, who signed in" $PY tests/check_activity_groups.py
+run "LG Activity: another host opened the sign-in page this one was sent to: when it is said, when not, and nothing else reads it" $PY tests/check_activity_followed.py
+run "LG Activity: each module can be the first one imported (no two that import each other)" $PY tests/check_activity_imports.py
+run "LG Activity: attack patterns at their bounds, a hostile log, the figures, the map's data" $PY tests/check_activity_patterns.py
+run "LG Activity: profiles and score, the filters, the place on the map, the live question by role" $PY tests/check_activity_profile.py
+run "LG Activity: the administrators' bell for attack stories, off until switched on, once for each story" $PY tests/check_activity_bell.py
+run "LG Activity: the automatic lock only on, the alerts both ways: who may, the settings file, a damaged file, what the bell says" $PY tests/check_activity_switches.py
+run "LG Activity: external sources, off by default, whose address is never sent, the day's limits, plain answers, who may ask" $PY tests/check_outside_sources.py
+run "LG Activity's page: files, questions, live question, texts, the reader's place, the map's outline (offline)" $PY tests/check_activity_page.py
+run "LG Activity: profiles, data sources, locks and abuse protection, plain texts, every cap said, nothing asked by the live question" $PY tests/check_activity_profile_page.py
+run "Incident assessment: seven answers, no false comfort in any made-up case (offline)" $PY tests/check_incident.py
+run "Incident assessment, the page: who may, each look logged, was it you, the files, its windows" $PY tests/check_incident_page.py
+run "Activity report: what is taken out, numbers for management, one part for each receiver, the files" $PY tests/check_visitor_report.py
+run "Activity report: every role on every route, management sees no address, approvals, words, what leaves, the audit log" $PY tests/check_visitor_reports.py
+run "Activity report: the made PDFs read back, preview marked and final not, insights, sources off, the logo" $PY tests/check_visitor_report_pdf.py
+run "LG Activity, reports, incident: the browser checks' made-up answers have the shape of the server's own" $PY tests/check_stand_in_answers.py
 run "Sign-up conflicts: what was typed for the auditor only, the keeping time (SIGNUP_CONFLICT_KEEP_DAYS), removed by the purge, each view logged" $PY tests/check_audit_tab_values.py
 run "Held docs say what the code does: sign-up conflicts kept, reset requests, settings NOT in use, start messages, data folder (static)" $PY tests/check_held_docs_truth.py
 run "An unreadable people-codes key: the bell and one log line, the problem only (no key bytes or hash); a short key as before (temporary keys)" $PY tests/check_person_key_unreadable.py
@@ -270,6 +299,7 @@ run "Unusually many hosts shown to one person: counted once each, recorded, the 
 run "Unusually many hosts: the real pages count every host they send with its address, and nothing for a masked person" $PY tests/check_much_viewed_routes.py
 run "Connectors: the way out, keys, test before save, scope, payload" $PY tests/check_connectors.py
 run "Connectors: a target deleted, switched off or changed during a run is never re-created or sent to" $PY tests/check_connectors_worker_run.py
+run "Settings, Keys: tested before saved, no key in a page, log or file, taken up without a restart (stand-ins)" $PY tests/check_source_keys.py
 run "Error words in answers: only words written for the reader"   $PY tests/check_user_words.py
 run "Unusual activity: the normal, the summary, Confirm and Dismiss, who sees what" $PY tests/check_unusual.py
 run "security headers, hosts, access modes (offline)" $PY tests/check_cov_security.py
@@ -281,6 +311,7 @@ run "audit chain, checkpoints, the auditor's script (breaks found)" $PY tests/ch
 run "Audit portal routes: permission, tabs, CSV" $PY tests/check_cov_audit_portal.py
 run "Suspicious sign-ins: the cases, roles, CSV, proof copy" $PY tests/check_signin_watch.py
 run "a browser known to an account may sign in while its address is locked, and nothing else changes" $PY tests/check_known_browsers.py
+run "the page asked for before the sign-in: the same answer for every page, opened after it, never in an address" $PY tests/check_page_asked.py
 run "names tried at the sign-in: listed for an attack only, never in the log or a file" $PY tests/check_tried_names.py
 run "decoy names: a try is a sign of an attack; who tried learns nothing, and only administrators see the names" $PY tests/check_decoy_names.py
 run "services for researchers: routes, patterns, no hosts (offline)" $PY tests/check_cov_services_kb.py
@@ -322,6 +353,7 @@ if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_mail_sources.py" ]]; then run "
 else run "pipeline: the three mail sources, the mail server's certificate" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_mail_sources.py; fi
 if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_quarterly_purge.py" ]]; then run "pipeline: quarterly purge (permit, dates, report rows only)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_quarterly_purge.py"
 else run "pipeline: quarterly purge (permit, dates, report rows only)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_quarterly_purge.py; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_special_copies.py" ]]; then run "pipeline: the second copy of a Special Report (compared, saved, removed, put back)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_special_copies.py"; fi
 if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_throwaway_target.py" ]]; then run "pipeline: the database tests use only the throwaway they are given (no sudo, no installed admin file, no default port)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_throwaway_target.py"; fi
 if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/report_api.py" ]]; then run "pipeline: reports by Shadowserver API or e-mail" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_api.py"
 else run "pipeline: reports by Shadowserver API or e-mail" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_report_api.py; fi
@@ -350,6 +382,7 @@ run "the first administrator: only a server command removes the account" $PY tes
 run "what ends a person's sessions, whatever the clock says" $PY tests/check_sessions_end.py
 run "an accounts file that cannot be read is never written over" $PY tests/check_accounts_unreadable.py
 run "text that cannot be stored is refused; saved text is shown; no audit entry is lost" $PY tests/check_stored_text.py
+run "A damaged file in data/ is kept beside the new one, never written over; the bell says so" $PY tests/check_kept_aside.py
 run "sign-in counters: a damaged file is told and salvaged; an unlock that lifts nothing is no success" $PY tests/check_login_counters.py
 run "system alerts in the admins' bell" $PY tests/check_system_alerts.py
 run "heavy answers cached safely (per role, afresh after changes)" $PY tests/check_response_cache.py
@@ -389,6 +422,10 @@ run "every unit file at once: check --all, install --all (one sudo), health, bel
 run "a refused start under systemd: inactive, NRestarts=0, health and reload say ERROR" $PY tests/check_unit_skipped.py
 run "offline names: MISP Galaxy + ATT&CK, nothing sent" $PY tests/check_offline_names.py
 run "offline names: exit 0/1/3 and a last line naming each source; --force --schedule downloads" $PY tests/check_fetch_names_exit.py
+run "network and country of an address: off until switched on, checked lists, a label only" $PY tests/check_offline_networks.py
+run "region of an address: off until switched on, a hostile file refused, the town for LG Activity only" $PY tests/check_offline_regions.py
+run "location data: one switch, who decides, one download an hour, the card in Settings" $PY tests/check_location_data.py
+run "location data through the real app: each role, a stale session, the fresh check, no name in the program's words" $PY tests/check_location_data_route.py
 run "host tables: an IP, a time or a count never breaks mid-value; the table scrolls sideways" $PY tests/check_ip_nowrap.py
 run "no comment in the pages a browser receives (developer tools)" $PY tests/check_no_page_comments.py
 run "analyst code items as Intel gathered shows them: sinkholed domains readable, constituent names masked" $PY tests/check_acode_dns_items.py
@@ -525,6 +562,7 @@ run "Copy buttons copy nothing unless the server confirms the copy was recorded 
 run "The welcome page goes on only to a path of this site; reduced motion goes straight there (node)" $PY tests/check_welcome_next.py
 run "A failed read is tried again with plain words; an action is never sent twice (node)" $PY tests/check_loader_retry.py
 run "What could not be read or saved is said on the page, with a way to try again; one last handler for the rest (node)" $PY tests/check_failures_said.py
+run "Activity report and cases: a press while a step runs, words that are not saved, charts and figures that cannot be read (node)" $PY tests/check_report_page_steps.py
 run "A chosen filter value stays in its menu even when the new counts lack it (node)" $PY tests/check_services_withchosen.py
 run "Every route, every role, bad input: no server error, no traceback, no hang; API refusals in words" $PY tests/check_every_route.py
 # removed from the suite and GitHub CI (the maintainer, 2026-12-03: "dumb rule"; "update github ci that rule had the dumb
@@ -536,6 +574,8 @@ run "Settings -> Update: signed release, backup, roll back (made-up repositories
 run "Every PDF and CSV variation: the content checker" $PY tests/check_output_lint.py
 run "RULE: every page opens with the loading animation" $PY tests/check_loader_everywhere.py
 run "RULE: each destination offered once per page, per role" $PY tests/check_nav_once.py
+run "The Back button: once on every page for every role; only to a page of ours this account may see, by the browser's history alone" $PY tests/check_page_back.py
+run "The Glossary button: once on every page with a header, for every role, before the gear; no page forgets it; the reports' terms only for who may see them" $PY tests/check_glossary_button.py
 run "Header menus: every role offered the same pages as before (plus Security); the Security page" $PY tests/check_nav_menus.py
 run "Map filter: what else the devices carry; two ticked = carrying both" $PY tests/check_filter_overlap.py
 run "Nothing answers without signing in (every route, malformed requests)" $PY tests/check_signed_out.py
@@ -552,14 +592,25 @@ run "The bell moves calmly: one set of motion tokens, reduced motion and Lite (s
 run "Browser: the bell opens, answers and closes without a class or height left behind" $PY tests/check_bell_motion_browser.py
 run "Browser: drop-downs and the header menu close with the bell's timing, never half-shown" $PY tests/check_menu_motion_browser.py
 run "Browser: the header does not shift sideways when a page grows or loses its scrollbar (scrollbar-gutter)" $PY tests/check_scrollbar_gutter_browser.py
+run "Browser: a press, a key and scrolling are use of the session; signed out, only the typed text, the notice and Sign in are left" $PY tests/check_session_use_browser.py
+run "Browser: the page that opens after signing in, for the same person and another; a sign-up to its last step; the Executive view in a review's frame" $PY tests/check_signin_page_browser.py
 run "Browser: every load shows the loading screen from its first frame; a click arrival shows the logo still, one fade" $PY tests/check_arrive_cover_browser.py
 run "Browser: phones and tablets: the map bar's buttons (account, log-out), the Settings tabs, Findings cards and a long Audit code stay inside the screen" $PY tests/check_phone_fit_browser.py
 run "Browser: filled pages at 360, 390 and 768 px: nothing wider than the window, no broken word in a table, every button inside its card, no empty coloured tile" $PY tests/check_narrow_pages_browser.py
 run "Browser: the map and the Executive keep the loading screen until their first content is in, 8 s at most; nothing else changes" $PY tests/check_arrive_holds.py
 run "Browser: the loading screens' logo keeps moving in a loop until it lifts (the map, the Executive, a loading line on Unusual activity), also while the page's script is busy" $PY tests/check_arrive_logo_loop.py
 run "Browser: one Escape closes one layer (bell, menu, drop-down, hover label, question window)" $PY tests/check_escape_layers_browser.py
+run "Browser: every pop-up at 1600, 768 and 390 px: in the middle, whole, the keyboard in it, Escape closes it, the page behind stays; the password windows by name" $PY tests/check_popups_browser.py
+run "Browser: the Back button goes back as the page was left and asks the server again; over nothing at 390, 768 and 1440 px" $PY tests/check_page_back_browser.py
+run "Browser: the Audit portal's damaged lines at 1280 and 375 px: an administrator records one, the auditor only reads, the page and the keyboard stay in their place" $PY tests/check_audit_known_browser.py
+run "Browser: the Glossary button on every page for every role at 1440, 768 and 390 px: no new line in the header, its window opens, finds and closes" $PY tests/check_glossary_button_browser.py
 run "Browser: a click made by a script is told apart from a person's click, Enter and Space, and the mark ends after 10 seconds" $PY tests/check_hand_click_browser.py
 run "Browser: the page policy stops a script written into a page; outside text in a name card stays text; an advisory's text field keeps its limit" $PY tests/check_outside_text_browser.py
+run "Browser: Settings, Keys: the window at 1600 and 390 pixels keeps no copy of a key, the focus goes back" $PY tests/check_source_keys_browser.py
+run "Browser: Incident assessment at 1600, 768 and 390 px: seven even tiles, a press keeps the place, pressed twice, keyboard, timeline, was it you (a made-up case)" $PY tests/check_incident_browser.py
+run "LG Activity's page in a browser: presses keep the place, windows, live question, map, auditor, phone and tablet (made-up answers)" $PY tests/check_activity_page_browser.py
+run "Browser: LG Activity's profiles, data sources, Access locks and Abuse protection: phone, tablet, keyboard, a press keeps the place, reduced motion, page policy, Unlock asks for a code, auditor (made-up answers)" $PY tests/check_activity_profile_browser.py
+run "Activity report: its pages in a browser, by role: no address for management, no jump, both sizes, the map that moves" $PY tests/check_visitor_report_pages_browser.py
 run "Browser: Security, Code check: Check now says when a check could not finish; a name that is not UTF-8 is readable, and its command moves that file" $PY tests/check_code_check_browser.py
 run "findings (researcher → advisory)" $PY tests/check_findings.py
 run "analyst codes (analyst → researcher)" $PY tests/check_acodes.py
@@ -581,11 +632,13 @@ run "CI stays pinned" $PY tests/check_ci_pins.py
 run "SBOM exact from the locks (SPDX)" $PY tests/check_sbom.py
 run "Audit checkpoints and signed backups" $PY tests/check_audit_checkpoint.py
 run "Backup scripts: bound and signed" $PY tests/check_backup_scripts.py
+run "A backup encrypted to a GnuPG key: which private keys are taken in directly, hostile ones, refusals, a passphrase, nothing left, the same lines in lg_keep.py" $PY tests/check_backup_gpg.py
 run "The backup's bell and Task monitor verdict: stale, failed, no key, no status, future, unreadable; the database's dump" $PY tests/check_backup_fresh.py
 run "Backup pruning: newest BACKUP_KEEP and the young kept, only its own names, never through a link, never after a failure" $PY tests/check_backup_prune.py
 run "The daily backup timer: the rendered unit, its slot, opt-in, the installer's optional step, B03-3 progress file" $PY tests/check_backup_timer.py
 run "manage/backup.sh: refused as root, backups/ left out, BACKUP_DIR" $PY tests/check_backup_sh.py
 run "The report database's dump: streamed encrypted, no plain file, no password on argv, not set up, pruned (stand-in mongodump)" $PY tests/check_backup_db.py
+run "The pipeline's own backup archive: exactly its named files, encrypted only, two accounts not set up, the unit's binds, the bell, the way back (stand-in age)" $PY tests/check_backup_pipeline.py
 run "The guided installer's daily backup step and its progress file (install.sh; gauge_status, B03-3)" $PY tests/check_backup_installer.py
 run "deploy/make_tls_cert.sh never as root: refused before anything, no chown" $PY tests/check_tls_cert_root.py
 run "deploy/update_run.py names the folder it could not make (.lg-adopt.git above platform/, never data/update)" $PY tests/check_adopt_folder_message.py
@@ -703,6 +756,7 @@ run "Every 'python -I' launch in the shipped code gets its folder for compiled P
 run "The checks' throwaway copies of the platform never take its secrets (.env, keys, env_backups/, secrets/)" $PY tests/check_copy_secrets.py
 run "Every page script guards a missing element, or every page that loads it has it (an older cached page never breaks it)" $PY tests/check_page_script_guards.py
 run "Every question, message and name is asked in the platform's own window (confirm-list.js), never the browser's (node)" $PY tests/check_page_questions.py
+run "Every pop-up has the one shared look, size and movement; the password windows and the fresh check keep their own fields and rules" $PY tests/check_popups.py
 run "Every page script is read without a syntax error, as a browser reads it (node)" $PY tests/check_page_syntax.py
 run "A link the pages build from data opens only an http(s) address; anything else (javascript:, data:, vbscript:) is shown as plain text, never as a link" $PY tests/check_js_link_schemes.py
 run "A JSON body that is not an object (a list, a string, a number, true) is a 400, never a 500 (security.py, reqjson.py)" $PY tests/check_json_body_types.py
@@ -755,6 +809,7 @@ run "Behind the reverse proxy as shipped (Caddy on this computer, TRUST_PROXY=1,
 run "A quarterly PDF always moves on (quarterly_pdf.py), with made-up rows in a scratch folder" $PY tests/check_quarterly_pdf_pages.py
 run "The kept quarters' status files under several threads at once (quarterly.py), in a scratch folder with made-up quarters" $PY tests/check_quarterly_status_race.py
 run "The shipped reference files are part of the code (platform/reference/), read only from there" $PY tests/check_reference_files.py
+run "Ports and the Shadowserver reports they may mean (reference/port_reports.json)" $PY tests/check_port_reports.py
 run "The platform's static/data (the region maps and the other shipped data) is checked like the code, and the region maps an administrator rebuilds with m" $PY tests/check_region_maps_checked.py
 run "A release holds no symbolic link (tools/make_release.py)" $PY tests/check_release_links.py
 run "tools/analyze_services.py writes nothing into the code folder: --out FILE or --out=FILE only, other options refused (stand-ins, no database)" $PY tests/check_analyze_services.py
@@ -879,6 +934,7 @@ run "The update unit with data/ read-only, on a REAL system unit (as root)" $PY 
 run "service_unit.py --as-user, as root on the test machine" $PY tests/check_service_unit_as_user_root.py
 # after the real-unit probes: the unit files ship only as those probes last passed them
 run "The unit files ship only as the real-unit probes last passed them (probe results with hashes)" $PY tests/check_unit_probe_gate.py
+run "A day whose reports are still awaited is never shown as a day with nothing, nor compared with the week" $PY tests/check_awaited_day.py
 run "A check that compared nothing does not pass (the row runner, the checks over the day's data)" $PY tests/check_zero_compared.py
 run "Compiled Python beside the code is HIGH; every unit and run keeps its compiled files in a private folder" $PY tests/check_compiled_python.py
 [[ -n "${LG_NO_OUTSIDE:-}" ]] && run "nothing reached outside (guard)" $PY tests/no_outside/report.py "$LG_NO_OUTSIDE"

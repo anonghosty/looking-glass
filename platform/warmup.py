@@ -24,16 +24,14 @@ import threading
 import time
 
 import loader_gate
+from backup_fresh import finite
 
 CHECK_SECONDS = 30
 FIRST_DONE = threading.Event()        # set when the first warm-up round is done (code_integrity waits for it)
 
 
 def _env_s(name, default, lo, hi):
-    try:
-        return max(lo, min(hi, float(os.environ.get(name, default))))
-    except ValueError:
-        return float(default)
+    return max(lo, min(hi, finite(os.environ.get(name), float(default))))
 
 
 QUIET_S = _env_s("LG_WARM_QUIET_S", 12, 2, 120)          # the days unchanged and no load for this long: the start-up is done

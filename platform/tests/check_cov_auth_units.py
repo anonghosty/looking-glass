@@ -16,6 +16,8 @@ import json, os, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("LG_QUIET", "1")
 import auth  # noqa: E402
+import page_asked  # noqa: E402
+from werkzeug.routing import Map, Rule  # noqa: E402
 
 checks, fails = 0, []
 # the made-up accounts of the session and audit stores: reserved test names (lg-test-<number>-<letter>), made once per
@@ -185,12 +187,13 @@ try:
     auth.ipaddress = real_ipmod
 
     print("Small helpers")
-    ok("next= keeps same-site paths only", auth._safe_next("/findings?x=1") == "/findings?x=1" and auth._safe_next("//evil.example") == "/"
-       and auth._safe_next("/\\evil.example") == "/" and auth._safe_next("https://evil.example/") == "/" and auth._safe_next("") == "/")
+    judge = page_asked.Asked(Map([Rule("/findings")]), auth.PUBLIC_PATHS, time.time).judge
+    ok("the page opened after a sign-in is a path on this site only", judge("/findings?x=1") == "/findings?x=1"
+       and [judge(x) for x in ("//evil.example", "/\\evil.example", "https://evil.example/", "", None, 7)] == ["/"] * 6)
     odd = [chr(n) for n in (*range(33), 0x5c, *range(0x7f, 0xa1), 0x2028, 0x2029, 0x3000, 0xfeff)]
     ok("...and none with white space, a backslash or a control character, wherever it stands",
-       [hex(ord(x)) for x in odd for n in ("/" + x + "a", "/a" + x + "b", "/a" + x) if auth._safe_next(n) != "/"] == []
-       and auth._safe_next("/findings?q=two%20words&x=\u00e9") == "/findings?q=two%20words&x=\u00e9")
+       [hex(ord(x)) for x in odd for n in ("/" + x + "a", "/a" + x + "b", "/a" + x) if page_asked.PLACE.fullmatch(n)] == []
+       and judge("/findings?q=two%20words&x=\u00e9") == "/findings?q=two%20words&x=\u00e9")
     os.environ["LG_COV_INT"] = "not-a-number"
     ok("a .env number that is not a number: the default", auth._env_int("LG_COV_INT", 7, 1, 10) == 7)
     os.environ["LG_COV_INT"] = "999"

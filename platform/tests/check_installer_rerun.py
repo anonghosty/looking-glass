@@ -145,6 +145,9 @@ ok("found only later: no new Caddy, and the closing words name the earlier one a
    and "still stands in front" in out and "caddy_front.sh remove" in out, (rc, out))
 ok("install.sh asks it as soon as the answer is given", '[[ "$REPLY" != local ]] || caddy_stop\n  ACCESS_MODE="$REPLY"' in inst)
 
+print("What the log says of both stops")
+ok("the log says before any change of Looking Glass, as the person is told (the computer itself may have changed)",
+   inst.count('log "stopped before any change of Looking Glass: ') == 2 and 'log "stopped before any change: ' not in inst)
 print("Another port for people, while our Caddy stands in front on the earlier one")
 PORT = LIB + "declare -A MEM=()\nPUBLIC_PORT=\"$1\"\ntrap 'echo \"NEXT ${MEM[LG_PORT]:-none}\"' EXIT\ncaddy_port\necho WENT ON\n"
 HERE_ENV = {"platform/.env": "LG_PORT=5000\n"}
@@ -240,7 +243,7 @@ for which, var, names in (("platform", "PF_DIR", "REF_SECRET CONNECTOR_KEY_SECRE
     places = [inst.find(x) for x in (f'env_backups.py" --keep "${var}/.env"', f'old_env="$(cat "${var}/.env")"', f'install -m 600 "${var}/.env.example" "${var}/.env"',
                                      f'went="$(OLD="$old_env" env_carry "${var}/.env" {names})" || fail')]
     ok(f"{which}/.env: copied aside, read, replaced and its lines put back, in this order", places[0] > 0 and places == sorted(places), places)
-ok("a secret is made new only when none went over", all(f'[[ " $went " == *" {n} "* ]] || env_set "$PF_DIR/.env" {n} "$(python3 -c' in inst
+ok("a secret is made new only when none went over", all(re.search(re.escape(f'[[ " $went " == *" {n} "* ]] || env_set "$PF_DIR/.env" {n} "$(python3 -I ') + r"[^\n]* -c 'import secrets; print\(secrets\.token_hex\(32\)\)'", inst)
                                                      for n in ("REF_SECRET", "CONNECTOR_KEY_SECRET")))
 ok("the summary names the backups' public key as kept, and not as going back to the example's value",
    "REF_SECRET, CONNECTOR_KEY_SECRET, BACKUP_DIR and BACKUP_PUBLIC_KEY are kept${back:+" in inst
@@ -261,6 +264,65 @@ for label, db, pf, old in (("both replaced, each with a setting of its own", 1, 
     got = re.findall(r"(?m)^(?:database|platform)/\.env:|(?<=: )OWN_SETTING$", out)
     ok(f"{label}: the summary says so for each, names what goes back, and the installer goes on",
        rc == 0 and got == want and out.endswith("THE END\n") and "STOPPED" not in out and "${" not in out, (rc, out))
+
+print("Tokens and keys left empty in a later run")
+KEYS = ("MAPBOX_TOKEN", "MALPEDIA_TOKEN", "NVD_API_KEY", "GREYNOISE_API_KEY", "ABUSEIPDB_API_KEY",
+        "GEOLITE_ACCOUNT_ID", "GEOLITE_LICENSE_KEY")
+KEEP_STEP = cut(inst, r'(?ms)^    for kv in "\$\{PF_PLAIN\[@\]\}" "\$\{PF_SECRET\[@\]\}"; do\n      env_set.*?^    unset old_env\n.*?$', "the step that writes the values")
+WRITE_KEYS = (CARRY + fn("_env_py") + fn("env_set") + fn("env_lists") + 'log() { echo "LOG $*"; }\nfail() { echo "STOPPED $1"; exit 1; }\n'
+              + "".join(f"{n}=\n" for n in sorted(set(re.findall(r"\$\{?([A-Z][A-Z_]+)", fn("env_lists")))))
+              + 'WANT_DB=0; WANT_PF=1; KEEP_PF_ENV=no; KEEP_DB_ENV=no\n[[ -z "${1:-}" ]] || printf -v "$1" %s "$2"\nenv_lists\nold_env="$(cat "$T/old")"\n' + KEEP_STEP)
+EMPTY_KEYS = "".join(f"{k}=\n" for k in KEYS)
+OLD_KEYS = "".join(f"{k}=made-up-old-{i}  # ours\n" for i, k in enumerate(KEYS))
+for key in KEYS:
+    out, rc, after = run(SEEN + WRITE_KEYS, {"old": OLD_KEYS, "platform/.env": EMPTY_KEYS, "argv": ""}, key, "made-up-new")
+    want = OLD_KEYS.replace(f"{key}=made-up-old-{KEYS.index(key)}  # ours", f"{key}=made-up-new")
+    ok(f"{key} given: it is the new one, and the others, left empty, stay as they were", rc == 0 and after["platform/.env"][0].startswith(want), (rc, out))
+    ok("...the log names those that stayed, no value on a command line or on the screen",
+       f"kept from the earlier platform/.env: {' '.join(k for k in KEYS if k != key)}\n" in out
+       and "ARGV" in after["argv"][0] and "made-up" not in after["argv"][0] + out, (out, after["argv"]))
+    out, rc, after = run(WRITE_KEYS, {"old": OLD_KEYS.replace(f"{key}=made-up-old-{KEYS.index(key)}  # ours", f"{key}="), "platform/.env": EMPTY_KEYS})
+    ok("...its line emptied by hand: it stays away", rc == 0 and f"{key}=\n" in after["platform/.env"][0] and after["platform/.env"][0].count("made-up-old") == len(KEYS) - 1, (rc, out))
+    for label, typed, keep, old, said in (("given", "made-up-key-1", "no", OLD_KEYS, "given"), ("left empty, one is there", "", "no", OLD_KEYS, "kept as it is"),
+                                          ("left empty, none there", "", "no", EMPTY_KEYS, "not given"),
+                                          ("given, but platform/.env is kept", "made-up-key-1", "yes", OLD_KEYS, "NOT written (platform/.env is kept)")):
+        out, rc, _ = run(ENV_GET + fn("key_said") + f'KEEP_PF_ENV={keep}; {key}="$1"\nkey_said {key}\n', {"platform/.env": old}, typed)
+        ok(f"...the summary, {label}: {said}", rc == 0 and out.strip() == said and f"$(key_said {key})" in inst, (rc, out))
+out, rc, after = run(WRITE_KEYS, {"old": "", "platform/.env": EMPTY_KEYS})
+ok("a first installation, nothing given: all are empty, nothing kept", rc == 0 and after["platform/.env"][0].startswith(EMPTY_KEYS)
+   and "earlier platform/.env: nothing\n" in out, (rc, out))
+out, rc, _ = run(ENV_GET + fn("key_said") + "KEEP_PF_ENV=no\nkey_said NVD_API_KEY\n", {"other": ""})
+ok("...and the summary, no platform/.env yet: not given", rc == 0 and out.strip() == "not given", (rc, out))
+out, rc, _ = run(WRITE_KEYS.split("env_lists\nold_env=")[0] + 'WANT_DB=1\nenv_lists\nprintf "%s\\n" "${DB_PLAIN[@]}" "${DB_SECRET[@]}"\n', {"other": ""})
+ok("database/.env replaced (KEEP_DB_ENV=no): none of them is among what is written there", rc == 0 and "EMAIL_DAYS=" in out
+   and not any(f"{k}=" in out for k in KEYS), (rc, out))
+
+print("Location data: what is written, and the download")
+HAND = "NETWORK_LISTS=yes\nREGION_FILE=no\n"
+OURS = HAND + "LOCATION_DATA_SET_BY=installer\n"
+for label, answer, old, want in (("Yes", "yes", "", ["NETWORK_LISTS=yes", "REGION_FILE=yes", "LOCATION_DATA_SET_BY=installer"]),
+                                 ("No", "no", "", ["NETWORK_LISTS=no", "REGION_FILE=no", "LOCATION_DATA_SET_BY=installer"]),
+                                 ("not asked, nothing there: nothing is written", "", "", []),
+                                 ("not asked, a person's own lines there: they stay, unmarked", "", HAND, HAND.split()),
+                                 ("not asked, the installer's lines there: they stay, marked", "", OURS, OURS.split())):
+    out, rc, after = run(WRITE_KEYS, {"old": old, "platform/.env": EMPTY_KEYS + "#NETWORK_LISTS=no\n#REGION_FILE=no\n#LOCATION_DATA_SET_BY=installer\n"}, "LOCATION_DATA", answer)
+    lines = [ln for ln in after["platform/.env"][0].splitlines() if re.match("NETWORK_LISTS|REGION_FILE|LOCATION_DATA", ln)]
+    ok(label, rc == 0 and lines == want, (rc, lines, out))
+out, rc, _ = run(CARRY + 'env_back "$T/old" "$T/example" ' + (re.search(r"BACKUP_PUBLIC_KEY LG_SERVICE ([A-Z_ ]+)", inst) or ["", ""])[1] + "\n", {"old": OURS, "example": ""})
+ok("the summary does not say that they go back", rc == 0 and out.strip() == "", (rc, out))
+FETCH = cut(inst, r'(?ms)^  if \[\[ "\$LOCATION_DATA" = yes \]\] \|\| .*?^  fi$', "the location data's download")
+for label, answer, held, code, calls, said in (
+        ("Yes", "yes", "no", 0, 1, ""), ("no internet: a warning, and it goes on", "yes", "no", 1, 1, "Location data NOT downloaded"),
+        ("half of it: a warning, and it goes on", "yes", "no", 3, 1, "Location data only partly downloaded"),
+        ("an earlier answer, on", "", "yes", 0, 1, ""), ("an earlier answer, off: the program says so, no warning", "", "yes", 2, 1, ""),
+        ("No", "no", "no", 0, 0, ""), ("nobody agreed", "", "no", 0, 0, "")):
+    out, rc, after = run('chmod 700 "$PF_DIR/manage/fetch_offline_names.py"\nlog() { :; }\ngauge() { :; }\nbg_wait() { "$@"; }\nPF_WARN="earlier note"\n'
+                         + f"LOCATION_DATA={answer} LOCATION_HELD={held}\n" + FETCH + '\necho "WENT ON: $PF_WARN"\n',
+                         {"platform/manage/fetch_offline_names.py": f'#!/bin/sh\necho "$*" >> calls\nexit {code}\n', "platform/calls": ""})
+    ok(label, rc == 0 and after["platform/calls"][0] == "--only location --by installer\n" * calls and "WENT ON: earlier note" in out
+       and (said in out if said else out.strip() == "WENT ON: earlier note"), (rc, out, after["platform/calls"]))
+at = [inst.find(x) for x in ('run "start service" sudo systemctl restart "$SERVICE_NAME"', FETCH[:60], "\n# ---- checks\n")]
+ok("it comes after the service's start, so nobody waits for it, and before the checks", 0 < at[0] < at[1] < at[2], at)
 
 print("platform/.env kept, and a certificate for a domain")
 # security.py's own three names, with a made-up computer: the installer asks these, so they must be there
@@ -388,14 +450,17 @@ for label, then, keep in (
         ok(f"a CA's certificate, {label}: a self-signed one is made, the summary says replaced and where the copy is, and it is there", rc == 0 and "NOTED" in out
            and "ALL READ" in out and said.startswith("no SAY replaced: ") and "platform/data/tls/previous-" in said and "BY ITSELF" in out and "COPY THERE" in out, (rc, out))
 # the note goes with the certificate it is about: asked with install_cert.py status and with the bell's own function
-NOTE = ('ask() { python3 -I -X pycache_prefix=/dev/null/looking-glass-no-pycache -c \'import json, sys, types\n'
+# (the bell with the platform's own Python, as the service runs it; the installing one with this computer's, as install.sh and manage/ do)
+NOTE = (f'ask() {{ {shlex.quote(REAL_PY)} -I -X pycache_prefix=/dev/null/looking-glass-no-pycache -c \'import json, sys, types\n'
         'sys.path[:0] = [sys.argv[2] + "/..", sys.argv[2]]\nimport install_cert, system_alerts\n'
         'bell = types.SimpleNamespace(data=sys.argv[1] + "/data", base_dir=sys.argv[1])\n'
         'print(sys.argv[3], json.dumps([install_cert.status(sys.argv[1]), system_alerts.Alerts._certificate(bell)]))\' "$PF_DIR" "$DEPLOY" "$1"; }\n'
         'cp "$DEPLOY/install_cert.py" "$PF_DIR/deploy/"; cp meta.json "$T/note.json"; ask BEFORE\n')
 GONE = ('ask AFTER\ncmp -s "$T/note.json" "$PF_DIR"/data/tls/previous-*/meta.json && echo "NOTE THERE"\n'
         'if tls_bought "$PF_DIR/data/tls/cert.pem"; then echo BOUGHT; else echo "NOT BOUGHT"; fi\n')
-out, rc, _ = run(TLS + BOUGHT + NOTE + PLAN + END + GONE, MAKE, os.path.join(ROOT, "net_drift.py"), os.path.join(ROOT, "deploy"))
+out, rc, _ = run(TLS + 'cp "$2"/../*.py "$PF_DIR/"\n' + BOUGHT + 'grep -q \'"tls_certificate_installed"\' "$PF_DIR/data/audit.log" && echo RECORDED\n' + NOTE + PLAN + END + GONE,
+                 MAKE, os.path.join(ROOT, "net_drift.py"), os.path.join(ROOT, "deploy"))
+ok("…installed with python3, as install.sh starts it, it is in the audit log", "RECORDED" in out and "could not record" not in out, (rc, out))
 was, now = ([json.loads(x) for x in re.findall(rf"(?m)^{w} (\[.*\])$", out)] for w in ("BEFORE", "AFTER"))
 ok("…then neither install_cert.py's status nor the bell names the old certificate's domain, its note lies beside the copy, and the new one is not taken for a bought one",
    rc == 0 and len(was) == len(now) == 1 and all(x and x["domain"] == NAME and x["kind"] == "bought" for x in was[0])
@@ -422,6 +487,15 @@ for label, active, code, stop in (("deploy.sh says it cannot run", 0, 0, True), 
 ok("install.sh asks it with every answer that puts MongoDB on this computer, before its other questions and before the summary",
    "\nmongo_local_questions() {\n  mongo_avx\n" in inst and inst.count("\n  mongo_local_questions\n") == 2
    and inst.rfind("\n  mongo_local_questions\n") < inst.find('\nS="Install:'))
+
+print("Malware name lists: No, asked again")
+# the weekly line is shared with the network lists, a setting of their own. FAILS on the old code: that line was gone afterwards
+SKIPPED = cut(inst, r'(?ms)^  if \[\[ "\$\{OFFLINE_NAMES:-yes\}" = no \]\]; then\n.*?(?=^  else$)', "the malware name lists left out") + "  fi\n"
+for label, code in (("the network lists are on", 0), ("they are off: the program refuses, and the installation goes on", 2)):
+    out, rc, after = run('chmod 700 "$PF_DIR/manage/fetch_offline_names.py"\nlog() { :; }\nOFFLINE_NAMES=no\n' + SKIPPED + "echo WENT ON\n",
+                         {"platform/manage/fetch_offline_names.py": f'#!/bin/sh\necho "$*" >> calls\ncase "$*" in *--only*) exit {code};; esac\n', "platform/calls": ""})
+    ok(f"{label}: the names' weekly refresh is taken out, then the network lists' and the region file's own are written", rc == 0 and "WENT ON" in out
+       and after["platform/calls"][0] == "--unschedule\n--only networks --schedule\n--only regions --schedule\n", (rc, out, after["platform/calls"]))
 
 print("The service's name")
 UNIT = "[Service]\nWorkingDirectory=%s\nExecStart=/x/.venv/bin/gunicorn --bind 127.0.0.1:5007 app:app\n"

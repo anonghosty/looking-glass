@@ -239,6 +239,7 @@ def api_insight_drill():
     day = _A.store.get(rn)
     key = _view_key("drill", day, demo, kind, value, metric)
     out = dict(_VIEW.get(key, lambda: _drill_core(day, kind, value, metric, demo, beacons=key[4])))
+    out["awaited"] = _A.schedule.awaited(day.start)
     rows = out.get("rows", [])
     if _A.request.args.get("all") == "1":                                                 # CSV export
         return _A.jsonify(out)
@@ -363,11 +364,12 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
         rows = [r for r in (host_row(ip) for ip in hosts) if r["interval"]]
         rows.sort(key=lambda r: (r["rhythm"] != "Regular", -r["events"]))
         reg = sum(1 for r in rows if r["rhythm"] == "Regular")
+        here = " in these events" if n < len(sofar) else ""       # a selection can leave out the rest of a host's events
         out.update(title="Repeat behaviour of hosts", row_kind="src_ip",
-                   intro=f"{count(len(rows), 'host')} {'was' if len(rows) == 1 else 'were'} seen at three or more different times. {reg:,} repeat at a regular rhythm, "
+                   intro=f"{count(len(rows), 'host')} {'was' if len(rows) == 1 else 'were'} seen at three or more different times{here}. {reg:,} repeat at a regular rhythm, "
                          "which points to automated beaconing or scripted attacks; they are listed first.",
                    columns=cols("ip", "interval", "rhythm", "events", "infections", "followup", "city", "network", "first", "last"),
-                   rows=rows, empty="No host has been seen often enough (three times or more) to measure a rhythm yet.")
+                   rows=rows, empty=f"No host has been seen often enough{here} (three times or more) to measure a rhythm yet.")
     elif metric in ("events", "reports"):
         if metric == "events":
             g = {}

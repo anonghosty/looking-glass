@@ -75,7 +75,7 @@ def code_lines(src):
 
 
 Q, PS, SA, TM = page("quarterly.js"), page("pipeline-settings.js"), page("sender-audit.js"), page("task-monitor.js")
-MG, SV, RV, PDF = page("management.js"), page("services.js"), page("review.js"), page("pdf.js")
+MG, SV, RV, PDF, GW = (page(n) for n in ("management.js", "services.js", "review.js", "pdf.js", "glossary-window.js"))
 PP, UN, TOUR = page("people-pick.js"), page("unusual.js"), page("tour.js")
 
 print("11-1 no sign-in name on the admin and auditor pages")
@@ -114,7 +114,7 @@ ok("regionMap numbers its own drawing and stops after the shapes arrive when a n
    "const mine = String((state.drawN = (state.drawN || 0) + 1)); svg.dataset.draw = mine;" in rm
    and "if (svg.dataset.draw !== mine) return;" in rm and "String(state.drawN))" not in rm, rm[:200])
 ok("...and the check comes after the only wait (the shapes) and before anything is drawn",
-   0 < rm.find("await state.shapesP") < rm.find("if (svg.dataset.draw !== mine) return;") < rm.find("svg.append("))
+   0 < rm.find("await state.shapesP") < rm.find("if (svg.dataset.draw !== mine) return;") < rm.find("LGRegionMap.draw("))
 
 print("11-3 management.js: the baseline's background refresh keeps the focus")
 ld = body(MG, "async function load(big, quiet = false)")
@@ -188,9 +188,9 @@ print("11-12 services.js: no flag from flagcdn.com")
 ok("services.js loads no flag from flagcdn.com (/static/img/flags)", "flagcdn" not in SV and "/static/img/flags" in SV)
 
 print("11-13 links only to http(s)")
-ok("services.js: the report-page links only when httpUrl(…) (the Shadowserver report page, the definitions)",
-   "function httpUrl(u)" in SV and "if (httpUrl(d.url))" in SV and "if (httpUrl(it.url))" in SV
-   and "if (d.url) { const a" not in SV and "if (it.url) { const a" not in SV)
+ok("services.js and the glossary's window: the report-page links only when httpUrl(…) (the Shadowserver report page, the definitions)",
+   "function httpUrl(u)" in SV and "if (httpUrl(d.url))" in SV and 'if (httpUrl(it.url) && it.url.startsWith("https://www.shadowserver.org/"))' in GW
+   and "if (d.url) { const a" not in SV and "if (it.url) { const a" not in GW)
 ok("unusual.js: a pattern's links only to this site or http(s); anything else is plain text",
    "new URL(l.href, location.origin)" in UN and '["http:", "https:"].includes(to.protocol)' in UN)
 

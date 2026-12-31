@@ -25,7 +25,7 @@
       ["#introStats", "Yesterday in figures", "The headline figures of yesterday's reports."],
       ["#introTimeline", "Yesterday at a glance", "Events per hour of the report day; the bar under it splits them by attack type."],
       ["#introReports", "Reports monitored", "The network-communications reports Looking Glass replays, and the services reports."],
-      [".intro-tabs", "Overview and Glossary", "Switch to the Glossary: every report, figure and term of both platforms, with a search box."],
+      [".intro-tabs", "Overview and Glossary", "Switch to the Glossary: every report, figure and term of both platforms, with a search box. The book in the header opens it on every page."],
       ["#btnExplore", "Open the map", "The replay of yesterday's infected devices and attacks, one day late, on the map: its own page, Network communications."],
       [".ov-yours", "Your pages", "The pages your role opens. Click one to go there."],
     ],
@@ -106,12 +106,16 @@
       ["#itMain .it-group .it-card", "A report", "What it means, today's count and the trend. Open the records to see them."],
       ["#itMain .it-nr", "Not received", "Reports that did not reach Looking Glass in the last 8 days, and why."],
     ],
+    "/incident": [
+      ["#incValue", "Evidential value", "Whether a second computer keeps a copy of the audit log. The button tells what these records cannot show: a server that was taken over can hold false ones."],
+      ["#incStart", "Starting point", "An address, an account code, a time or an attack story of LG Activity. Seven questions are answered from there. Nothing is locked, sent or changed."],
+      ["#incAnswers", "Seven answers", "Seen here, Nothing seen or Cannot be known. Select one: its entries, what settles it and the action required stand below, then a timeline of the case."],
+    ],
     "/audit": [
       [".au-period", "Period", "7, 30 or 90 days, 12 months or chosen dates (UTC); every tab uses it."],
       ["#logOdd", "Suspicious", "On the Authentication tab: only what may need a look, each with its reasons. A right password whose sign-in has no recorded finish, many wrong tries on one account, or tries with names that do not exist. It only shows: nobody is blocked."],
-      [".au-tabs", "Tabs", "The overview, the audit log by kind (Data access also says who was shown unusually many hosts), access review, who is signed in, the sender check, sign-up conflicts, visitors, data sent out, integrity and evidence, Trace a leak."],
+      [".au-tabs", "Tabs", "The overview, the audit log by kind (Data access also says who was shown unusually many hosts), access review, who is signed in, the sender check, sign-up conflicts, data sent out, integrity and evidence, Trace a leak."],
       ["#pane-signups", "Sign-up conflicts", "Sign-ups that made no account because the name or e-mail address already had one, from the audit log over the keeping time (SIGNUP_CONFLICT_KEEP_DAYS, 90 days by default): per day, the most in one hour, and each one with the account whose name was used and what was typed (full name, e-mail address, sign-in name). What was typed is kept that long and then removed; backups made earlier still hold older entries until those backups are removed. Your view of this list is in the audit log."],
-      ["#pane-visitors", "Visitors", "Who asked for what from outside, from Caddy's own log, which addresses are worth a look, and what is remembered about them: who is on the list of locks and why. Administrators unlock on Admin, Locked sign-ins."],
       ["#pane-sender .sn-q-bar", "Not from Shadowserver", "E-mails not signed by Shadowserver are quarantined whatever the blocking setting and counted apart, with each sending domain; no report is taken from them. Quarantined e-mail (PDF or CSV) lists every quarantined e-mail of the period with its attachments' SHA-256 and a weak algorithm where it applies; each download is recorded."],
       ["#pane-sent", "Data sent out", "What went to the CSIRT's own OpenCTI and MISP in the period: each target as set up, then every send, retry, revocation and failure. Never raw rows, findings, notes, names or keys."],
       ["#ovBody", "Overview", "The figures and the control checks, mapped to NIST and CIS."],
@@ -119,12 +123,35 @@
     ],
     "/admin": [
       ["#peaceCard", "Peace of mind", "Closes the day-to-day pages and the findings notifications for your own account; recorded."],
-      [".adm-tabs", "Tabs", "Users, roles and permissions, locked sign-ins and sign-up conflicts."],
+      [".adm-tabs", "Tabs", "Users, roles and permissions, and sign-up conflicts."],
       ["#usersFilter", "Show by status", "All, Active, Pending approval or Disabled, with how many of each."],
       ["#usersTable", "Users", "The accounts and their roles; approve people who signed up; Disable stops an account signing in (its data stays), Enable gives back the status it had; Reset passkeys when someone lost their devices."],
       ["#invBox", "Add a person", "A one-time sign-up link with a role, for a limited time."],
-      ["#decoys", "Decoy names", "On the Locked sign-ins tab: sign-in names that belong to nobody. One try at such a name is a sign of an attack and rings your bell. Every change asks you to confirm it."],
       ["[data-tab=\"signup-conflicts\"]", "Sign-up conflicts", "Its own tab, with the count of the last 7 days on it. Sign-ups of the last 7 days that used a sign-in name or e-mail address that already has an account: the time, what was typed, why no account was made and the state of the account it matched. If one is a real person, give them a sign-up link."],
+    ],
+    "/activity": [
+      ["#tabs", "Four views", "Activity: who did what to this Looking Glass. Access locks: who is locked out and why. Abuse protection: how too many requests are slowed down. External sources: what other services know about a host."],
+      ["#lgxPeriod", "Period", "Every figure, list and map on the page follows it."],
+      ["#lgxBar", "Filters", "Network, client, kind of event and more. Every part of the page follows the same choice; pressing a figure, a country or a host narrows it too."],
+      ["#pNumbers", "Key metrics", "The figures of your choice. Press one to see what stands behind it."],
+      ["#pNames", "Classification", "How each host behaved, in one name. Press a name to filter the page; a host's window shows the signs behind it."],
+      ["#pStory", "Attack stories", "Events that likely belong together, the most serious first. Each is a case: an administrator assigns it to themselves and closes it with a resolution and a note. It opens again by itself when the activity recurs."],
+      ["#pMap", "Origin of hostile activity", "Where the hosts are, as an estimate from the location data on this server. A city is often wrong."],
+      ["#pHosts", "Source hosts", "Press a host for its profile: what it asked for, and what it looks like. An administrator reports it to its country's CSIRT from there. The owner may be a victim."],
+      ["#pLog", "Event log", "Each request and sign-in of your choice, the newest first. Exports are in the audit log."],
+      ["#locksTable", "Locked sign-ins", "What is locked, why and until when. Unlock asks you to confirm it's you."],
+      ["#visLocks", "Locked visitors", "Who behaved like a scanner and is on the list of locks. Search it by address, network range or reason. An administrator unlocks one or several here, and keeps the exceptions that may scan. It also says whether the door on the server keeps them out."],
+      ["#decoys", "Decoy names", "Sign-in names that belong to nobody. One try at such a name is a sign of an attack and rings your bell. Every change asks you to confirm it."],
+      ["#visTable", "Visitors", "Who asked for what from outside, from Caddy's own log, and which addresses are worth a look. Below it, what is remembered about them."],
+      ["#pAbuse", "Abuse protection", "Too many requests are slowed down first, for everybody. An administrator can switch on the automatic lock and the bell's alerts of attack stories."],
+      ["#pSources", "External sources", "Each is off until an administrator enables it. The question before a query says what it discloses."],
+    ],
+    // an activity report, for the analyst, management and the advisor: each has a page of its own
+    "/activity/report": [
+      ["#rpMain .rv-hero, #rpMain .av-hero", "The activity report", "Hosts seen attacking this Looking Glass, under one code. Each receiver gets a report of its own, with its own hosts only."],
+      ["#rpMain .av-tech", "Techniques", "What the events look like. Looking Glass suggests, the analyst confirms or removes; only what is confirmed stands in the reports."],
+      ["#rpMain .rv-decide", "The decision", "Which receivers get a report, with its TLP, and which advisor writes it; or reject it with the reason."],
+      ["#rpMain .av-ta", "Your words", "What you write for the next person or for the receiver."],
     ],
     "/unusual": [
       ["#ptToday", "Unusual on the latest report day", "Each network and report, or two reports together, well above its own normal: in words, with its chart. Show the devices, open it on the map, then Confirm or Dismiss."],
@@ -141,11 +168,13 @@
       ["#pkAdd", "Add a passkey", "Name it (for example \"Office laptop\"), then follow your browser: it asks your device to create the passkey. Looking Glass asks you to confirm it's you first."],
     ],
     "/settings": [
-      [".st-tabs", "Tabs", "General, Workers (the report pipeline), Configuration, Connectors, the Task monitor and Quarterly. The Task monitor also shows whether Caddy is in front of Looking Glass, and the command when it is not."],
+      [".st-tabs", "Tabs", "General, Workers (the report pipeline), Configuration, Connectors, Keys, the Task monitor and Quarterly. The Task monitor also shows whether Caddy is in front of Looking Glass, and the command when it is not."],
       ["[data-st-tab=\"connectors\"]", "Connectors", "Send Looking Glass's own analysis to your CSIRT's OpenCTI or MISP. Add a target follows the platform's own setup steps, then Test: a target is saved only after its test passed, and saved off. Tick what it receives, then turn it on. Every change asks you to confirm it."],
+      ["[data-st-tab=\"keys\"]", "Keys", "The keys of the outside sources: Mapbox, Malpedia, NVD, GreyNoise, AbuseIPDB and MaxMind. Each is tested with its source and saved only when accepted. A key in the settings file (.env) wins."],
       ["[data-st-tab=\"update\"]", "Update", "Check for an update looks for a newer release. Update backs up, checks the maintainer's signature, installs with its libraries, restarts and checks that Looking Glass is up. If a step fails, the release you have now is kept or put back, or the result says what to do. Verify against the signed release compares every code file with the signed release and changes nothing. It asks you to confirm it's you every time."],
       ["[data-st-tab=\"quarterly\"]", "Quarterly and the purge", "The quarterly purge is off until you turn it on here, at the top: it shows what it would delete and when, and asks for your password; turn it off the same way. Below: where the quarter stands, Make it again, and every quarter with its purge figures (CSV) and accuracy checks. The management and advisor reports are downloaded by those roles only, on their portals."],
       ["#not-loaded", "Reports not loaded", "On the Workers tab: every report file the pipeline keeps but does not load, such as your country's domain (TLD) reports, which a later update loads, and CSV files without a report file name. Every file name in full; Download the list (CSV) is recorded."],
+      ["#cardLocation", "Location data", "Lists on this server that give the network, country and region of an attacking host in LG Activity, always as an estimate. Enabling downloads them and agrees to their terms; no look-up leaves the server."],
       ["#cardCountry", "Country", "The country and time zone; region names in the reports are matched to the map here."],
       ["#opsRow", "Start of work", "When your team starts work, in the time zone above. Yesterday's reports are then ready an hour before, for every role at once: the map replay, the Executive portal, the analysts and the researchers' patterns. The day changes once every report you usually get is in and the pattern pages are built from them (fewer records than usual is news, not a reason to wait); if reports are late, Wait keeps the previous day at most until work starts, Switch on time changes day at once, and both say what is missing. The line below it shows when the next day is ready and whether the server's clock is right. Off (the first hour): each day starts when its reports arrive."],
       ["#cardScope", "Constituency", "The whole country, or only chosen networks and address ranges, with a live count: networks, address blocks, other ranges. Every part of Looking Glass follows it."],
@@ -162,7 +191,7 @@
       ["#cardPwPolicy", "Password policy", "Password expiry, and making every account change its password."],
       ["#cardCode", "Code check", "Once a day the installed code files are compared with the fingerprints their release shipped. A changed or added file is listed here and in your bell: keep it if it is yours, or mark it as not yours and run the command shown, which moves it to a quarantine folder on the server; both ask for your password. The command at the bottom checks the whole installation against the signed release."],
       ["#cardUnits", "Service files", "Administrators: the systemd units on this server against this release's, which are out of date, what changed, and the one command that updates them."],
-      ["details.nav-menu-settings", "The Settings menu", "The gear in the header holds the administration pages together: Settings, Security, Admin and the Audit portal, each for the roles that may open it."],
+      ["details.nav-menu-settings", "The Settings menu", "The gear in the header holds the administration pages together: Settings, Security, Admin, LG Activity and the Audit portal, each for the roles that may open it."],
     ],
     "/review/": [
       ["#rvMain .rv-hero", "The request", "The finding, its state, the report day, the organisation and the channel."],
@@ -202,6 +231,7 @@
     if (p === "/network-communications") return "/";
     if (p === "/") return "/overview";
     if (p === "/publicly-accessible-services") return "/services";
+    if (/^\/(combinations|review|advisory)\/activity\/./.test(p)) return "/activity/report";
     if (/^\/(advisory|review|intel)\/./.test(p)) return p.replace(/^(\/[a-z]+\/).*$/, "$1");
     return p;
   };
@@ -238,6 +268,8 @@
       const n = [...document.querySelectorAll(sel)].find((m) => vis(m) && !underDialog(m));
       if (n) out.push({ n, sel, title, text });
     }
+    const back = document.querySelector("#pageBack button");
+    if (back && shown(back)) out.push({ n: back, title: "Back", text: "To the page you were on before, as you left it: its tab, its filters and the same place." });
     // the header buttons, each from its own description: only those the person can see and reach now (r90)
     const heads = [...document.querySelectorAll(".hud-right .nav-ic, .hud-right .demo-btn, .hud-right .lg-bell, .intro-gear-row .lg-bell, .intro-gear-row .account-btn, .mg-top-actions a, .mg-top-actions button")]
       .filter((n) => shown(n) && !n.classList.contains("lg-tour-btn"));
@@ -344,6 +376,9 @@
     if (intro) new MutationObserver(placeButton).observe(intro, { attributes: true, attributeFilter: ["hidden", "class", "style"] });
   }
 
+  // what a screen reader hears of the offer: there from the start, empty, so that its text is read when it comes
+  const said = el("p", "st-sr"); said.id = "lgTourSaid"; said.setAttribute("role", "status");
+
   // the first visit: the offer (once per page; "Don't show again" for every page)
   function offer() {
     if (store.get("never") === "1" || store.get("seen:" + pageKey()) === "1" || !steps().length) return;
@@ -353,23 +388,29 @@
     const a = el("div", "lg-tour-acts"), yes = el("button", "lg-tour-next", "Take the tour"), no = el("button", "lg-tour-skip", "Skip"), never = el("button", "lg-tour-never", "Don't show again");
     for (const b of [yes, no, never]) b.type = "button";
     a.append(never, no, yes); box.append(t, x, a); document.body.append(box);
-    yes.addEventListener("click", () => { box.remove(); start(); });
-    no.addEventListener("click", () => { box.remove(); store.set("seen:" + pageKey(), "1"); });
-    never.addEventListener("click", () => { box.remove(); store.set("never", "1"); });
-    yes.focus({ preventScroll: true });
+    const gone = () => { box.remove(); said.textContent = ""; };
+    yes.addEventListener("click", () => { gone(); start(); });
+    no.addEventListener("click", () => { gone(); store.set("seen:" + pageKey(), "1"); });
+    never.addEventListener("click", () => { gone(); store.set("never", "1"); });
+    // nobody asked for this box: it takes the keyboard only while nothing on the page has it (a window just closed gave it
+    // back to its button, or somebody is typing); without the keyboard it is told to a screen reader, once
+    if (document.activeElement === document.body) yes.focus({ preventScroll: true });
+    else said.textContent = "New here? A short tour of this page is offered at the end of the page. The Tutorial button in the header starts it any time.";
   }
 
   window.LGTour = { start, end, steps, offer, STEPS, pageKey };
-  // the offer after the page's own loading (its logo gone: LGLoader), so it never covers a page still being drawn
-  const settled = () => !document.querySelector("#lgTransition.on, .st-loading:not([hidden])");
+  // the offer after the page's own loading (its logo gone: LGLoader), so it never covers a page still being drawn. A loading
+  // line nobody sees does not count: Settings has one in each tab not opened yet
+  const settled = () => !document.querySelector("#lgTransition.on") && ![...document.querySelectorAll(".st-loading")].some(vis);
   const go = async () => {
-    addButton();
+    addButton(); document.body.append(said);
     try {
       const r = await fetch("/api/tour", { credentials: "same-origin", cache: "no-store" });
       if (r.ok) { const d = await r.json(); server.pages = d.pages || []; server.never = !!d.never; }
     } catch { /* no server memory: this browser's */ }
     let waited = 0;
-    const tick = () => { if (settled() || waited > 15000) offer(); else { waited += 500; setTimeout(tick, 500); } };
+    // an open window is waited for, however long: under it no part of the page counts as shown, so the tour would have no step to offer
+    const tick = () => { if (!window.LGDialogs.open().length && (settled() || waited > 15000)) offer(); else { waited += 500; setTimeout(tick, 500); } };
     setTimeout(tick, 1200);
   };
   if (document.readyState === "complete") window.LGLoader.later(go()); else addEventListener("load", go, { once: true });

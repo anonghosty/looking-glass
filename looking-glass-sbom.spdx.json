@@ -2,7 +2,7 @@
   "SPDXID": "SPDXRef-DOCUMENT",
   "creationInfo": {
     "comment": "Made from the lock files only (tools/make_sbom.py): the date is the release's, the same lock files always give the same file.",
-    "created": "2026-12-28T00:00:00Z",
+    "created": "2026-12-30T00:00:00Z",
     "creators": [
       "Tool: looking-glass-make_sbom"
     ]
@@ -11,8 +11,8 @@
   "documentDescribes": [
     "SPDXRef-Package-looking-glass"
   ],
-  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.28-237b09baae169357",
-  "name": "looking-glass 2026.12.28",
+  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.30-2a0ee4acee4a0b22",
+  "name": "looking-glass 2026.12.30",
   "packages": [
     {
       "SPDXID": "SPDXRef-Action-actions-checkout-3d3c42e5aac5",
@@ -85,7 +85,7 @@
       "name": "looking-glass-docs-site",
       "primaryPackagePurpose": "OTHER",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.28"
+      "versionInfo": "2026.12.30"
     },
     {
       "SPDXID": "SPDXRef-Component-pipeline",
@@ -98,7 +98,7 @@
       "name": "looking-glass-pipeline",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.28"
+      "versionInfo": "2026.12.30"
     },
     {
       "SPDXID": "SPDXRef-Component-platform",
@@ -111,7 +111,7 @@
       "name": "looking-glass-platform",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.28"
+      "versionInfo": "2026.12.30"
     },
     {
       "SPDXID": "SPDXRef-File-platform-Geist-Mono-1.9.2",
@@ -2820,7 +2820,7 @@
       "name": "looking-glass",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.28"
+      "versionInfo": "2026.12.30"
     },
     {
       "SPDXID": "SPDXRef-Package-pipeline-certifi-2026.10.23",

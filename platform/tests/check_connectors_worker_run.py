@@ -16,11 +16,16 @@ back switched on, and the rest of the run was sent to it. Now:
   the pause earned by the old setup does not land on the new one
 - changed while an earlier target ran: not even probed
 - deleted before a purged day's revocation: nothing revoked through it, and the purged days are looked at again
+- a day missing in the database is taken back only when the purge's own record covers it: not for an empty database, nor for
+  another one; said once
+- a damaged state: kept beside, every target pauses, nothing is sent again by itself; none yet: a new installation
 - nothing changed: every day is sent, and the target gets its last run
+- CONNECTOR_BACKFILL_DAYS counts as .env has it, read when the run starts
 Run: .venv/bin/python -B tests/check_connectors_worker_run.py"""
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -118,6 +123,9 @@ C.key_of = lambda vault, tid, environ=None: ("a-made-up-key", "stored")
 C.probe = fake_probe
 W.report_collections = lambda db: []
 W.day_signature = lambda db, cols, day: SIGS.get(day, "sig-" + day)
+REAL_HOLDS = W.holds_days
+HOLDS = [True]     # does the database hold any report day at all
+W.holds_days = lambda db, cols: HOLDS[0]
 W.devices_of = fake_devices
 W.misp_send = fake_send
 import connector_net  # noqa: E402
@@ -128,6 +136,18 @@ TID = "t1"
 TARGET = {"name": "Lab MISP", "kind": "misp", "address": "https://misp.example.org", "tlp": "amber", "on": True,
           "scope": {"networks": {"64514": "whole"}}, "turned_on": int(NOW.timestamp()) - 30 * 86400}
 TMPS = []
+
+
+def purge_record(base, cutoff, outcome="done"):
+    """What quarterly.py keeps of a purge: the rows dated before the cutoff went."""
+    d = os.path.join(base, "data", "quarterly", "2026Q3")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "purge_result.json"), "w", encoding="utf-8") as f:
+        json.dump({"outcome": outcome, "cutoff": cutoff}, f)
+
+
+def deleted_there():
+    return [u for _m, u in NET if "/events/delete/" in u]
 
 
 def fresh(state=None, first=None):
@@ -173,8 +193,19 @@ try:
     print("== nothing changed during the run")
     b = fresh()
     t = run(b)
-    ok("every day of the back-fill is sent", len(SENT) == W.DAYS, SENT)
+    ok("every day of the back-fill is sent", len(SENT) == 5, SENT)
     ok("…the target gets its last run, ok", t and t.get("last", {}).get("ok") is True and t.get("on") is True, t)
+
+    print("== the back-fill's days in .env only")
+    b = fresh()
+    with open(os.path.join(b, ".env"), "w", encoding="utf-8") as f:
+        f.write("CONNECTOR_BACKFILL_DAYS=3\n")
+    given = os.environ.pop("CONNECTOR_BACKFILL_DAYS")
+    try:
+        run(b)
+    finally:
+        os.environ["CONNECTOR_BACKFILL_DAYS"] = given
+    ok("as many days are sent as .env says", len(SENT) == 3, SENT)
 
     print("== deleted during the run")
     b = fresh()
@@ -252,6 +283,7 @@ try:
     purged = "2026-10-01"
     b = fresh({TID: {"days": {purged: {"sig": "x", "objects": {"event": "u-purged"}}}, "fails": 0}})
     SIGS[purged] = {}
+    purge_record(b, "2026-10-15")
     PROBE["first"] = lambda tg, tid: (tg.save(tid, None), True)[1]       # deleted right after its checks passed
     t = run(b)
     ok("nothing is revoked through a deleted target", not [u for m, u in NET if "/events/delete/" in u], NET)
@@ -299,9 +331,91 @@ try:
     print("== a purged day's revocation, nothing changed")
     b = fresh({TID: {"days": {purged: {"sig": "x", "objects": {"event": "u-purged"}}}, "fails": 0}})
     SIGS[purged] = {}
+    purge_record(b, "2026-10-15")
     t = run(b)
     ok("the purged day is revoked (its event deleted on the platform)", any(u.endswith("/events/delete/u-purged") for m, u in NET), NET)
     ok("…and marked as checked", state_of(b).get(TID, {}).get("old_checked") == NOW.date().isoformat(), state_of(b).get(TID))
+
+    print("== a day missing in the database, and no purge removed it")
+    inside = "2026-12-07"                                                # one within the back-fill, one older
+    for what, holds, cutoff, outcome in (("an empty database, though a purge is on record", False, "2026-12-09", "done"), ("another database: other days, no record", True, "", ""),
+                                         ("the purge on record ended before these days", True, "2026-10-01", "done"), ("a purge that is not done", True, "2026-12-09", "failed"),
+                                         ("a record that is no date", True, "9999", "done")):
+        b = fresh({TID: {"days": {d: {"sig": "x", "objects": {"event": f"u-{d}"}} for d in (purged, inside)}, "fails": 2}})
+        SIGS.update({d: {} for d in (purged, inside)})
+        HOLDS[0] = holds
+        if outcome:
+            purge_record(b, cutoff, outcome)
+        t = run(b)
+        run(b)
+        days = state_of(b)[TID]["days"]
+        ok(f"{what}: nothing is taken back, what was sent is not forgotten", deleted_there() == [] and all(days.get(d, {}).get("objects") == {"event": f"u-{d}"} for d in (purged, inside)), (NET, days))
+        ok("…said once for each day in two runs, and no failure", sorted(e["day"] for e in logged(b, "kept")) == [purged, inside] and t and t["last"]["ok"] is True and not t.get("paused"), (logged(b, "kept"), t))
+        HOLDS[0] = True
+    SIGS.pop(inside)
+    run(b)
+    ok("…it is back: sent as any other day, no longer marked", "missing" not in state_of(b)[TID]["days"][inside], state_of(b)[TID]["days"][inside])
+    b = fresh({TID: {"days": {d: {"sig": "x", "objects": {"event": f"u-{d}"}} for d in (purged, inside)}, "fails": 0}})
+    SIGS.update({d: {} for d in (purged, inside)})
+    purge_record(b, "2026-10-02")
+    run(b)
+    ok("one day really purged, one only missing: exactly the purged one is taken back", [u.rsplit("/", 1)[-1] for u in deleted_there()] == [f"u-{purged}"] and inside in state_of(b)[TID]["days"], NET)
+    b = fresh({TID: {"days": {purged: {"sig": "x", "objects": {"event": "u-purged"}}}, "fails": 0}})
+    SIGS[purged] = {}
+    beside = os.path.join(b, "database", "shared")
+    os.makedirs(beside)
+    with open(os.path.join(beside, "quarterly_purge_status.json"), "w", encoding="utf-8") as f:
+        json.dump({"purged_before": "2026-10-15"}, f)
+    given = os.environ.get("PIPELINE_DIR")
+    os.environ["PIPELINE_DIR"] = os.path.dirname(beside)
+    try:
+        run(b)
+    finally:
+        os.environ.pop("PIPELINE_DIR")
+        if given is not None:
+            os.environ["PIPELINE_DIR"] = given
+    ok("the pipeline's own record counts too", len(deleted_there()) == 1, NET)
+
+    class Named:
+        """A collection that has these file names."""
+
+        def __init__(self, *names):
+            self.names = names
+
+        def find_one(self, q, _fields=None):
+            return next(({"_id": n} for n in self.names if re.match(q["filename"]["$regex"], n)), None)
+    dbs = {"none": Named(), "other": Named("notes.txt"), "days": Named("2026-12-07-scan_http.csv")}
+    ok("a database holds report days: only when a file of a day is in it", [REAL_HOLDS(dbs, c) for c in ([], ["none"], ["none", "other"], ["none", "days"])] == [False, False, False, True])
+
+    print("== the state is damaged")
+    for text in ('{"t1": {"days": {"2026-12-', "", "[]", '{"t1": {"fails": 0}}', '{"t1": 1}'):
+        b = fresh(first=dict(json.loads(json.dumps(TARGET)), name="Other MISP", address="https://other.example.org"))
+        path = os.path.join(b, "data", "connectors_state.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        t = run(b)
+        with open(path + ".damaged", encoding="utf-8") as f:
+            kept = f.read()
+        ok(f"damaged ({text[:30] or 'empty'}): nothing sent, not even asked, the file kept beside as it was", SENT == [] and PROBED == [] and kept == text and not os.path.exists(path), SENT)
+        ok("…both targets pause and say why, in the log too", all("connectors_state.json is damaged" in str(x.get("paused")) for x in TARGETS.all().values()) and len(logged(b, "paused")) == 2, TARGETS.all())
+        run(b)
+        ok("…the next run sends nothing either", SENT == [] and not os.path.exists(path), SENT)
+    TARGETS.update(TID, paused="")
+    run(b)
+    ok("turned on again by a person: sent anew", len(SENT) == 5, SENT)
+    b = fresh()
+    path = os.path.join(b, "data", "connectors_state.json")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("{")
+    C.Targets.update, real_update = (lambda *_a, **_k: None), C.Targets.update
+    try:
+        run(b)
+    finally:
+        C.Targets.update = real_update
+    ok("a target changed at that moment does not pause: the file stays, nothing is sent", SENT == [] and os.path.exists(path) and not os.path.exists(path + ".damaged"), SENT)
+    b = fresh()
+    run(b)
+    ok("no state yet, a new installation: every day is sent, nothing is set aside", len(SENT) == 5 and os.listdir(os.path.join(b, "data")).count("connectors_state.json.damaged") == 0, SENT)
 finally:
     for d in TMPS:
         if d.startswith(tempfile.gettempdir() + os.sep + "lg-conn-run-"):

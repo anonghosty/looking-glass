@@ -17,7 +17,9 @@
    and the pages say so; with one account every module is loaded, with no word said
 3. the rule over the whole platform: no module but pipeline_link.py names a file of the pipeline's folder
    (.mail_state.sqlite, pipeline_status.json, quarterly_purge_status.json, web_settings.json, .pipeline.lock) or
-   reads its held reports or .env itself; the daily code check takes the pipeline's code check from shared/
+   reads its held reports or .env itself; the daily code check takes the pipeline's code check from shared/. One named
+   exception, BACKUP_OPENS: what backup_pipeline.py opens itself, each with its reason; anything more there is found. The
+   mail record has one name in the pipeline, pipeline_link.py, deploy/service_unit.py and deploy/stale_files.py
 Run: .venv/bin/python tests/check_pipeline_shared_reads.py"""
 import ast
 import importlib.util
@@ -55,6 +57,43 @@ def load(name):
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
+
+
+# what opens a file by its path, and the mail record's name: called, handed on or renamed, each mention counts
+OPENING = {"open", "FileIO", "connect", "read_text", "read_bytes", "copyfile", "copy2", "run", "Popen", "check_output", "read_own", "keep_copy",
+           "MAIL_RECORD"}
+# The one exception: the pipeline's own archive holds its .env and key files, which pipeline_link never opens (the web service must
+# not see them). It runs by hand or in the daily backup's unit, which binds exactly these files, read-only (service_unit.py).
+BACKUP_OPENS = {
+    "<module>: pipeline_link.MAIL_RECORD": "the mail record's name in the archive; pipeline_link reads the record (mail_record)",
+    "read_own: os.open": "the .env and the key files in secrets/: this account's own, never through a link",
+    "pack: read_own": "the .env and the key files a setting names (service_unit.pipeline_backup_files)",
+    "pack: tarfile.open": "the archive, a stream",
+    "unpack: tarfile.open": "the archive, in memory",
+    "put: os.open": "a restore, by hand as the pipeline's account: writes the file it puts back",
+    "restore_one: read_own": "a restore: the .env or key file that is there, compared before it is replaced",
+    "restore_one: _deploy('env_backups').keep_copy": "a restore with --replace: a copy of the file it replaces, the mail record too"}
+
+
+def opens(text):
+    """["function: what"] for each mention of OPENING in a module, in order."""
+    out = []
+
+    def look(node, where):
+        for n in ast.iter_child_nodes(node):
+            here = n.name if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) else where
+            if (getattr(n, "attr", None) or getattr(n, "id", None)) in OPENING:
+                out.append(f"{here}: {ast.unparse(n)}")
+            if isinstance(n, ast.alias) and n.name.rpartition(".")[2] in OPENING:
+                out.append(f"{here}: import {n.name}")
+            look(n, here)
+    look(ast.parse(text), "<module>")
+    return out
+
+
+def record_names(text):
+    """Every name of the mail record, or of a file beside it, that a module writes itself."""
+    return {n.value for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Constant) and str(n.value).startswith(".mail_state")}
 
 
 if not os.path.isfile(os.path.join(DB_SRC, "shared_files.py")):
@@ -101,6 +140,8 @@ try:
     con.execute("INSERT INTO refetched VALUES (?, ?, ?)", (f"b-{TOKEN}.csv", 1, "2026-12-01"))
     con.execute("INSERT INTO api_files VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ("2026-12-01-scan_x-example-geo.csv", API_ID,
                 "2026-12-01", "scan_x", "csv", 123, "0" * 64, "2026-12-01T06:00:00"))
+    con.execute("CREATE TABLE mail_auth_past (month TEXT, result TEXT, action TEXT, count INTEGER)")
+    con.execute("INSERT INTO mail_auth_past VALUES ('2026-08', 'none', 'quarantined', 3)")
     con.commit()
     con.close()
     sys.path.insert(0, str(p))
@@ -164,6 +205,8 @@ try:
        sorted(r[1] for r in c.execute("PRAGMA table_info(api_files)")) == ["at", "bytes", "file"]
        and c.execute("SELECT at, file, bytes FROM api_files").fetchall() == [("2026-12-01T06:00:00", "2026-12-01-scan_x-example-geo.csv", 123)],
        [r[1] for r in c.execute("PRAGMA table_info(api_files)")])
+    ok("…the monthly number of removed quarantine records kept (sender_audit shows it)",
+       "mail_auth_past" in tables and c.execute("SELECT month, count FROM mail_auth_past").fetchall() == [("2026-08", 3)], sorted(tables))
     ok("…no free page left (VACUUM after the cut)", c.execute("PRAGMA freelist_count").fetchone() == (0,),
        c.execute("PRAGMA freelist_count").fetchone())
     raw = Path(db).read_bytes()
@@ -364,7 +407,10 @@ try:
     for f in sorted(os.listdir(PLAT)):
         if not f.endswith(".py") or f == "pipeline_link.py":
             continue
-        tree = ast.parse(open(os.path.join(PLAT, f), encoding="utf-8").read())
+        text = Path(PLAT, f).read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        if f != "backup_pipeline.py":
+            found += [f"{f}: {x}" for x in opens(text) if "MAIL_RECORD" in x]
         docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef))
                 and n.body and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
         for n in ast.walk(tree):
@@ -376,6 +422,23 @@ try:
             if isinstance(n, ast.Call) and ast.unparse(n.func) == "pipeline_link.read_env":
                 found.append(f"{f}: {ast.unparse(n)[:80]}")
     ok("no platform module reads a file of the pipeline's folder itself (only pipeline_link does)", not found, found)
+    backup = Path(PLAT, "backup_pipeline.py").read_text(encoding="utf-8")
+    ok("…but the pipeline's own backup, which opens exactly what BACKUP_OPENS names", sorted(opens(backup)) == sorted(BACKUP_OPENS),
+       sorted(set(opens(backup)) ^ set(BACKUP_OPENS)) or opens(backup))
+    by_name = "pipeline_link.mail_record(os.path.dirname(path)) if name == RECORD else read_own(path)"
+    for what, planted in (
+            ("the mail record opened", backup + "\n\ndef new(d):\n    with open(os.path.join(d, RECORD), 'rb') as f:\n        return f.read()\n"),
+            ("...as a database", backup + "\n\ndef new(d):\n    import sqlite3\n    return sqlite3.connect(os.path.join(d, RECORD))\n"),
+            ("...through a Path", backup + "\n\ndef new(d):\n    return (d / RECORD).read_bytes()\n"),
+            ("...in pack, beside the right way", backup.replace(by_name, f"open(path, 'rb').read() if name == RECORD else {by_name}")),
+            ("...in pack, as .env is read", backup.replace(by_name, "read_own(path) if name == RECORD else read_own(path)"))):
+        ok(f"…a direct read planted there is found: {what}", planted != backup and sorted(opens(planted)) != sorted(BACKUP_OPENS))
+    unit = Path(PLAT, "deploy", "service_unit.py").read_text(encoding="utf-8")
+    said = [record_names(x) for x in (Path(DB_SRC, "shadowserver_pipeline.py").read_text(encoding="utf-8"), unit,
+                                      Path(PLAT, "deploy", "stale_files.py").read_text(encoding="utf-8"))]
+    ok("the mail record has one name in the pipeline, pipeline_link.py, service_unit.py and stale_files.py (its journal too)",
+       said == [{PL.MAIL_RECORD}, {PL.MAIL_RECORD}, {PL.MAIL_RECORD, PL.MAIL_RECORD + "-journal"}], said)
+    ok("…another one in service_unit.py is found", record_names(unit.replace(PL.MAIL_RECORD, ".mail_state.db", 1)) != {PL.MAIL_RECORD})
     ci = open(os.path.join(PLAT, "code_integrity.py"), encoding="utf-8").read()
     ok("the daily code check takes the pipeline's code check from shared/ (pipeline_link.code_check)",
        "pipeline_link.code_check(" in ci, "code_integrity.py does not call pipeline_link.code_check yet")

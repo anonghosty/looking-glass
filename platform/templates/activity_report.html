@@ -1,0 +1,41 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- the three pages of an activity report (visitor_reports.py): side is "analyst", "management" or "advisor". The data comes
+    from /api/activity/report, which decides what each side sees; the page itself holds the code alone -#}
+{%- set _what = {"analyst": "Combination search", "management": "Review", "advisor": "Activity report"}[side] -%}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="csrf-token" content="{{ lg_csrf }}">
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
+  <title>Looking Glass · Activity report</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
+  {% for name in ("app", "settings", "findings", "review", "advisory", "management", "region-map", "motion", "visitor-report") %}
+  <link href="{{ url_for('static', filename='css/' ~ name ~ '.css') }}" rel="stylesheet">
+  {% endfor %}
+</head>
+<body class="settings-page fd-page {{ 'rv-page' if side == 'management' else 'av-page' }}" data-code="{{ code }}" data-side="{{ side }}">
+  <header class="hud">
+    <div class="hud-left">
+      <img class="brand-mark" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="32" height="32">
+      <div class="brand"><div class="brand-title">Looking Glass</div><div class="brand-sub"><span>{{ _what }} · signed in as {{ lg_name }} ({{ lg_role_name }})</span></div></div>
+    </div>
+    <div class="hud-right">
+      {% set nav_here = {"analyst": "combinations", "management": "review", "advisor": "advisory-edit"}[side] %}{% set nav_go = false %}{% include "_page_nav.html" %}
+    </div>
+  </header>
+  <main class="st-main {{ 'rv-main' if side == 'management' else 'av-main' }}" id="rpMain">
+    <div class="st-loading" id="rpLoading">Opening the report: the hosts, what they did and who it goes to…</div>
+  </main>
+  <div class="mg-toast mgx" id="rpSay" role="status" hidden></div>
+  <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
+  {% for name in ("lg-select", "people-pick", "findings-live", "motion", "regions", "map-move", "region-map", "text-tools", "mp-cards", "visitor-report-kit", {"analyst": "visitor-report-analyst", "management": "visitor-report-manager", "advisor": "visitor-report-advisor"}[side]) %}
+  <script src="{{ url_for('static', filename='js/' ~ name ~ '.js') }}"></script>
+  {% endfor %}
+</body>
+</html>

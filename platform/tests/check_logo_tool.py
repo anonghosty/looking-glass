@@ -38,11 +38,12 @@ org = src("organisation.js", os.path.join(HERE, "static", "js", "organisation.js
 html = src("settings.html", os.path.join(HERE, "templates", "settings.html"))
 css = src("settings.css", os.path.join(HERE, "static", "css", "settings.css"))
 import organisation as O  # noqa: E402
-apdf = open(os.path.join(HERE, "advisory_pdf.py"), encoding="utf-8").read()
+apdf, card = (open(os.path.join(HERE, f), encoding="utf-8").read() for f in ("advisory_pdf.py", "pdf_logo.py"))
 
 print("1. The advisory's frame")
-m = re.search(r"bw, bh = (\d+), (\d+)", apdf)
-bw, bh = int(m.group(1)), int(m.group(2))
+m = re.search(r"^CARD_W, CARD_H = (\d+), (\d+)$", card, re.M)
+bw, bh = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+ok("the advisory draws its logo on that card, 8 points clear all round", "pdf_logo.logo_section(" in apdf and "min((CARD_W - 16) / iw, (CARD_H - 16) / ih)" in card)
 ok("the frame is the PDF's logo card's picture area (2:1)", "OUT_W = 464, OUT_H = 232" in js and abs((bw - 16) / (bh - 16) - 2) < 0.01, f"{bw}x{bh}")
 ok("…the result never over the server's limit", f"const MAX_KB = {O.MAX_LOGO // 1024};" in js and "<= MAX_KB * 1024" in js)
 ok("…a PNG, a JPEG when opaque and the PNG would be too big, smaller sizes before giving up", 'toDataURL("image/png")' in js
@@ -58,7 +59,7 @@ ok("previews of the card on the designed and the plain advisory", "On the adviso
 ok("the recommended size and the saved size", "Recommended: a wide logo" in js and "The saved logo:" in js)
 print("4. Safe and usable")
 ok("made in the browser: nothing fetched or sent by the tool", "fetch(" not in js and "XMLHttpRequest" not in js and "createObjectURL" in js and "revokeObjectURL" in js)
-ok("a real dialog: Escape cancels, the focus comes back", "showModal()" in js and '"cancel"' in js and "prev.focus()" in js and 'aria-labelledby' in js)
+ok("a real dialog: Escape cancels, the focus comes back", 'el("dialog", "lt-dialog pop' in js and "LGDialogs.show(dlg)" in js and '"cancel"' in js and "prev.focus()" in js and 'aria-labelledby' in js)
 ok("Settings opens it for a chosen picture (up to 5 MB) and keeps the old way without it", "window.LGLogoTool.open(f)" in org
    and "5 * 1024 * 1024" in org and "if (f.size > maxKb * 1024)" in org)
 ok("…loaded before organisation.js", html.find("js/logo-tool.js") != -1 and html.find("js/logo-tool.js") < html.find("js/organisation.js"))

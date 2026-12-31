@@ -571,8 +571,8 @@ class Bell:
                 "at": max(t for t, _ip in xs), "link": "/audit#suspicious"} for day, xs in days.items()]
         if decoy_names.STORE.broken():
             out.append({**common, "key": "signin-decoy-file:" + time.strftime("%Y-%m-%d", time.gmtime(now)), "title": "The decoy names cannot be read",
-                        "text": "data/decoy_names.json is damaged, so no name counts as a decoy now. Add the names again on Admin, Locked "
-                                "sign-ins, or put the file back from the backup.", "at": now - now % 86400, "link": "/admin#locks"})
+                        "text": "data/decoy_names.json is damaged, so no name counts as a decoy now. Add the names again on LG Activity, "
+                                "Access locks, or put the file back from the backup.", "at": now - now % 86400, "link": "/activity#locked"})
         return out
 
     def items(self, now, who, code, when):

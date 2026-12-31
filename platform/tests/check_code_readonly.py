@@ -45,14 +45,14 @@ def ok(label, cond, info=""):
 WRITABLE = ["@PROJECT@/data"]
 ENTRIES = ["app.py", "gunicorn.conf.py"]
 # scripts the running service starts itself (they run inside its sandbox): name_sources.py starts this one
-STARTED = ["manage/fetch_offline_names.py"]
+STARTED = ["manage/fetch_offline_names.py"]          # and location_data.py
 
 # Every write in the code the service runs: "file::function" -> (how many, where it writes). Where:
 #   data     inside data/ (the folder the service gets from app.py, DATA_DIR, or base_dir + "data")
 #   tmp      a temporary file of its own (the service has a private /tmp, PrivateTmp=true)
 #   copy     AUDIT_CHECKPOINT_COPY_DIR, a folder the administrator adds to the sandbox (docs/OPERATIONS.md)
 #   runs     a program it starts: what that program writes is said after the colon
-#   memory   a ZIP built in memory (io.BytesIO), sent as a download; no file
+#   memory   a ZIP (io.BytesIO) or a database (SQLite) in memory; no file
 #   cli      only reached from that module's own command line (an administrator's tool), never in the service
 #   none     not a file at all (a method with the same name)
 #   refused  a change to a code file that the sandbox refuses on purpose; the page then says how to do it by hand
@@ -74,7 +74,7 @@ INVENTORY = {
     "name_definitions.py::api_kb_entry": (2, "data: data/definitions.json"),
     "app.py::api_networks_entry": (2, "data: data/asns.json"),
     "asn_lookup.py::save": (2, "data: data/asns.json"),
-    "asn_lookup.py::FileLock.acquire": (1, "data: data/asns.json.lock, data/users.json.lock (held with flock, never removed)"),
+    "asn_lookup.py::FileLock.acquire": (1, "data: data/asns.json.lock, data/users.json.lock, data/source_keys.enc.lock (held with flock, never removed)"),
     "at_rest.py::_run": (1, "runs: findmnt/lsblk/cryptsetup status, read only"),
     "attack_map.py::AttackMap._locked": (1, "data: data/.attack_mappings.lock"),
     "attack_map.py::AttackMap._write": (3, "data: data/attack_mappings.json"),
@@ -86,7 +86,8 @@ INVENTORY = {
     "audit_chain.py::Chain._write": (1, "data: data/audit.log"),
     "audit_chain.py::Chain._write_head": (2, "data: data/audit.head"),
     "audit_chain.py::Chain.append": (1, "data: data/audit.log.lock"),
-    "audit_chain.py::Chain.prune": (2, "data: data/audit_archive/"),
+    "audit_chain.py::Chain._write_notes": (2, "data: data/audit_archive/removed.jsonl"),
+    "audit_chain.py::Chain.prune": (1, "data: data/audit_archive/"),
     "audit_chain.py::Chain.record_retention_setting": (1, "data: data/audit.log.lock"),
     "audit_chain.py::Chain.rotate": (2, "data: data/audit_archive/ and data/audit.log once it is archived"),
     "audit_chain.py::Chain.seal": (2, "data: data/audit.log.lock and the seal beside it"),
@@ -111,7 +112,7 @@ INVENTORY = {
     "auth.py::Audit._clear_gap": (1, "data: data/audit_write_failed.json"),
     "auth.py::Audit._write_gap": (2, "data: data/audit_write_failed.json"),
     "auth.py::Roles.__init__": (1, "data: data/.roles_networks_added"),
-    "auth.py::Throttle._save": (3, "data: data/login_counters.json, and a damaged one kept as .damaged"),
+    "auth.py::Throttle._save": (3, "data: data/login_counters.json, and its .tmp removed after a failed write (a damaged one is kept by kept_aside.aside)"),
     "auth.py::_secure_write": (3, "data: data/roles.json and the other account files"),
     "auth.py::install": (1, "data: data/automation.key"),
     "beacon_keep.py::SummaryStore.flush": (3, "data: data/beacon_summaries.json"),
@@ -120,15 +121,24 @@ INVENTORY = {
     "combos.py::install._sweep": (1, "data: data/combo_exports/"),
     "combos.py::install.package": (3, "data: data/combo_exports/ (and a ZIP in memory)"),
     "config_page.py::_save": (2, "data: data/configuration.json"),
+    "activity_place.py::Place.set": (1, "data: data/activity_place.json, removed when the place is taken away"),
+    "outside_sources.py::Outside._sent": (1, "data: data/connectors_log.jsonl, one line for each question, no address"),
+    "visitor_reports.py::Store.write": (1, "data: data/activity_reports/ (owner-only)"),
+    "visitor_reports.py::Store.put_file": (2, "data: data/activity_reports/ (a temporary file of its own beside it, then replaced; owner-only)"),
+    "visitor_reports.py::Store.remove": (1, "data: one report's files in data/activity_reports/, 30 days after its finding was closed"),
+    "visitor_report.py::pack": (1, "memory: the ZIP of one receiver's files"),
+    "activity_payload.py::Store._alone": (1, "data: the lock beside data/activity_payload.jsonl (held with flock, never removed)"),
+    "activity_payload.py::Store._append": (1, "data: data/activity_payload.jsonl (owner-only)"),
+    "activity_payload.py::Store._replace": (3, "data: data/activity_payload.jsonl (a temporary file of its own beside it, then replaced; owner-only)"),
     "asn_prefixes.py::_write_private": (4, "data: data/asn_prefixes.json, data/asn_ranges_added.json (a temporary file of its own beside each, then replaced; owner-only)"),
     # the approved-features release (2026-11-24): connector targets, their encrypted keys, passkeys
     "connectors.py::Targets._write": (2, "data: data/connectors.json"),
     "connectors.py::Targets._locked.held": (1, "data: data/connectors.json.lock (held with flock, never removed)"),
-    "connectors.py::Vault._save": (2, "data: data/connector_keys.enc"),
     # the connectors' sender runs as its own process (its timer, deploy/looking-glass-connectors.*); the service
     # imports the module only for day_signature (schedule.py sig_of), a read (count_documents), so these never run
     # in the service (fix round 21, 2026-12-11; read: module level holds constants only)
     "connectors_worker.py::State.save": (2, "cli: data/connectors_state.json, in the sender's own process only"),
+    "connectors_worker.py::set_aside": (1, "cli: a damaged data/connectors_state.json, renamed to .damaged beside it, in the sender's own process only"),
     "connectors_worker.py::keep_sent": (3, "cli: data/connectors_sent/<target>/<day>.json.gz, in the sender's own process only"),
     "connectors_worker.py::revoke": (1, "cli: removes data/connectors_sent/<target>/<day>.json.gz, in the sender's own process only"),
     "connectors_worker.py::run.write_log": (1, "cli: data/connectors_log.jsonl, in the sender's own process only"),
@@ -143,13 +153,21 @@ INVENTORY = {
     # in the code folder, which the sandbox refuses on purpose (removed at once where it was not refused)
     "sandbox_selfcheck.py::record": (5, "data: data/sandbox_selfcheck.json (data/update/ for the update helper, made when "
                                         "missing), its .lock and its .tmp beside it (owner-only)"),
+    "sandbox_selfcheck.py::try_open": (1, "refused: the pipeline's .env opened for writing by the backup unit, which the sandbox refuses (nothing written or cut)"),
     "sandbox_selfcheck.py::try_create": (2, "refused: a new file in the code folder, which the sandbox refuses (the check's own item)"),
     "served_build.py::_write_private": (3, "data: data/served_build.json, data/admin_db_tests.json (a temporary file of its own beside each, then replaced; owner-only)"),
+    "pipeline_link.py::mail_record": (1, "memory: SQLite's :memory:, the backup's copy of the pipeline's mail record (itself opened mode=ro)"),
     "pipeline_secrets.py::_write_json": (3, "data: data/pipeline_secrets.json"),
     "cves.py::CveIntel._save": (2, "data: data/cve_cache.json"),
     # one writer for the JSON files of findings, notes, the code book and the advisories (CodeBook._save,
     # Findings._save, Notes._save and advisory Store.save call it): a temporary file beside the target, then replaced
-    "findings.py::write_json": (3, "data: data/findings.json, data/notes.json, data/combo_codes.json, data/advisories/"),
+    "findings.py::write_json": (3, "data: data/findings.json, data/notes.json, data/combo_codes.json, data/advisories/, data/activity_switches.json, "
+                                "data/activity_place.json, data/activity_bell.json, data/activity_cases.json, data/activity_groups.json, data/outside_settings.json, data/outside_sources.json, "
+                                "data/activity_reports/, data/location_data.json, data/location_started.json, data/connector_keys.enc, data/source_keys.enc, data/source_keys.json"),
+    # the sender to the second computer: a unit and an account of its own, without a right to write in data/
+    "evidence_send.py::Link.__init__": (1, "runs: /usr/bin/ssh with its own settings and list of host keys (StrictHostKeyChecking yes: it adds none)"),
+    "evidence_send.py::seal": (1, "runs: bash, bc_encrypt of manage/backup_crypt.sh; its keyring and the public key's copy in the unit's own /tmp, removed at once"),
+    "evidence_send.py::tell": (3, "memory: status.json in /run/looking-glass-evidence, the unit's own folder there, for the bell"),
     "first_run.py::SetupCode.discard": (1, "data: data/setup_code"),
     "first_run.py::SetupCode.sync": (1, "data: data/setup_code"),
     "geo.py::Geocoder.flush": (2, "data: data/geocache.json"),
@@ -161,14 +179,17 @@ INVENTORY = {
     "insider.py::stamp_zip": (1, "memory: a downloaded ZIP again, its CSVs stamped with who and when"),
     "invites.py::Invites._save": (3, "data: data/invites.json"),
     "library_supply.py::audit_new": (3, "data: data/suspected_packages_audited.json"),
+    "location_data.py::LocationData.start": (1, "runs: manage/fetch_offline_names.py, into data/ (scanned here too)"),
     "malpedia.py::Malpedia._get": (2, "data: data/malpedia_cache.json"),
     "manage/fetch_offline_names.py::_fetch": (2, "data: LG_OFFLINE_NAMES_DIR, which name_sources.py sets to data/ "
                                                "(a .lg-dl- temp file per download, removed after; 2026-12-08)"),
     "manage/fetch_offline_names.py::fetch_attack": (3, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "manage/fetch_offline_names.py::fetch_kev": (3, "data: LG_OFFLINE_NAMES_DIR (data/)"),
+    "manage/fetch_offline_names.py::fetch_regions": (5, "data: LG_OFFLINE_NAMES_DIR (data/dbip-city-lite.mmdb and a .lg-region- temp file)"),
     "manage/fetch_offline_names.py::log": (2, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "manage/fetch_offline_names.py::main": (1, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "manage/fetch_offline_names.py::save": (3, "data: LG_OFFLINE_NAMES_DIR (data/)"),
+    "manage/fetch_offline_names.py::save_networks": (4, "data: LG_OFFLINE_NAMES_DIR (data/networks.idx and its per-process temp file)"),
     "manage/fetch_offline_names.py::save_state": (3, "data: LG_OFFLINE_NAMES_DIR (data/names_sources_state.json, 0640, "
                                                   "and its per-process temp file; 2026-12-08)"),
     "manage/fetch_offline_names.py::schedule": (2, "cli: crontab, only with --schedule, which the service never passes"),
@@ -227,6 +248,7 @@ INVENTORY = {
     "visitor_memory.py::Memory._write": (2, "data: data/visitor_locks.txt (a temporary file of its own beside it, then replaced)"),
     "person_code.py::_write_json": (2, "data: data/person_code.made and data/person_code_new.json (a key made again, for the bell)"),
     "platform_update.py::install.api_admin_update": (3, "data: data/update/request.json (Settings → Update's request for the helper, owner-only)"),
+    "kept_aside.py::aside": (2, "data: a damaged file of kept_aside.FILES, renamed to .damaged or .damaged.2 beside itself, and .damaged.2 to .damaged.3"),
     "lock_lift_watch.py::_write": (2, "data: data/lock_lifts.json (beside the sign-in counters) and data/much_viewed.json (much_viewed.py)"),
     "signup_conflicts.py::_rewrite": (3, "data: data/signup_conflicts.json (beside users.json; sign-ups that ended without an account), "
                                          "its per-process temp file and data/signup_conflicts.lock (the file lock across workers, 30 Nov); "

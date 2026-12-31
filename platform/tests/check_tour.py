@@ -76,7 +76,7 @@ m = re.search(r"const STEPS = \{(.*?)\n  \};", tour, re.S)
 body = m.group(1) if m else ""
 keys = re.findall(r'^    "([^"]+)": \[', body, re.M)
 WANT = ["/overview", "/", "/services", "/management", "/findings", "/advisory", "/advisory/", "/definitions",
-        "/combinations", "/intelligence", "/audit", "/admin", "/settings", "/security", "/review/", "/intel/"]
+        "/combinations", "/intelligence", "/activity", "/activity/report", "/audit", "/admin", "/settings", "/security", "/incident", "/review/", "/intel/"]
 ok("steps for every platform and portal", set(WANT) <= set(keys), sorted(set(WANT) - set(keys)))
 steps = re.findall(r'^      \["((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\],$', body, re.M)
 n_lines = len(re.findall(r'^      \[', body, re.M))
@@ -129,7 +129,9 @@ ok("a dialog with a label, the focus kept in its card (Tab), Escape and arrow ke
    'setAttribute("aria-modal", "true")' in tour and 'e.key === "Tab"' in tour and 'e.key === "Escape"' in tour and 'e.key === "ArrowRight"' in tour)
 ok("…the focus goes back where it was when the tour ends", "ui.back.focus()" in tour)
 ok("the first-visit offer: Take the tour, Skip, Don't show again", all(w in tour for w in ('"Take the tour"', '"Skip"', '"Don\'t show again"')))
-ok("…offered only after the page's loading (never over a page still being drawn)", "#lgTransition.on, .st-loading:not([hidden])" in tour)
+ok("…offered only after the page's loading (never over a page still being drawn); a loading line out of sight, in a tab not opened, holds nothing up",
+   '!document.querySelector("#lgTransition.on") && ![...document.querySelectorAll(".st-loading")].some(vis)' in tour)
+ok("…and only once no window is open", "if (!window.LGDialogs.open().length && (settled() || waited > 15000)) offer();" in tour)
 ok("…once per page, per person (the server's memory), and this browser's", 'store.get("seen:" + pageKey())' in tour and "server.pages" in tour)
 ok("the Tutorial button before Log out", 'host.insertBefore(tourBtn, before)' in tour and 'aria-label", "Tutorial"' in tour)
 # r90: on the map's Overview (/?intro=1) the button sat in the map's header behind the dialog, out of reach: one button,
@@ -138,6 +140,12 @@ ok("…on the map's Overview: in the dialog's own header group while it is open,
    'introOpen() && document.querySelector(".intro-gear-row")' in tour and "new MutationObserver(placeButton)" in tour
    and tour.count('el("button", "demo-btn nav-ic lg-tour-btn")') == 1)
 css = read(os.path.join(HERE, "static", "css", "app.css"))
+ok("the offer is out of sight while a window is open", ".pop-held .lg-tour-offer { display: none; }" in css)
+ok("...and takes the keyboard only while nothing on the page has it (in a browser: check_glossary_button_browser.py)",
+   tour.count("yes.focus(") == 1 and "if (document.activeElement === document.body) yes.focus(" in tour)
+ok("...without the keyboard a screen reader is told of it, in a part that is there, empty, from the start",
+   'said.setAttribute("role", "status")' in tour and tour.count("said.textContent = \"New here?") == 1
+   and tour.find("document.body.append(said)") < tour.find('await fetch("/api/tour"') and "document.body.append(said)" in tour and ".st-sr {" in css)
 ok("its styles are in app.css", all(c in css for c in (".lg-tour-card", ".lg-tour-spot", ".lg-tour-offer")))
 fsrc = open(os.path.join(HERE, "features.py"), encoding="utf-8").read()
 ok("registered in features.py (not app.py)", "import tour_prefs" in fsrc and "tour_prefs.install(app" in fsrc)

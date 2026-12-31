@@ -3,11 +3,13 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Locked sign-ins (auth.Throttle limits from .env within bounds; lockouts.py: the admin's list and Unlock). In-process,
 no database, nothing real touched: a fresh Throttle for the counters, the app's own for the routes (test addresses only).
+Last the page's script (static/js/admin-locks.js), under node with a stand-in page: a maintainer's part.
 Run: .venv/bin/python tests/check_lockouts.py"""
 import ast, os, pathlib, secrets, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+import page_harness as PH  # noqa: E402
 PLAT = lg_inproc.platform_copy("lg-test-lockouts")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0"); os.environ["TRUST_PROXY"] = "0"
 import auth  # noqa: E402
@@ -237,7 +239,7 @@ try:
                "/api/kb/product-rules", "/api/notes/delete", "/api/findings/1/decision", "/api/peace", "/api/password-policy/force",
                "/api/pipeline/lock", "/api/account/password", "/api/admin/invites", "/api/admin/signin-name",
                "/api/admin/signin-check", "/api/admin/update", "/api/admin/code-check/run", "/api/connectors/test",
-               "/api/admin/users/nobody/passkeys/reset")
+               "/api/admin/users/passkeys/reset")
 
     def told():
         return {p: (r.status_code, r.get_json(silent=True) or {}) for p in CHANGES for r in [a.post(p, json={}, headers=HC)]}
@@ -285,5 +287,51 @@ finally:
     sessions.path = saved["sessions"][0]; sessions.s.clear(); sessions.s.update(saved["sessions"][1])
     throttle.path = saved["throttle"][0]; throttle.fail.clear(); throttle.fail.update(saved["throttle"][1])
     shutil.rmtree(TMP, ignore_errors=True)
+
+print("The page: the locks and Unlock (admin-locks.js)")
+PAGE = r"""
+(async () => {
+  const at = document.getElementById, gone = new Set(["tried"]), sent = [], asked = [], out = {}; let state = "", yes = false;
+  document.getElementById = (id) => (gone.has(id) ? null : at(id)); document.querySelector = () => ({ content: "made-up-token" });
+  const locked = [{ kind: "address", ip: "192.0.2.7", failures: 20, minutes_left: 50 }, { kind: "account", ip: "192.0.2.8", name: "an unknown name", key: "made-up-key", failures: 5, minutes_left: 10 }];
+  const fetch = async (url, o) => {
+    if (url === "/api/admin/tried-names") return new Promise(() => {});      // never answers
+    if (o.method === "POST") sent.push([url, JSON.parse(o.body), o.headers["X-CSRF-Token"]]);
+    return { ok: state !== (o.method || "GET"), status: 200, json: async () => (state === (o.method || "GET") ? { error: "made-up words" } : { locked: o.method ? locked.slice(1) : locked, limits: {} }) }; };
+  window.LGConfirmList = { ask: async (q) => { asked.push(q.text); return yes; } }; at("locksTable").append(new N("tbody"));
+  const start = () => {
+""" + PH.page_src("admin-locks.js") + r"""
+  };
+  const buttons = () => at("locksTable").querySelectorAll("button"), said = () => at("banner").textContent;
+  const press = async (n) => { buttons()[n].click(); await new Promise((r) => setTimeout(r, 20)); };
+  gone.add("locksTable"); start(); out.elsewhere = window.LGLocks === undefined; gone.delete("locksTable"); start();
+  out.read = [await window.LGLocks.load(true), buttons().length];
+  gone.delete("tried"); out.alone = await Promise.race([window.LGLocks.load(true), new Promise((r) => setTimeout(() => r("waits"), 500))]); gone.add("tried");
+  await press(0); out.no = [asked.length, sent.length]; yes = true;
+  await press(1); await press(0); out.sent = sent.splice(0); out.said = said(); out.left = buttons().length;
+  state = "POST"; const same = buttons()[0]; await press(0); out.refused = [said(), same.disabled];
+  state = "GET"; out.quiet = [await window.LGLocks.load(true), said() === out.refused[0]]; out.fault = [await window.LGLocks.load(false), said()];
+  console.log(JSON.stringify(out)); process.exit(0);      // the banner's own clock still runs
+})();
+"""
+NOT_HERE = []
+if PH.NODE:
+    o, raw = PH.run(PAGE)
+    o = o or {}
+    ok("it needs its table alone: no tried names; on a page without the table it does nothing", o.get("elsewhere") is True and o.get("read") == [True, 2], o or raw)
+    ok("the locks do not wait for the tried names, also when those never come", o.get("alone") is True, o.get("alone"))
+    ok("No sends nothing", o.get("no") == [1, 0], o.get("no"))
+    UNLOCK = "/api/admin/lockouts/unlock"
+    ok("Unlock sends the lock pressed with the form's token, an unknown name by its key; the answer's list is drawn and it is said",
+       o.get("sent") == [[UNLOCK, {"ip": "192.0.2.8", "name": "made-up-key"}, "made-up-token"]] * 2 and o.get("left") == 1 and o.get("said") == "Unlocked: an unknown name from 192.0.2.8.", o)
+    ok("a refusal is said and the button works again", "made-up words" in str(o.get("refused")) and o["refused"][1] is False, o.get("refused"))
+    ok("locks that cannot be read: said when asked for, not by a quiet reading, and told to the page", o.get("quiet") == [False, True]
+       and o.get("fault") == [False, "Could not load the locks: Error: made-up words"], o)
+else:
+    PH.no_node(ok, "node is there to run the page")
+    NOT_HERE.append("the page's Unlock button")
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: a maintainer's part: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

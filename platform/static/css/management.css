@@ -66,6 +66,7 @@ html:has(body.mg) { overflow: auto; height: auto; }
 .mg-reset { border: 0; background: none; color: var(--mg-dim); font: 600 12.5px Inter, sans-serif; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 .mg-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+.mg-sel-note { margin: -6px 0 18px; font-size: 12.5px; color: var(--mg-dim); }
 .mg-kpi { position: relative; overflow: hidden; padding: 16px 18px 15px; border-radius: 16px; background: var(--mg-card); border: 1px solid var(--mg-card-b); backdrop-filter: blur(10px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .mg-kpi::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--tone); opacity: .9; }
 .mg-kpi::after { content: ""; position: absolute; right: -30px; top: -30px; width: 110px; height: 110px; border-radius: 50%; background: var(--tone); opacity: .1; filter: blur(8px); }
@@ -109,6 +110,7 @@ html:has(body.mg) { overflow: auto; height: auto; }
 .mg-map .rg.dot { stroke: #ededef; stroke-opacity: .75; stroke-width: 1.2; }
 .mg-map .mg-frame { cursor: pointer; fill: #aeb8d6; text-decoration: underline; }
 .mg-map .mg-frame:hover, .mg-map .mg-frame:focus { fill: #fff; outline: none; }
+.mg-map .rn.mg-frame { pointer-events: auto; }   /* a figure (.rn) lets the pointer through, this line is pressed */
 
 .mg-bars { display: grid; gap: 4px; }
 /* the Reports card: every report, in as many columns as fit (none left out, no scroll box) */
@@ -319,20 +321,13 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: 1; }
 .mg-mapnote-btn[hidden] { display: none; }
 @media (max-width: 1180px) { .mg-mapnote { position: static; transform: none; width: auto; grid-column: 1 / -1; order: -1; } }
 /* warning before the report when the data does not match the map */
-.mg-dlg-back { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px;
-  background: rgba(6,6,10,.62); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: mgDlgIn .16s ease; }
-.mg-dlg { width: min(480px, 100%); padding: 22px 22px 18px; border-radius: 14px; background: #14151c; border: 1px solid rgba(255,255,255,.12);
-  box-shadow: 0 24px 60px -16px rgba(0,0,0,.7); color: var(--mg-text, #e8eaee); }
-.mg-dlg h3 { margin: 0 0 10px; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
-.mg-dlg h3::before { content: "!"; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
-  background: rgba(245,166,35,.16); color: #f5a623; font-size: 13px; font-weight: 700; }
-.mg-dlg p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.55; }
+.mg-dlg-back { z-index: 60; }
+.mg-dlg { z-index: 61; }
+.mg-dlg p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.55; } .mg-dlg p:last-child { margin-bottom: 0; }
 .mg-dlg p.muted { color: var(--mg-mute, #9aa0ab); font-size: 12.5px; }
-.mg-dlg-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .mg-dlg-go { height: 34px; padding: 0 14px; border-radius: 9px; border: 0; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600;
   color: #fff; background: linear-gradient(135deg, #5b8def, #8b5cf6); }
 .mg-dlg-go:hover { filter: brightness(1.1); }
-@keyframes mgDlgIn { from { opacity: 0; } to { opacity: 1; } }
 /* 7-day baseline: trend lines, change against the 7-day average (up = worse: amber/red, down = better: green) */
 .mg-spark { display: block; overflow: visible; }
 .mg-spark .line { fill: none; stroke: #8fb0f5; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }

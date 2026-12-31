@@ -211,7 +211,7 @@ def purgeable(db):
     """The collections the pipeline's purge may touch (its own rule): report names with the filename index."""
     out = []
     for n in sorted(db.list_collection_names()):
-        if n.startswith(NOT_REPORTS) or not REPORT_NAME.match(n) or n.startswith(("files_", "discovered_fields_")):
+        if n.startswith(NOT_REPORTS) or not REPORT_NAME.match(n):
             continue
         try:
             idx = db[n].index_information()
@@ -352,7 +352,7 @@ def classify(db, exclude):
     # a report the platforms' registries could not read in full (unsupported): counted here, never loaded by a page;
     # the report says which (X["not_on_portal"], count audit round 2, item 8)
     for n in db.list_collection_names():
-        if n in out or n.startswith(("files_", "discovered_fields_", "system.")):
+        if n in out or n.startswith(NOT_REPORTS):
             continue
         if n in exclude:
             other[n] = "excluded (EXCLUDE_COLLECTIONS)"
@@ -2008,6 +2008,25 @@ def install(app, ctx):
             signup_conflicts.drop_daily(os.path.dirname(ctx["users"].path), audit, signup_daily, by=SYSTEM_USER,
                                         now=now, log=log)
 
+    lg_activity_daily = {"t": 0}
+
+    def drop_lg_activity_daily(now):
+        """LG Activity's own keeping times, purge on or off: attack stories (activity_cases.drop_old), what stays of groups of linked
+        hosts (activity_groups.drop_old), and reports whose finding was closed (visitor_reports.drop_old). One that fails is logged and
+        tried again the next day."""
+        if not hasattr(ctx.get("users"), "lock") or now - lg_activity_daily["t"] < 86400:
+            return
+        import activity_cases
+        import activity_groups
+        import visitor_reports
+        lg_activity_daily["t"] = now
+        for what, step in (("attack stories", activity_cases.drop_old), ("groups of linked hosts", activity_groups.drop_old), ("activity reports", visitor_reports.drop_old)):
+            try:
+                step(os.path.dirname(ctx["users"].path), audit, now, by=SYSTEM_USER)
+            except Exception:                  # noqa: BLE001
+                if log:
+                    log.exception("quarterly: %s past their time were not removed", what)
+
     def tick(now=None):
         now = now or time.time()
         today = datetime.fromtimestamp(now, timezone.utc).date()
@@ -2028,6 +2047,7 @@ def install(app, ctx):
             sync_permits(base, False, today)          # off: no permit waits (one left from before r88 included)
         take_results()
         drop_signups_daily(now)
+        drop_lg_activity_daily(now)
         if now - float((read_json(state_path) or {}).get("oldest_checked_ts") or 0) > OLDEST_EVERY:
             oldest(refresh=True)                       # new reports loaded since: Make it again's list follows
 
@@ -2298,4 +2318,4 @@ def install(app, ctx):
         return jsonify(ok=True, making=quarter), 202
 
     return {"tick": tick, "make": make_now, "busy": busy, "take_results": take_results,
-            "drop_signups_daily": drop_signups_daily}
+            "drop_signups_daily": drop_signups_daily, "drop_lg_activity_daily": drop_lg_activity_daily}

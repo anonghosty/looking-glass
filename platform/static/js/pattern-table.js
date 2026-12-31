@@ -22,18 +22,18 @@
   const SOURCES_INTRO = "Each name is looked up once: the researchers' definitions, Malpedia, MISP Galaxy and MITRE ATT&CK. Only the names are looked up.";
 
   // the window: the map's analysis dialog markup (templates/index.html :270-287), built once
-  const scrim = el("div", "modal-scrim"); scrim.hidden = true;
-  const win = el("section", "modal insight pt-win"); win.hidden = true; win.id = "ptWin";
+  const scrim = el("div", "pop-back modal-scrim"); scrim.hidden = true;
+  const win = el("section", "modal insight pop pop-w pt-win"); win.hidden = true; win.id = "ptWin";
   win.setAttribute("role", "dialog"); win.setAttribute("aria-modal", "true"); win.setAttribute("aria-labelledby", "ptTitle");
-  const head = el("header", "m-head"), ttl = el("div", "m-title");
+  const head = el("header", "m-head"), ic = el("span", "pop-ic"), ttl = el("div", "m-title");
   const kicker = el("div", "m-kicker"), h2 = el("h2"), badges = el("div", "m-badges"), range = el("span", "muted");
-  h2.id = "ptTitle"; badges.append(range); ttl.append(kicker, h2, badges);
-  const acts = el("div", "i-actions"), acSlot = el("span", "pt-acode");
+  h2.id = "ptTitle"; ic.dataset.ic = "chart"; badges.append(range); ttl.append(kicker, h2, badges);
+  const acts = el("footer", "m-foot i-actions"), acSlot = el("span", "pt-acode");
   const xb = el("button", "icon-btn"); xb.type = "button"; xb.setAttribute("aria-label", "Close the pattern's analysis");
-  xb.append(window.LGLoader.closeIcon(18));
-  acts.append(acSlot, xb); head.append(ttl, acts);
-  const body = el("div", "i-body");
-  win.append(head, body);
+  xb.append(window.LGLoader.closeIcon());
+  acts.append(acSlot); head.append(ic, ttl, xb);
+  const body = el("div", "i-body pop-body");
+  win.append(head, body, acts);
   document.body.append(scrim, win);
   // mounted: drawn inside the map's All events window, in its drill panel below the tiles (the user: "This is the
   // analyst window ... It's a uniform thing"); host is that panel, hostClose closes it, back goes to the list
@@ -41,7 +41,7 @@
   const target = () => host || body;
   const close = () => {
     if (host) { hostClose?.(); return; }
-    win.hidden = true; scrim.hidden = true; document.documentElement.classList.remove("pt-open");
+    win.hidden = true; scrim.hidden = true;
   };
   xb.addEventListener("click", close); scrim.addEventListener("click", close);
   win.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); });
@@ -348,7 +348,7 @@
     h2.textContent = o.pair ? (o.title || "A pair from Looking Glass asks") : code; range.textContent = o.subtitle || "";
     acSlot.replaceChildren();
     target().replaceChildren(el("div", "i-loading", "Analysing the pattern's hosts…"));
-    if (!host) { win.hidden = false; scrim.hidden = false; document.documentElement.classList.add("pt-open"); xb.focus(); }
+    if (!host) { win.hidden = false; scrim.hidden = false; xb.focus(); }
     let j;
     try {
       const url = o.pair ? `/api/intel/pattern-pairs/table?key=${encodeURIComponent(o.pair)}`

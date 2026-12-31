@@ -286,6 +286,17 @@ if pipe_names and not PIPE:
     print(f"  (the pipeline is not beside the platform: its {pipe_names} loop names are not run here against its tests)")
     NOT_HERE.append(f"the pipeline loops' {pipe_names} names (no database/ or shadowserver/ beside the platform)")
 
+ran, cut = set(), set(re.findall(r'if \[ "\$t" = (\w+) \]; then echo "cut-off', s))
+for _, _, names in loops(s):
+    ran |= set(names[:next((i for i, t in enumerate(names) if t in cut), len(names))])
+want = {"check_screenshots", "check_visitors", "check_visitor_memory", "check_door", "check_every_test_listed"}
+ok("GitHub runs the screenshots' check, the visitors' two, the door's and the list's own: none stands behind the cut-off",
+   len(cut) == 1 and want <= ran and not cut & ran, sorted(want - ran) or sorted(cut))
+both = re.search(r"^  unit:\n(?:(?:    .*)?\n)*", s, re.M)
+ok("the unit job runs on Python 3.12 (still named unit) and on 3.13, and one failing never stops the other", both is not None
+   and 'python: ["3.12", "3.13"]' in both[0] and "python-version: ${{ matrix.python }}" in both[0] and "fail-fast: false" in both[0]
+   and "matrix.python == '3.12' && 'unit' ||" in both[0] and "continue-on-error" not in both[0])
+
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 if NOT_HERE and not fails:
     print("SKIPPED: not run here: " + "; ".join(NOT_HERE))

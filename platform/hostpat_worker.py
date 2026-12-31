@@ -34,6 +34,7 @@ FORMAT = "5"                          # 2 (P2): day results carry item_n and n_h
 # one report day read from the stored records: moved unchanged to hostpat_read.py (lgsearch, 2026-12-10), the one
 # function the worker and the combination search of a pattern code share; the names stay here for every caller
 from hostpat_read import FIELDS, read_day  # noqa: E402,F401
+import kept_aside  # noqa: E402
 
 
 KEY_NAME = "retention.key"
@@ -69,6 +70,10 @@ def rekey_for(data):
     return rekey
 
 
+def _is_dict(data):
+    return isinstance(data, dict)
+
+
 def write_asks(base_dir, data, results, read_json, write_json):
     """Looking Glass asks (hostpat_asks.py; P2): each complete day applied once, oldest first, to asks_history.json
     ({day: {key: count}}, pairs and always-important entries, counts only, kept history_days + 3 days); the latest
@@ -102,6 +107,7 @@ def write_asks(base_dir, data, results, read_json, write_json):
                      "config": cfg, "history_days": len([d for d in history if d < res["day"]])})
     for d in sorted(history)[:-(cfg["history_days"] + 3)]:
         del history[d]
+    kept_aside.before_write(hpath, _is_dict)
     write_json(hpath, history)
     for doc in docs:
         write_json(os.path.join(adir, f"{doc['day']}.json"), doc)
@@ -179,7 +185,8 @@ def run(base_dir=HERE, now=None, log=print):
                 os.remove(os.path.join(data, "days", f))
     except OSError:
         pass
-    store = read_json(os.path.join(data, "findings.json")) or {}
+    fpath = os.path.join(data, "findings.json")
+    store = read_json(fpath) or {}
     rekey = rekey_for(data)
     if rekey is None:
         log("host patterns: the retention key could not be read or made: findings past the limit are removed")
@@ -192,7 +199,8 @@ def run(base_dir=HERE, now=None, log=print):
     dropped = hp.drop_hosts(store, today.isoformat(), cfg, rekey)
     if dropped:
         log(f"host patterns: {dropped} finding(s) past {cfg['keep_hosts_days']} days: host list no longer kept")
-    write_json(os.path.join(data, "findings.json"), store)
+    kept_aside.before_write(fpath, _is_dict)
+    write_json(fpath, store)
     latest = results[-1] if results else None
     alarms = []
     if latest:

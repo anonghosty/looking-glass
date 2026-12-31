@@ -801,13 +801,12 @@ def attack_lines(att):
         bits = []
         # a CVE's technique mapped in several roles (CTID: "what attackers gain first" and "how attackers exploit it")
         # is one entry with every role (2026-11-20: the release check found T1059.001 twice on one line)
-        roles = {}
+        roles, notes = {}, {}
         for t in obs:
             if t.get("kind"):
                 k = ((t.get("cve") if att.get("cves") else ""), t["id"])
-                for r in [t["kind"]] + ([t["note"]] if t.get("note") else []):
-                    if r not in roles.setdefault(k, []):
-                        roles[k].append(r)
+                roles.setdefault(k, {})[t["kind"]] = True                # dicts: each once, in their order
+                notes.setdefault(k, {}).update({t["note"]: True} if t.get("note") else {})
         done, both = set(), {t["id"] for t in known}       # also known for the malware: said on its one line
         for t in sorted(obs, key=lambda t: _code_key(t.get("id"))):      # in code order (2026-11-20)
             # "T1071.001 Web Protocols · Command and Control · Observed" (the user, 2026-11-18): id and name, tactic,
@@ -815,13 +814,13 @@ def attack_lines(att):
             extra = ([t["note"]] if t.get("note") else []) + ([t["status"]] if t.get("status") in ("suggested", "please check") else []) \
                 + ([f"retired in {t['retired_in']}"] if t.get("retired_in") else [])
             s = (f"{t['cve']}: " if att.get("cves") and t.get("cve") else "") + f"{t['id']} {t['name']}"
-            if t.get("kind"):                 # CVE techniques: "T… Name (what attackers gain first; how attackers exploit it)"
+            if t.get("kind"):                 # CVE techniques: "T… Name: what attackers gain first, how attackers exploit it"
                 k = ((t.get("cve") if att.get("cves") else ""), t["id"])
                 if k in done:
                     continue
                 done.add(k)
-                more = [x for x in extra if x not in roles[k]]
-                bits.append(s + f" ({'; '.join(roles[k] + more)})")
+                more = list(notes[k]) + [x for x in extra if x not in notes[k]]
+                bits.append(f"{s}: {', '.join(roles[k])}" + (f" ({'; '.join(more)})" if more else ""))
                 continue
             s += f" · {', '.join(t['tactics'])}" if t.get("tactics") else ""
             s += f" · {t['certainty_label'].split(' (')[0]}" + (", known for this malware" if t["id"] in both else "")
@@ -837,8 +836,16 @@ def attack_lines(att):
         if att.get("groups"):
             out.append(f"Groups MITRE says use it: {', '.join(att['groups'])}.")
     if att.get("source"):                                 # CVE techniques (CTID KEV)
-        out.append(f"Source: {att.get('licence') or att['source']}" + (f" Mapped with ATT&CK v{att['mapped_with']}." if att.get("mapped_with") else ""))
+        out.append(source_line(att))
     return out
+
+
+def source_line(att):
+    """Where a CVE's techniques are from; the mapping can be older than the ATT&CK copy its names are from."""
+    s, made = f"Source: {att.get('licence') or att['source']}", att.get("mapped_with")
+    if not made:
+        return s
+    return s + f" Mapped with ATT&CK v{made}" + (f"; the names are those of v{att['version']}." if att.get("version") not in (None, "", made) else ".")
 
 
 def ids_text(att):

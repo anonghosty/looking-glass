@@ -283,15 +283,19 @@ const at = (id) => document.getElementById(id), wait = () => new Promise((r) => 
 const names = Array.from({ length: 20 }, (_, i) => ({ name: `made-up-${i}`, tries: 0, last: null }));
 ROUTES.push(["/api/admin/decoys/add", 200, {}], ["/api/admin/decoys", 200, { names, most: 20, damaged: false }]);
 at("decoyTable").append(new N("tbody"));
+const asked = []; let yes = true; window.LGConfirmList = { ask: async (q) => { asked.push([q.yes, Boolean(q.danger), q.change.name, q.change.to]); return yes; } };
 """ + page_harness.page_src("admin-decoys.js") + r"""
 (async () => {
   const add = async () => { at("newDecoy").value = "one-more"; at("addDecoy").click(); await wait(); return at("addDecoy").disabled; };
   out.full = await add(); out.rows = at("decoyTable").querySelectorAll("tr").length;
   names.pop(); await window.LGDecoys.load(true); out.space = at("addDecoy").disabled;
   ROUTES[0][1] = 400; ROUTES[0][2] = { error: "made-up refusal" }; out.refused = await add(); out.said = at("decoyNote").textContent;
+  ROUTES[0][2] = { error: "a change was sent" }; yes = false; asked.length = 0; await add(); at("decoyTable").querySelector("button").click(); await wait(); out.no = [asked, at("newDecoy").value, at("decoyTable").querySelectorAll("tr").length, at("decoyNote").textContent === out.said];
   console.log(JSON.stringify(out));
 })();
 """)
+        ok("the page: Add and Remove ask first and name the decoy, Remove in red; No leaves everything as it was", got is not None
+           and got["no"] == [[["Add decoy", False, "one-more", "Decoy"], ["Remove", True, "made-up-0", "No decoy"]], "one-more", 19, True], (got, raw[-300:]))
         ok("the page: Add is off once the list is full, on again when a name goes, and on after a refusal, which is said", got is not None
            and (got["full"], got["rows"], got["space"], got["refused"]) == (True, 20, False, False) and "made-up refusal" in got["said"], (got, raw[-300:]))
     else:

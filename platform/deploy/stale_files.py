@@ -108,6 +108,8 @@ LOCAL_MAX = 256 * 1024                    # bytes; about 250 maps take some 40 K
 # made on this computer inside the code folders: never moved, listed or not (the platform's .gitignore keeps them out)
 KEEP_NAMES = ("*.pyc", "*.log", ".env", ".env.*", "suspected-packages.*", "*.pem", "*.key", "*.crt", LIST_NAME,
               HISTORY_NAME, FINGERPRINTS_NAME, LOCAL_NAME)
+# what an editor keeps beside .env while it is open (.env.swp, ..env.swp), of .env.local and the like too
+ENV_COPY = re.compile(r"\.{1,2}env(\..+)?\.sw[a-z]")
 OWN_LISTS = (LIST_NAME, HISTORY_NAME, FINGERPRINTS_NAME, LOCAL_NAME)
 # the unit files this installation writes into deploy/ from the shipped *.template (service_unit.py, update_helper.sh:
 # <name>.path for Settings -> Update, unusual_timer.sh / connectors_timer.sh: *.timer); a fresh installation's code check
@@ -308,6 +310,26 @@ def parse_list(text, name=LIST_NAME):
 def kept(rel):
     name = rel.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatch(name, p) for p in KEEP_NAMES) or any(fnmatch.fnmatch(rel, p) for p in KEEP_PATHS)
+
+
+def is_env_copy(rel):
+    """An editor's temporary copy of .env, by its name (ENV_COPY)."""
+    return bool(ENV_COPY.fullmatch(rel.rsplit("/", 1)[-1]))
+
+
+def not_checked(rel):
+    """What the code check passes over: this computer's own files (kept()), but not an editor's copy of .env, which it
+    lists because it can hold passwords. An update asks kept() alone and never touches one."""
+    return kept(rel) and not is_env_copy(rel)
+
+
+def stays(path, rel):
+    """A file quarantine leaves where it is, since backups/ would keep its passwords: .env, every .env.* and an editor's
+    copy of one. Not one that is code by its ending; ..env.swp not when it is executable (the code check says HIGH)."""
+    name = rel.rsplit("/", 1)[-1]
+    if name == ".env" or name.startswith(".env."):
+        return not name.lower().endswith(CODE_SUFFIXES)
+    return is_env_copy(rel) and not is_code_file(path, name)
 
 
 # The maintainer's working copy, where releases are made, is marked by the folder tools/release_root (the top of the
@@ -606,11 +628,11 @@ def unlisted_entries(folder, part, listed, wc=None):
     """What the release does not list at the top of folder and under static/: [{rel, top, high, why}], rel a file (or
     an empty folder, ending in "/"), top its top-level entry. listed: the release's paths (a list, a set or the
     fingerprints); None or empty: [] (nothing can be told). Left out: the entries named in TOP_NAMED (a "docs" folder
-    is looked into for code), this computer's own files (kept()), the maintainer's paths in a working copy
-    (maintainer_path()) and symbolic links (checked_links() reports each). HIGH: a top-level entry that holds any
+    is looked into for code), this computer's own files (not_checked()), the maintainer's paths in a working
+    copy (maintainer_path()) and symbolic links (checked_links() reports each). HIGH: a top-level entry that holds any
     Python file, an __init__.py or a native library, or whose name Python could import (importable_names()), and any
-    code file (is_code_file()) in it, under static/ or in a "docs" folder. The daily code check, verify_install.py,
-    the update's step and the release installation all call this one function."""
+    code file (is_code_file()) in it, under static/ or in a "docs" folder; never .env.swp and the like. The daily code
+    check, verify_install.py, the update's step and the release installation all call this one function."""
     if not listed:
         return []
     listed = set(listed)
@@ -620,9 +642,9 @@ def unlisted_entries(folder, part, listed, wc=None):
     out = []
 
     def add(rel, top, high, why):
-        if rel in listed or kept(rel) or maintainer_path(rel, listed, wc):
+        if rel in listed or not_checked(rel) or maintainer_path(rel, listed, wc):
             return
-        out.append({"rel": rel, "top": top, "high": bool(high), "why": why})
+        out.append({"rel": rel, "top": top, "high": bool(high) and not kept(rel), "why": why})
 
     try:
         tops = sorted(os.listdir(folder))
@@ -667,7 +689,7 @@ def unlisted_entries(folder, part, listed, wc=None):
             if len(rels) > ENTRIES_MAX:
                 add(f"{name}/", name, True, f"{why}; {len(rels) - ENTRIES_MAX} more files in it, not listed")
             continue
-        if how == "file" or kept(name) or name in listed:
+        if how == "file" or not_checked(name) or name in listed:
             continue
         stem = name.split(".", 1)[0]
         code = is_code_file(p, name)
@@ -888,6 +910,29 @@ def lists_match(folder):
         return (f"the release's lists do not describe the code here ({', '.join(differ[:3])} not as listed: an update "
                 "stopped between the code and the lists, or the lists are older or newer than the code)"), listed
     return "", listed
+
+
+def out_of_sight(folder, part):
+    """[rel], sorted: what the start check has to look at and the account that runs it cannot: a folder outside the data folders
+    (TOP_NAMED; the libraries count), one of the release's lists, a file they name. checked_links() and lists_match() pass over such
+    a one without a word. For a unit whose account does not own the folder (verify_install.py --own-account)."""
+    folder = os.path.abspath(folder)
+    data = {n for n, (how, _w) in TOP_NAMED.get(part, {}).items() if how == "data" and n not in VENV_NAMES}
+    out = set()
+    for cur, dirs, _files in os.walk(folder, onerror=lambda e: out.add(e.filename)):
+        if cur == folder:
+            dirs[:] = [d for d in dirs if d not in data]
+        if not os.access(cur, os.R_OK | os.X_OK):
+            out.add(cur)
+    try:
+        listed = read_fingerprints(folder) or {}
+    except (ListRefused, OSError, ValueError):             # said by lists_match(); one that is closed is found below
+        listed = {}
+    for rel in (LIST_NAME, FINGERPRINTS_NAME, *listed):
+        p = os.path.join(folder, *rel.split("/"))
+        if os.path.lexists(p) and not os.access(p, os.R_OK):
+            out.add(p)
+    return sorted(os.path.relpath(p, folder).replace(os.sep, "/") for p in out)
 
 
 def start_refusals(folder, part, incoming=None, held=None, need_log=False):
@@ -1650,12 +1695,16 @@ INDEX_TOP = {"countries", "source", "continents"}
 INDEX_COUNTRY = {"iso2", "iso3", "country", "regions", "kind", "bbox", "bytes", "licence", "continent", "names"}
 TEXT_MAX = 400                            # characters in any one name, alias, source or label
 # the dotted names the shipped data holds that are no host of a constituent: the two boundary sources' sites, the
-# world-atlas licence's, its own file name, and one Chilean region written "GRAL.IBANEZ" (two spellings)
-DATA_NAMES_OK = ("www.geoboundaries.org", "www.naturalearthdata.com", "github.com", "land-110m.json", "GRAL.IBANEZ",
-                 "GRAL.IBAAEZ")
+# world-atlas licence's, two file names, and one Chilean region written "GRAL.IBANEZ" (two spellings)
+DATA_NAMES_OK = ("www.geoboundaries.org", "www.naturalearthdata.com", "github.com", "land-110m.json", "index.json",
+                 "GRAL.IBANEZ", "GRAL.IBAAEZ")
 _HOSTNAME = re.compile(r"(?i)(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?![\w-])")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\b")
 _IPF = {}
+COUNTRIES = "static/data/world-outline.json"          # manage/make_world_outline.py: {ISO2: [name, outline, middle]}
+COUNTRIES_MOST, POINTS_MOST = 260, 90_000
+_N = r"(?: \d{1,4}|-\d{1,4})"                         # the next number of an outline: whole tenths of a degree
+_OUTLINE = re.compile(rf"(?:M-?\d{{1,4}} -?\d{{1,4}}l-?\d{{1,4}}{_N}(?:{_N}{_N})*z)*")
 
 
 def _ip_find(folder):
@@ -1698,6 +1747,26 @@ def _scalar(v):
         x is None or isinstance(x, (str, int, float)) for x in v))
 
 
+def _on_earth(x, y):
+    return type(x) is int and type(y) is int and abs(x) <= 1800 and abs(y) <= 900
+
+
+def _country(code, c):
+    """True for one country as make_world_outline.py writes it: a name, an outline of numbers alone, its middle."""
+    return bool(re.fullmatch(r"[A-Z]{2}", code)) and isinstance(c, list) and len(c) == 3 and isinstance(c[0], str) and bool(c[0].strip()) \
+        and isinstance(c[1], str) and bool(_OUTLINE.fullmatch(c[1])) and isinstance(c[2], list) and len(c[2]) == 2 and _on_earth(*c[2]) \
+        and all(_on_earth(int(x), int(y)) for x, y in re.findall(r"M(-?\d+) (-?\d+)", c[1]))
+
+
+def _countries_problem(obj):
+    land = obj.get("land") if isinstance(obj, dict) and set(obj) == {"about", "land"} and isinstance(obj["about"], str) else None
+    if not isinstance(land, dict) or not 200 < len(land) <= COUNTRIES_MOST:
+        return "not the country outlines' shape"
+    if not all(_country(k, c) for k, c in land.items()):
+        return "a country is not shaped as make_world_outline.py writes it (name, outline, middle)"
+    return "" if sum(len(re.findall(r"\d+", c[1])) for c in land.values()) <= 2 * POINTS_MOST else f"more than {POINTS_MOST} points"
+
+
 def data_shape_problem(rel, obj):
     """'' when obj (a parsed JSON file at rel) has the shape that file has in a release; else why not."""
     name = rel.rsplit("/", 1)[-1]
@@ -1734,11 +1803,13 @@ def data_shape_problem(rel, obj):
                                                 for x in g.get("geometries", []))
                     for g in obj["objects"].values())
         return "" if ok_ else "not the world outline's (TopoJSON) shape"
+    if rel == COUNTRIES:
+        return _countries_problem(obj)
     if rel == "static/data/field_labels.json":
         ok_ = isinstance(obj, dict) and set(obj) <= {"about", "labels"} and isinstance(obj.get("labels"), dict) \
             and all(isinstance(v, str) for v in obj["labels"].values())
         return "" if ok_ else "not the field labels' shape"
-    return "not a file static/data holds (region maps, the region index, the world outline, the field labels)"
+    return "not a file static/data holds (region maps, the region index, the world and country outlines, the field labels)"
 
 
 def data_text_problem(folder, strings):
@@ -1778,7 +1849,10 @@ def data_content_problem(folder, rel, data):
         obj = json.loads(text)
     except ValueError:
         return "not JSON"
-    return data_shape_problem(rel, obj) or data_text_problem(folder, _strs(obj))
+    wrong = data_shape_problem(rel, obj)
+    if not wrong and rel == COUNTRIES:                   # an outline is held to its numbers above, and is longer than a text may be
+        obj = {"about": obj["about"], "land": {k: c[0] for k, c in obj["land"].items()}}
+    return wrong or data_text_problem(folder, _strs(obj))
 
 
 def _write_local(folder, lines):
@@ -1990,7 +2064,7 @@ def run(folder, part, dry_run=False, keep=False, out=print):
         for e in unlisted_entries(folder, part, listed_now):
             if e.get("compiled"):
                 compiled.append(e["rel"])
-            elif e["rel"] not in named_already:
+            elif e["rel"] not in named_already and not stays(os.path.join(folder, e["rel"]), e["rel"]):
                 say(f"{'HIGH: ' if e['high'] else ''}Not part of Looking Glass, left in place: {e['rel']} ({e['why']}). "
                     "Move it out unless it is yours (deploy/verify_install.py --quarantine).")
         if compiled:                        # compiled Python beside the code: moved aside (never deleted)

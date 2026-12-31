@@ -81,7 +81,7 @@ CSV_CASES = {
     "logged_and_extracted_cols": ("timestamp,logged_date,ip\n2025-08-01 10:00:00,keep-me,1.1.1.1\n"
                                   "\n") + "extracted_date,timestamp\nX,2025-08-01 10:00:00\n",
     "quoted_multiline": 'timestamp,note\n2025-08-01 10:00:00,"line one\nline two"\n2025-08-01 10:00:00,"a,b"\n',
-    "weird_line_breaks": "timestamp,ip\r2025-08-01 10:00:00,1.1.1.1\x0c2025-08-01 10:00:00,198.51.100.2 3\n",
+    "weird_line_breaks": "timestamp,ip\r2025-08-01 10:00:00,1.1.1.1\x0c2025-08-01 10:00:00,198.51.100.2\u20283\n",
     "dup_headers": "timestamp,ip,ip\n2025-08-01 10:00:00,1.1.1.1,198.51.100.2\n",
     "filename_col": "filename,category,timestamp\nmine,cat,2025-08-01 10:00:00\n",
     "header_only": "timestamp,ip\n",

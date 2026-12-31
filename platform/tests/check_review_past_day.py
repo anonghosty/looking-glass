@@ -139,6 +139,17 @@ try:
             ok("...and no past day's records are shown as that day", not any(str(n).startswith("past-") for n in names), names)
         old = [s for s in stores[platform].loads if s < LATEST - timedelta(days=31)]
         ok("a day older than the days kept is not loaded from the database at all", old == [], old)
+    print("Hosts with an issue, of a selection whose own records name none")
+    # the latest day: 2 hosts with an issue in one report, both also in a second report without one; the code selects the second
+    stores["services"].days[LATEST].events += [dict(svc_ev(i, "", LATEST), issues=[], service="mikrotik") for i in (1, 2)]
+    ctx["combo_filter"] = lambda code, kind, ev, day: [e for e in ev if e.get("service") == "mikrotik"]
+    r = c.get("/api/mgmt/services?code=LGX-EXAMPLE-2")
+    d = r.get_json(silent=True) or {}
+    k = d.get("kpis") or {}
+    ok("the selection's records: 2 hosts, 0 with an issue; in all of the day's records: 2", (k.get("hosts"), k.get("vulnerable_hosts"), k.get("vulnerable_day")) == (2, 0, 2), k)
+    ok("...and the first sentence says both", "2 of them (100%) have a concrete issue, 0 of them in the records selected here" in (d.get("findings") or [""])[0], d.get("findings"))
+    k = (c.get("/api/mgmt/services").get_json(silent=True) or {}).get("kpis") or {}
+    ok("...the whole day: one number", (k.get("hosts"), k.get("vulnerable_hosts"), k.get("vulnerable_day")) == (2, 2, 2), k)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
@@ -146,6 +157,8 @@ print("The page's own words")
 js = open(os.path.join(HERE, "static", "js", "management.js"), encoding="utf-8").read()
 ok("the Executive page says when the day asked for could not be loaded (compares the day asked with the day answered)",
    "could not be loaded (older than the days kept" in js and "d.day !== state.day" in js)
+ok("the tile 'Hosts with an issue' says both numbers too, on the page and in the PDF", "k.vulnerable_day > k.vulnerable_hosts ?" in js
+   and "in these records; {fmt(k['vulnerable_day'])}" in open(os.path.join(HERE, "executive_pdf.py"), encoding="utf-8").read())
 ce = open(os.path.join(HERE, "static", "js", "combos-enrich.js"), encoding="utf-8").read()
 ok("the full send box accepts an organisation alone", "!anyTicked() && !np.values().length" in ce)
 ok("sent with nothing ticked, neither box says With Nothing ticked yet",

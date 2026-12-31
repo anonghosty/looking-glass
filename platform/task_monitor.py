@@ -116,11 +116,9 @@ def _at_rest(data_dir, pipeline_dir):
                                "Report copies (the pipeline)": copies})
         rows.append(backup_row(data_dir))
         try:
-            db_row = db_backup_row(data_dir)
-        except Exception:                                # noqa: BLE001  the page stands without it
-            db_row = None
-        if db_row:
-            rows.append(db_row)
+            rows += [r for r in (db_backup_row(data_dir), pipeline_backup_row(data_dir)) if r]
+        except Exception:                                # noqa: BLE001  the page stands without them
+            pass
         if copies_row:
             rows.insert(2, {k: str(copies_row.get(k) or "") for k in ("what", "path", "state", "detail")})
         _AT_REST.update(at=time.time(), data={"rows": rows, "summary": at_rest.summary(rows)})
@@ -177,17 +175,28 @@ def backup_row(data_dir):
 def db_backup_row(data_dir):
     """The report database's dumps (manage/backup.sh --with-db, data/update/db_backup_status.json), with the bell's
     verdict; None before its first status (the row would only make the summary "unknown")."""
+    return _own_status_row(data_dir, "Report database backups", "db_backup_status.json")
+
+
+def pipeline_backup_row(data_dir):
+    """The pipeline's settings (manage/backup.sh --with-pipeline), the same way; what was left out of the archive is named."""
+    return _own_status_row(data_dir, "Backups of the pipeline's settings", "pipeline_backup_status.json")
+
+
+def _own_status_row(data_dir, what, name):
     import backup_fresh
-    st = backup_fresh.read(data_dir, ("update/db_backup_status.json",))
+    st = backup_fresh.read(data_dir, (f"update/{name}",))
     if st is None:
         return None
     if st is backup_fresh.UNREADABLE:
-        return {"what": "Report database backups", "path": "", "state": "unknown", "detail": "its status file cannot be read"}
+        return {"what": what, "path": "", "state": "unknown", "detail": "its status file cannot be read"}
     problem, line = backup_fresh.verdict(st, time.time(), False)
     ar = st.get("at_rest") if isinstance(st.get("at_rest"), dict) else {}
     detail = (f"{line}, {int(st.get('bytes') or 0) / 1e6:.1f} MB; {ar.get('detail') or 'its volume was not looked at'}"
               if not problem else f"NEEDS A LOOK: {line}")
-    return {"what": "Report database backups", "path": str(st.get("where") or ""),
+    if st.get("ok") and st.get("why"):
+        detail = f"{detail}; {str(st['why'])[:300]}"
+    return {"what": what, "path": str(st.get("where") or ""),
             "state": str(ar.get("state") or "unknown") if st.get("ok") else "unknown", "detail": detail}
 
 
@@ -380,6 +389,7 @@ def snapshot(ctx):
         "machine": _machine(data_dir),
         "at_rest": _at_rest(data_dir, pdir),
         "heavy_limits": (ctx["heavy_limits"] if ctx.get("heavy_limits") else None),
+        "address_limits": (ctx["address_limits"]() if ctx.get("address_limits") else None),
         "pipeline": {"found": bool(pdir), "last": pstat, "schedule": sched, "schedule_readable": sched_ok,
                      "mail_tls_off": tls_off},
         "front": _front(),

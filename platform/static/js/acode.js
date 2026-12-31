@@ -123,7 +123,7 @@
   } };
   // infections from the services side: the hosts calling botnet sinkholes, with the sinkhole code per services report
   function sinkholeRows(sec, x) {
-    if (!x.infections.length) { sec.append(empty("None of these hosts is in the network communications reports of the report day.")); return; }
+    if (!x.infections.length) { sec.append(empty(window.LGLoader.none(x.awaited, "None of these hosts is in the network communications reports of the report day."))); return; }
     sec.append(el("p", "ax-xsum", `${pl(x.infections_hosts, "host")} of the selection ${x.infections_hosts === 1 ? "is" : "are"} in the network communications reports:`));
     const ul = el("ul", "ax-list");
     // one row and one code per infection, its services reports named (the user, 2026-11-19: not one per report)
@@ -135,7 +135,7 @@
   }
   // CVEs and issues from the services side, on the hosts of a network communications code
   function issueChips(sec, x) {
-    if (!x.issues.length) { sec.append(empty("No CVE or issue on these hosts in the services reports of the report day.")); return; }
+    if (!x.issues.length) { sec.append(empty(window.LGLoader.none(x.awaited, "No CVE or issue on these hosts in the services reports of the report day."))); return; }
     // each CVE or issue with the services reports it was found in
     const ul = el("ul", "ax-list ax-iss-list");
     for (const i of x.issues) {
@@ -170,7 +170,7 @@
   }
   // the services reports these hosts are in, with their pattern combinations
   function serviceRows(sec, x) {
-    if (!x.services.length) { sec.append(empty("None of these hosts is in the services reports of the report day.")); return; }
+    if (!x.services.length) { sec.append(empty(window.LGLoader.none(x.awaited, "None of these hosts is in the services reports of the report day."))); return; }
     for (const s of x.services) {
       const c = el("article", "ax-card");
       const hd = el("header", "ax-card-h"); hd.append(el("div", "ax-card-t"), el("span", "ax-fig", x.tally ? `${fmt(s.hosts)} of ${pl(x.tally.devices, "device")}` : pl(s.hosts, "device")));
@@ -183,7 +183,7 @@
         ul.append(codeRow(k.code, `${s.title}: ${k.items.join(" + ")}`, what, `${pl(k.records, "record")} · ${pl(k.hosts, "host")}${k.repeat ? ` · ${fmt(k.repeat)} with several records (one day)` : ""}`));
       }
       if (ul.children.length) c.append(ul);
-      if (bare) c.append(empty(`${pl(bare, "host")} carry no pattern value that 5 or more hosts share here: counted, not shown.`));
+      if (bare) c.append(empty(`${pl(bare, "host")} carry no pattern value that 5 or more hosts share on the whole report day: counted, not shown.`));
       if (s.combinations_total > s.combinations.length) c.append(el("p", "ax-hint", `The ${s.combinations.length} most frequent of ${fmt(s.combinations_total)} sets.`));
       sec.append(c);
     }
@@ -319,7 +319,7 @@
     const cve = section("cve", "CVEs and issues", d.section === "issues" ? "The CVEs and issues in exactly the analyst's records, with their combinations." : `What the services scans found on these hosts${mem}.`, rest);
     if (d.section === "issues") nameCards(cve, d); else counted(issueChips, cve);
     // 3. services
-    counted(serviceRows, section("svc", "Services", `The services reports these hosts are in${mem}, with their pattern combinations. A value is shown only when 5 or more hosts share it.`, rest));
+    counted(serviceRows, section("svc", "Services", `The services reports these hosts are in${mem}, with their pattern combinations. A value is shown only when 5 or more hosts share it on the whole report day; the numbers here count this selection.`, rest));
     // 4. across reports
     if (!acrossOnly) acrossRows(section("x", "Across reports", "Every name's hosts followed into its other reports that day: what each carried in each report. Patterns that run through every report come first."), d);
     // the reply to the analyst, on the finding

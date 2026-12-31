@@ -100,7 +100,7 @@ try:
        and {t["cve"] for t in iss["techniques"]} == {"CVE-2099-1001", "CVE-2099-1002"}, iss and iss.get("cves"))
     ok("an issue that names no mapped CVE gets none", am.issue_attack({"kind": "issue", "title": "Expired certificate"}, "Expired certificate") is None)
     lines = AM.attack_lines(iss)
-    ok("PDF / CSV text: the CVE, the plain-words mapping, the version note", any("CVE-2099-1001: T1071.001 Web Protocols (what attackers gain first; CTID mapped T9001" in ln for ln in lines), lines[:1])
+    ok("PDF / CSV text: the CVE, the plain-words mapping, the version note", any("CVE-2099-1001: T1071.001 Web Protocols: what attackers gain first (CTID mapped T9001" in ln for ln in lines), lines[:1])
 
     print("advisories: CVE techniques under the reviewed-only rule")
     devices = [{"ip": "192.0.2.5", "cves": ["CVE-2099-1002"], "reports": [], "labels": [], "categories": []}]

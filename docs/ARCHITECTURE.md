@@ -1,6 +1,6 @@
 # Architecture and threat model
 
-How Looking Glass is built, what an attacker would want, what stops them, and what remains. Controls: [Security](SECURITY.md); the audit log: [How the audit log proves itself](AUDIT_LOG_PROOF.md).
+Controls: [Security](SECURITY.md); the audit log: [How the audit log proves itself](AUDIT_LOG_PROOF.md).
 
 ---
 
@@ -44,7 +44,7 @@ flowchart TD
 |---|---|---|---|
 | **Pipeline** (`database/`) | Fetches, checks, unzips and loads the reports (every 30 minutes recommended; mailbox read-only, or the report API) | the installer's cron, outside the sandbox | its folders; its database through `lookingglass_pipeline` |
 | **MongoDB** | One document per report row | `mongod` | n/a |
-| **Platform** (`platform/`) | The web app and its portals | systemd with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` (only its folder, `shared/` and named files, read-only); nothing in `data/` can be run | only `data/`; the database through the read-only `lookingglass_ro` |
+| **Platform** (`platform/`) | The web app and its portals; starts its own `manage/fetch_offline_names.py` for public lists | systemd with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` (only its folder, `shared/` and named files, read-only); nothing in `data/` can be run | only `data/`; the database through the read-only `lookingglass_ro` |
 | **Unusual activity counter** (`unusual_worker.py`) | Hourly counts against each network's own normal; no address | own timer, same sandbox | only `data/` |
 | **Connector sender** (`connectors_worker.py`) | Every 15 minutes, to targets an administrator turned on | own timer, same sandbox | only `data/` |
 | **Update helper** (`deploy/update_run.py`) | Installs a release tag signed with the maintainer's key, on request in Settings | own systemd path unit, started by a request in `data/update/` | the Looking Glass folder; `data/` read-only except `data/update/` |
@@ -64,7 +64,7 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 2. **Checked:** DKIM, zip limits; special reports loaded apart.
 3. **Stored:** one document per CSV row; duplicates refused by a unique index.
 4. **Seen** by role: analysts see addresses; researchers masked threat data; management numbers; external viewers
-   three masked pages (`external_access.py`); the auditor the audit log.
+   three masked pages (`external_access.py`); the auditor the audit log and LG Activity.
 5. **Followed up** as a finding (a channel; every hand-over names a person), then **advised:** one advisory per
    organisation.
 6. **Audited** in a hash-chained log the auditor verifies offline.
@@ -79,11 +79,12 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 | B4 | Network → platform | HTTP requests | `ACCESS_MODE` and allow list; host-name check; HTTPS for remote sign-in; size limits; Caddy in front, Looking Glass on 127.0.0.1 |
 | B5 | Signed-in user → data | API calls | permissions and masking on the server; CSRF token and same-origin checks |
 | B6 | Platform → pipeline | setting requests | re-checked by the pipeline; loosening needs a server-side confirmation bound to the request's SHA-256, except the mail server's expired certificate (A4) |
-| B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS from Cloudflare or Google when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`); no constituent IP address |
+| B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS from Cloudflare or Google when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`), and a visitor's address to an external source an administrator enabled (`outside_sources.py`); no constituent IP address, as the constituency's AS numbers or ranges tell it; a key only to its own source (Settings → Keys) |
 | B8 | Server → auditor | the proof package | verified off the server against an earlier head and signed daily checkpoints (copies: `AUDIT_CHECKPOINT_COPY_DIR`) |
 | B9 | Analyst → the Looking Glass creator | a decoding request | by hand only: up to 5 request lines, values as `<value>`, addresses as `<address>`, path segments as `<seg>`, `<n>`, `<long>` or `<email>` (best effort: the administrator checks the lines); no host, user agent or count; TLP confirmed; logged as an export; a private report on [HTTP Requests Decoding](https://github.com/anonghosty/http-requests-decoding) |
 | B10 | Platform → pipeline | the quarterly purge permit | only for a VALID quarterly report, purge confirmed (`purge_confirmed.json`); the pipeline recomputes the dates, refuses a late or differing permit or a cutoff within 31 days, deletes only report rows, once per quarter |
 | B11 | Platform → the CSIRT's OpenCTI or MISP | own analysis per report day; never raw rows, findings, notes, names or codes | administrators only, a fresh check on every change; HTTPS, certificate checked, address pinned, internal and reserved refused; no redirects, 20 seconds, 1 MB; key encrypted (`CONNECTOR_KEY_SECRET`); every send audited |
+| B12 | Server → the second computer (optional) | audit entries, web requests, encrypted backups | SSH, host key pinned, one key that starts one program which only adds; an account of its own that reads only these; names and details sealed to the backup key ([After a break-in](AFTER_A_BREAK_IN.md)) |
 
 ## 4. What an attacker would want
 
@@ -98,6 +99,7 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 | **Accounts and roles** | `data/users.json`, roles | A role change opens everything above |
 | **Passkeys** | `data/passkeys.json` (mode 600) | An added passkey is a lasting way in |
 | **Connector keys** | `data/connector_keys.enc` (mode 600, under `CONNECTOR_KEY_SECRET`) | They write into the CSIRT's OpenCTI or MISP |
+| **Keys of outside sources** | `data/source_keys.enc` (the same) | Look-ups in the CSIRT's name |
 | **The code book** | `data/combo_codes.json` | The selection behind every code |
 
 ## 5. Who might attack, and what stops them
@@ -116,8 +118,9 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 | Become the first administrator | One-time setup code readable only on the server; HTTPS from another computer |
 | Inject script through report values | Inserted as text; CSP with nonce for scripts and styles, no eval; formula-safe CSV |
 | Relay a password and code through a look-alike site | Passkeys on `public` installations; internet sign-ins to an internal installation reported in the bell |
-| Harmful text in a request, read later in the visitors' log | Shown as text only, unusual characters as their numbers; the log's size is limited |
-| Slow connections | Caddy, with time and connection limits; where the bell says it is missing, run `deploy/caddy_front.sh adopt` once |
+| Harmful text in a request, read later in the visitors' log | Shown as text, unusual characters as numbers; the log's size is limited |
+| Two strangers are taken for one visitor | Shown only as a clue, in a host's window |
+| Slow connections | Caddy, with time and connection limits; where the bell says it is missing, `deploy/caddy_front.sh adopt` |
 | Learn internals from errors | Only messages written for the reader (`user_words.py`) |
 | Probe the health check | `/healthz` answers this computer only |
 
@@ -126,7 +129,7 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 | Threat | Control |
 |---|---|
 | A forged "Shadowserver" report | DKIM on the message as downloaded, From bound to the signer; a parser mismatch is `permerror`; `MAIL_AUTH=enforce` holds back failures |
-| Mail signed by their own domain | Quarantined, nothing loaded, counted apart (Not from Shadowserver); files kept up to `QUARANTINE_MAX_MB`, purged after `QUARANTINE_KEEP_DAYS`; records kept |
+| Mail signed by their own domain | Quarantined, nothing loaded, counted apart (Not from Shadowserver); files kept up to `QUARANTINE_MAX_MB`, purged after `QUARANTINE_KEEP_DAYS`; records kept (`QUARANTINE_RECORD_DAYS`) |
 | A genuine signed report changed on the way | More of a header the pipeline reads than signed, or a needed one unsigned: not a pass |
 | Zip bomb, full disk or path climbing | Limits on real bytes (size, ratio, files) and name length; `ZIP_KEEP_FREE_MB` of disk kept free, attachments included; bombs and password-protected zips quarantined |
 | A report that stops loading for good | Bad rows counted, the rest loads; a file that kills its loader twice goes to `quarantine/loader/`; one run at a time (`shared/.pipeline.lock`) |
@@ -178,7 +181,8 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 | Write outside `data/` | systemd sandbox (`systemd-analyze verify`); no `/run/user` or D-Bus, so no self-confirmation |
 | Forge a purge permit | Needs the administrator's confirmation; see B10; audited |
 | Point a connector inside | `connector_net.py`: the B11 network checks |
-| A shell as the Linux user, outside the sandbox | The operator's part: protect that account, as it runs both programs (SSH keys, no shared password, no passwordless sudo) |
+| Have the location data download start something else, or without end | Our own script, a fixed list of words, no shell; one at a time, one start an hour |
+| A shell as the Linux user, outside the sandbox | The operator's part: protect that account (section 6) |
 
 ### A5. Someone who edits the audit log
 
@@ -186,7 +190,7 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 |---|---|
 | Change, insert or remove an entry | Hash chain; its end compared with `audit.head` before each new entry, a mismatch recorded; removed archives leave their last link |
 | Delete an archive and plant notes | Chain checked from seal to head; notes matched to rotations |
-| Rewrite the whole chain with server control | Checkpoints copied off the server (`AUDIT_CHECKPOINT_COPY_DIR`) and the auditor's earlier head show it, for the entries up to them |
+| Rewrite the whole chain with server control | Checkpoints copied off the server (`AUDIT_CHECKPOINT_COPY_DIR`) and the auditor's earlier head show it, for the entries up to them; [a second computer](AFTER_A_BREAK_IN.md) for each entry that arrived there before |
 
 ## 6. What remains
 
@@ -198,9 +202,9 @@ Accepted, or left to the operator:
 - **Keep Looking Glass on a Linux file system where only root and its own accounts can write** (not a Windows drive): the pipeline's code checks and Settings → Workers need it.
 - **Set `MAIL_AUTH=enforce`** once genuine Shadowserver mail passes the check, so that failing mail is held back, or use the report API.
 - **Send advisories over a channel the recipient already knows,** with a contact they can call back.
-- **Keep `REF_SECRET` and `CONNECTOR_KEY_SECRET` in `.env` only,** and change them after a leak, the second together with the connector keys.
+- **Keep `REF_SECRET` and `CONNECTOR_KEY_SECRET` in `.env` only,** and change them after a leak, the second together with the keys stored under it.
 - **Give each person the smallest role that does the job, and review the data access log:** exports, copies and host-level views are in it. Trace a leak looks for who copied a leaked text.
-- **After sign-in the browser contacts Mapbox and unpkg:** they see the viewer's address and time, no report data.
+- **After sign-in the browser contacts Mapbox and unpkg:** they see the viewer's address and time, no report data. The service itself asks Mapbox for each new place name while a day loads, also with nobody on the map.
 - **"Devices" are IP addresses:** NAT and DHCP skew counts.
 - **One server, no failover:** keep backups elsewhere.
 - **Choose Passkey as the sign-in check** (`SIGNIN_CHECK`) wherever people sign in over the internet: a passkey works only on the real site.
@@ -242,10 +246,10 @@ Accepted, or left to the operator:
 | A09 Security logging and monitoring failures | Hash-chained audit log and the administrators' bell |
 | A10 Server-side request forgery | A fixed list of services plus checked connectors; a CI guard fails any other outbound call |
 
-Static analysis (Bandit, CodeQL, Ruff, ShellCheck) and the full test suite, with the sender check's saved fuzz inputs, run before every release.
+Static analysis (Bandit, CodeQL, Ruff, ShellCheck) and the full test suite run before every release.
 
 ## 8. Keeping this page true
 
-A feature crossing a boundary or touching an asset adds its section 5 row in the same release; a fixed risk moves from
+A feature crossing a boundary or touching an asset adds its section 5 row at once; a fixed risk moves from
 section 6 to 5. [How a release is checked](REVIEWERS.md#6-how-a-release-is-checked); this page and Security are checked
 against the CHANGELOG.

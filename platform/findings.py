@@ -16,6 +16,8 @@ Closed. No address is ever part of a finding, so researchers, management, analys
 API: GET /api/findings?state=open|all, POST /api/findings/<id>/status {status, comment, rev}.
 Made by notes.py (POST /api/notes with finding: {title}). Installed from app.py: findings.install(app, ctx).
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -59,6 +61,8 @@ def acted_role(item, step=None):
     if (step.get("role") or item.get("role")) != "admin":
         return ""
     k = step.get("kind") or ""
+    if item.get("activity"):
+        return step.get("acted") or ""                 # whose step it was: said when it was made (visitor_reports.py, set_status)
     first = (item.get("history") or [None])[0] is step
     if first:
         return "analyst" if item.get("origin") == "analyst" else "researcher"
@@ -187,6 +191,18 @@ def write_json(path, data, indent=1):
         except OSError:
             pass
         raise
+
+
+@contextlib.contextmanager
+def one_writer(folder):
+    """Held while a file of this folder is read, changed and written: one at a time, whatever object does it, in this process and in any other.
+    The folder itself is locked (flock), so no lock file is left. OSError when it is not there."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 # ---- what viewers who do not see hosts get of the findings (researchers, management, advisors, demo mode)
@@ -326,6 +342,8 @@ class Findings:
         self.people_of = lambda kind: []          # app.py: the active accounts that do that job (manager, researcher, analyst)
         self.title_of = lambda n: n               # app.py: a services report's readable title
         self.advisories_of = lambda fid: []       # advisory.py: a finding's advisories (no address)
+        self.activity_of = lambda fid: None      # visitor_reports.py: an activity report's code, state and reports (no address)
+        self.activity_text = lambda fid, text: text    # visitor_reports.py: a text for such a finding, "Host 3" in the place of an address
         self.asked_of = lambda code: ""           # acodes.py: what an analyst's code asks the researchers for
         self.acode_name = lambda code: None       # acodes.py: an analyst code's label as served (None: not known here)
         self.stepped_out_of = lambda kind: []     # app.py: administrators in Peace of mind (intel_match_api._stepped_out)
@@ -807,9 +825,9 @@ class Findings:
             self._save()
             return item, ""
 
-    def set_status(self, fid, status, comment, user, role, to=None, is_manager=False, rev=None):
+    def set_status(self, fid, status, comment, user, role, to=None, is_manager=False, rev=None, acted=""):
         """Moving a finding by hand: management's or an administrator's only (finding_rules.py). rev: how many steps of its
-        history the person saw (_shown); one that has more by now is not moved."""
+        history the person saw (_shown); one that has more by now is not moved. acted: whose step it is, on an activity report."""
         with self.lock:
             self._still_there(to, next((k for k, s in TO_STATUS.items() if s == status), "management"))
             self._load()
@@ -834,6 +852,8 @@ class Findings:
                 rv["decision"] = "withdrawn"
             item["status"] = status
             h = {"status": status, "user": user, "role": role, "at": round(time.time(), 3), "comment": comment[:MAX_COMMENT], "to": to or ""}
+            if acted:
+                h["acted"] = acted
             if status == "advisor":
                 h["approval"] = True                       # management sent it to the advisor: its approval (finding_rules.py)
             item["history"].append(h)
@@ -985,6 +1005,7 @@ class Findings:
                 **(lambda bt: {"beacon_code": x["beacon_code"] if bt else "", "beacon_text": bt})(
                     ((describe(x["beacon_code"]) if describe and x.get("beacon_code") else "") or "")),
                 "beacon_selection": x.get("beacon_selection") or "",
+                "activity": self.activity_of(x["id"]) if x.get("activity") else None,
                 # its advisories (advisory.py): reference, organisation, state; the advisor marks a drafted one as sent here
                 "advisories": self.advisories_of(x["id"]) if x.get("review") else []}
 
@@ -1140,10 +1161,19 @@ def install(app, ctx):
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
         b = reqjson.obj()
+        report, manager = bool((f.get(fid) or {}).get("activity")), bool(hp("management") or hp("settings"))
+        if report and b.get("status") != "closed":
+            return jsonify(error="This is an activity report: its steps are made in the report itself."), 409
         status = str(b.get("status") or "")
         comment = str(b.get("comment") or "").replace("\r", "").strip()[:MAX_COMMENT]
         if not storable(comment, b.get("to"), status):
             return jsonify(error=UNSTORABLE), 400
+        if report:                                         # closing it ends the report: management's, with the reason
+            if not manager:
+                return jsonify(error=finding_rules.NOT_YOURS), 403
+            if not comment:
+                return jsonify(error="Give the reason for closing it."), 400
+            comment = f.activity_text(fid, comment)
         to = None
         kind = next((k for k, s in TO_STATUS.items() if s == status), None)
         if kind:                                           # a hand-over names the person it goes to
@@ -1154,7 +1184,7 @@ def install(app, ctx):
         rev = b.get("rev")                                 # none: a page opened before the update that brought it
         if rev is not None and type(rev) is not int:
             return jsonify(error=CHANGED), 409
-        item, err = f.set_status(fid, status, comment, user, role, to, is_manager=bool(hp("management") or hp("settings")), rev=rev)
+        item, err = f.set_status(fid, status, comment, user, role, to, is_manager=manager, rev=rev, acted="management" if report else "")
         if not item:
             return jsonify(error=err), 409 if err == CHANGED else 404 if "No such" in err else 403 if err == finding_rules.NOT_YOURS else 400
         ctx["audit"].add("finding_status", user=user, target=f"#{fid} {item['name']}",
@@ -1182,6 +1212,8 @@ def install(app, ctx):
             return jsonify(error=UNSTORABLE), 400
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
+        if (f.get(fid) or {}).get("activity"):
+            return jsonify(error="This is an activity report: its steps are made in the report itself."), 409
         to = None
         if accept:
             to, err = f.recipient("analyst", b.get("to"))
@@ -1206,6 +1238,8 @@ def install(app, ctx):
             return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
+        if (f.get(fid) or {}).get("activity"):
+            return jsonify(error="This is an activity report: its steps are made in the report itself."), 409
         b = reqjson.obj()
         choice = b.get("choice")
         if choice not in ("both", "researcher", "analyst", "reject"):
@@ -1254,6 +1288,8 @@ def install(app, ctx):
                 return jsonify(error=f"{c} is not a code known here."), 400
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
+        if (f.get(fid) or {}).get("activity"):
+            return jsonify(error="This is an activity report: its steps are made in the report itself."), 409
         user, role = me()
         item, err = f.reply(fid, text, codes, user, role, none_found)
         if not item:

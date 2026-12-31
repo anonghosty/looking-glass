@@ -78,8 +78,9 @@ report file kept and not loaded.
 **The sender check's quarantine** (`quarantine/mail_auth/`) holds reports held back by `MAIL_AUTH=enforce` until an
 administrator releases them, and e-mails neither validly signed by `MAIL_AUTH_DOMAIN` nor sent From it, never loaded; and, whatever
 `MAIL_AUTH` says, a copy of each e-mail that could not be processed, to be read again ([TROUBLESHOOTING](TROUBLESHOOTING.md)).
-Files older than `QUARANTINE_KEEP_DAYS` (10) are purged each run, their record kept; a confirmed release is taken first. Without
-room (`QUARANTINE_MAX_MB`, `ZIP_KEEP_FREE_MB`) only the record is kept ([how to get the files](TROUBLESHOOTING.md)).
+Files older than `QUARANTINE_KEEP_DAYS` (10) are purged each run, their record kept (`QUARANTINE_RECORD_DAYS`); a confirmed
+release is taken first. Without room (`QUARANTINE_MAX_MB`, `ZIP_KEEP_FREE_MB`) only the record is kept
+([how to get the files](TROUBLESHOOTING.md)).
 An e-mail released again replaces its earlier folder in `quarantine/mail_auth/released/`.
 A release request not taken within the keep time lapses. A purged report, one using a reserved attachment name (`RELEASE`, `meta.json`, `held-message.eml`) or one with no file left is never
 released (`mail_auth.py release` refuses too).
@@ -109,10 +110,11 @@ manage/manage_users.py help                 # every command: passwd, mfa, passke
 
 **Lifting a sign-in lock.** Two ways, both for administrators only and audited:
 
-- **Admin → Locked sign-ins**, inside the running Looking Glass: any administrator who signed in within the last
-  12 hours, also from the locked address itself. It asks for a fresh code or passkey each time; a lift from a locked
-  address rings the administrators' bell for 7 days. There, an older "stay signed in" session cannot sign in again while
-  the lock runs: another administrator lifts it, or the server command below.
+- **LG Activity → Access locks**, inside the running Looking Glass: any administrator who signed in within the last
+  12 hours, also from the locked address itself, where a [known browser](SECURITY.md#known-browsers) can still sign in. It asks
+  for a fresh code or passkey each time; a lift from a locked address rings the administrators' bell for 7 days. An address
+  locked as a visitor too: lift the sign-in lock first, then the one under Locked visitors. With [the door](CONFIGURATION.md#the-door)
+  on, the website stays closed to it: use another address, or `sudo lg-door never ADDRESS` on the server.
 - **`manage/unlock_signin.py`** on the server, when no administrator can get in. It writes the data folder itself, so it
   refuses while the service runs; it asks for an administrator's name, password and code. In the platform folder, `list`
   first; stop the service only when that answers:
@@ -151,12 +153,18 @@ Renewing a bought certificate:
 
 **Caddy** updates itself through Ubuntu's automatic updates. If the bell says it did not, run
 `sudo deploy/caddy_front.sh update`: it checks the repository key's pinned fingerprint (changes nothing if it differs),
-updates Caddy only and checks the site.
+updates Caddy only and checks the site. Looking Glass needs Caddy 2.9.0 or later: with an older one, setup stops
+and says how to update it; a renewed certificate still goes through.
 
 **Who asked for what, from outside:** Caddy keeps its own log in `/var/log/looking-glass-caddy/`: `requests.log` (address,
 time, page, result, also while Looking Glass is down) and `tls-refused.log` (connections that ended before a request). It
-leaves out what follows a `?`, cookies and all other headers. At most 30 days and 130 MiB. Read it with
+keeps the browser's name for itself (User-Agent) and the connection's TLS version, cipher and protocol, each cut, and one word:
+`led` when the browser said how it came here, `alone` when nothing was said; from where is not kept. It
+leaves out what follows a `?`, cookies and all other headers; for a page that does not exist, Looking Glass itself keeps what
+follows the `?` for 7 days, and a report its own extract until 30 days after its case is closed ([data folder](CONFIGURATION.md#files-in-data)). At most 30 days and 130 MiB. Read it with
 `sudo less /var/log/looking-glass-caddy/requests.log`. It holds visitors' addresses: treat it as personal data.
+Requests answered 429 stand in it too; the service's journal has one line a minute for them instead: how many, from how
+many addresses.
 
 **The report feed:** [CONFIGURATION.md](CONFIGURATION.md#the-report-feed); the Task monitor shows the last read. Bell
 messages: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-report-feed).
@@ -180,17 +188,20 @@ Best: a fixed address (a DHCP reservation) or a name.
 
 ## Backups
 
-**Daily** at 04:40 UTC (plus up to 20 minutes), `deploy/backup_timer.sh` runs `manage/backup.sh --with-db --prune` as
-the service's user, in a sandbox that may write only the backup folder and `data/update/`. It saves the platform folder
-(not `.venv` or `backups/`) and the report database (`mongodump`, read-only account from
-`sudo deploy/backup_timer.sh db-account`), each encrypted, with a signed `.sha256`. **Not saved:** the pipeline's folder
-(`.env`, `secrets/`, mail record, report files). Copy its `.env` and `secrets/` yourself, encrypted. Only this run prunes:
+**Daily** at 04:40 UTC (plus up to 20 minutes), `deploy/backup_timer.sh` runs `manage/backup.sh --with-db --with-pipeline
+--prune` as the service's user, in a sandbox that may write only the backup folder and `data/update/`. It saves the
+platform folder (not `.venv` or `backups/`), the report database (`mongodump`, read-only account from
+`sudo deploy/backup_timer.sh db-account`) and the pipeline's `.env`, key files in `secrets/` and mail record, each
+encrypted, with a signed `.sha256`. **Not saved:** report files, `quarantine/`, key files outside `secrets/` (named in Task monitor), and
+LG Activity's attack stories with their cases (`activity_cases.json`), what it keeps of linked hosts (`activity_groups.json`:
+a backup would keep it past its 180 days) and external sources' answers (`outside_sources.json`).
+A pipeline of another account is "not set up": copy its `.env` and `secrets/` yourself, encrypted. Only this run prunes:
 the newest `BACKUP_KEEP` (7) and all younger than `BACKUP_KEEP_DAYS` (14) stay. The bell and Task monitor warn when a backup
 failed, is unsigned, not set up or older than `BACKUP_STALE_HOURS` (26)
 ([what to do](TROUBLESHOOTING.md#the-backup-needs-a-look)). `deploy/backup_timer.sh status`, `run` or `remove`.
 
 **Where:** `BACKUP_DIR` in `.env` (a full path; default `~/backups`), ideally another disk or a share mounted in
-/etc/fstab, or copy the files off the server. Refused: `/`, the home or its dot-folders, and the platform folder (except
+/etc/fstab, or sent to [a second computer](#a-second-computer). Refused: `/`, the home or its dot-folders, and the platform folder (except
 `backups/`), inside or above it. Purged rows stay in the dumps until pruned.
 
 > **Condition: no public key, no backup.** `manage/backup.sh` refuses (exit code 3, "NOT BACKED UP") until your public
@@ -199,41 +210,50 @@ failed, is unsigned, not set up or older than `BACKUP_STALE_HOURS` (26)
 **By hand,** as the service's user (root is refused):
 
 ```bash
-manage/backup.sh [--with-db] [folder]                              # default BACKUP_DIR; a second one in the same second: -2
+manage/backup.sh [--with-db] [--with-pipeline] [folder]            # default BACKUP_DIR; a second one in the same second: -2
 manage/verify_backup.sh [--identity KEY] [archive] [key.pub]       # the signature and checksum; with your private key, .env and the files
-manage/restore_check.sh --identity KEY [archive] [key.pub]         # rehearse a restore
+manage/restore_check.sh --identity KEY [--checkpoint FILE] [archive] [key.pub]   # rehearse a restore
 ```
-A file that changes while being read is noted, the archive kept; any other failure or stop leaves no half-made
-one.
+A file that changes while being read is noted; any other failure leaves no archive. `--checkpoint` compares the audit
+log with a [signed checkpoint](#audit-checkpoints) kept off this server, its `.sig` beside it: give one made **before**
+the backup.
 
 **The key.** The server keeps only the public key; the private key stays with you, off the server: no restore without it
-([step by step](#making-the-backup-key-step-by-step)).
+([step by step](#making-the-backup-key-step-by-step)). The pipeline's archive holds the mailbox password, the report API's
+secret and its database password, and is encrypted like the others: the key opens them too, so guard it like them.
 The guided installer adds `age` when available, else `sudo apt install age`. `--unencrypted` makes a plain
-platform archive (not recommended; never the database).
+platform archive (not recommended; never the database or the pipeline).
 
 **Signed.** The checksum is signed with the [audit checkpoints](#audit-checkpoints) key and audit-logged ("Backup
 checksum signed"). Keep a copy of `data/audit_signing/signing_key.pub` with your backups for `verify_backup.sh` and
 `restore_check.sh` elsewhere; both fail without the signature, that key or the `.sha256` (`--allow-unsigned` for an
 archive from before signing).
 
-**Rehearse the restore** regularly and after each backup change: `manage/restore_check.sh --identity <your private key>`
-checks `.env`, accounts, roles, settings, the TLS certificate and the audit log in a temporary folder. It ends with
-"RESULT: restorable" or what is missing.
+**Rehearse the restore** regularly and after each backup change, as the service's user (root is refused):
+`manage/restore_check.sh --identity <your private key>`
+checks `.env`, accounts, roles, settings, whether saved keys open, the TLS certificate and the audit log in a
+temporary folder. It ends with "RESULT: restorable" or what is missing.
+"NOT OPENED" does not say that the archive is damaged (the checksum does): keep archive and key, and do what it says next.
 
 **Restore.**
 1. Check the archive: `manage/verify_backup.sh --identity <your private key> <archive> <signing_key.pub>`.
 2. Stop the service (`sudo systemctl stop looking-glass`) and move the current folder aside.
-3. Unpack it in the parent folder: `age -d -i <your private key> <archive> | tar -xz` (or
-   `gpg --decrypt <archive> | tar -xz`; an unencrypted one: `tar -xzf <archive>`).
+3. Unpack it in the parent folder, age or GnuPG alike: `bash <the folder moved aside, or the release's platform folder>/manage/backup_crypt.sh
+   <archive> <your private key> | tar -xz` (an unencrypted one: `tar -xzf <archive>`).
 4. Run `deploy/install.sh` (recreates `.venv`, keeps `.env`) and start the service. Then
    `manage/manage_users.py first`: a backup from before the first administrator was chosen has none marked.
 5. Sign in, open **Audit portal → Integrity and evidence** and verify the log; note the new signing key's fingerprint.
-6. The report database, with an account that may write: `age -d -i <your private key> <name>-db-<time>.archive.gz.age |
-   mongorestore --archive --gzip`.
-7. The pipeline: install it again, then put its `.env` and `secrets/` back.
+6. The report database, with an account that may write: `bash manage/backup_crypt.sh <name>-db-<time>.archive.gz.age
+   <your private key> | mongorestore --archive --gzip` (with GnuPG the name ends in `.gpg`).
+7. With a second computer: `sudo deploy/evidence_feed.sh install` again ([why](#a-second-computer)).
+8. The pipeline: install it again, then `manage/restore_pipeline.sh --replace --identity <your private key>
+   <name>-pipeline-<time>.tar.gz.age`. What was there goes to its `env_backups/`; its `MONGO_` lines stay.
 
+LG Activity starts its cases anew: a story still in the log is a new case, also one that was closed. What it kept of
+linked hosts is lost: it tells of no earlier visitor any more. External sources keep their switches and start the
+day's counts anew.
 `data/users.json` put back signs out everyone whose account differs in it.
-The audit log comes back as at backup time; later checkpoints point past its end (the verifier says so).
+The audit log comes back as at backup time; later checkpoints point past its end.
 Note the restore and both key fingerprints with the audit papers.
 
 > **Caution: keep `data/person_code.key` with `data/`.** It makes the people codes pages show instead of sign-in names,
@@ -274,18 +294,40 @@ Make the key **once**. The **private key** opens every backup and never goes on 
 3. `age-keygen -y looking-glass-backup-key.txt | Out-File -Encoding ascii backup_public_key`
 4. In WSL: `cp /mnt/c/Users/<you>/backup_public_key ~/looking-glass/platform/` (or the `WorkingDirectory` that
    `systemctl show -p WorkingDirectory looking-glass.service` names).
-5. Run `manage/backup.sh` once in WSL (first `sudo apt install age` there if it is missing); it should end with an
-   `.age` file.
+5. In WSL, run `manage/backup.sh` once (first `sudo apt install age` there if it is missing); it should end with an `.age` file.
 6. `manage/restore_check.sh --identity /mnt/c/Users/<you>/looking-glass-backup-key.txt` should end with "RESULT:
    restorable".
 7. Move `looking-glass-backup-key.txt` off the computer (plus a second copy) and delete it from the Windows folder.
 
 Key files saved on Windows (byte-order mark, UTF-16, Windows line endings) work as they are.
+A post-quantum key of age (its public line starts with `age1pq1`) is not supported yet: make one of the older kind.
 
 **With GnuPG:** `gpg --export --armor you@example.org > backup_public_key`, copied the same way; to open a backup,
 export your secret key (`gpg --export-secret-keys --armor you@example.org`) to a file given with `--identity`.
+For a new key choose age, or RSA or NIST P-256 without a passphrase: on Ubuntu 26.04 these opened each time in what was tried. There GnuPG may refuse a right key of its
+usual kind (ed25519/cv25519): without a passphrase Looking Glass goes round that, with one it cannot always, and GnuPG then says "Bad passphrase", typed right or not.
+If a backup does not open, open it by hand on the computer where the key was made: `gpg --decrypt <archive> | tar -xz`.
+A passphrase is asked for on the terminal. Meanwhile your key is in a private folder in `/tmp`, also when `TMPDIR` is set; it is removed at the end.
 
 **Lost private key:** make a new pair, replace `backup_public_key` and back up at once; older backups stay locked.
+
+## A second computer
+
+It keeps a copy of the audit log, the web requests and the encrypted backups. What arrived there before a break-in stays as it was:
+[what it is for, and what is sent](AFTER_A_BREAK_IN.md). Optional. You need a [backup key](#making-the-backup-key-step-by-step) and
+another Ubuntu or Debian computer that this server reaches by SSH, with its own administrators and passwords and, if you can, in
+another place.
+
+1. **On the server,** in `platform/`: `sudo deploy/evidence_feed.sh key`. It prints a line.
+2. **On the second computer:** download `lg_keep.py` from the page of the release you run, never from the server. Compare
+   `sha256sum lg_keep.py` with the sum on that page. Then `sudo python3 -B lg_keep.py setup`: paste the line, give a mailbox
+   that does not depend on the server. It sends a test mail and prints a line.
+3. **On the server:** `sudo deploy/evidence_feed.sh install`, and paste that line.
+4. **Try the alarm:** `sudo systemctl stop looking-glass-evidence`, wait 20 minutes for the mail, then `start`.
+
+`deploy/evidence_feed.sh status` (without `sudo`) says how it is; `remove` takes it away. After a restore run `install` again: the second
+computer reports that the log does not fit, which is true. Say there that you know why: `sudo lg-keep settled`. When a mail
+says "does not take" after an update, fetch the new `lg_keep.py` and run `setup` again.
 
 ## Encryption at rest
 
@@ -340,6 +382,7 @@ bell and daily in the audit log. With their password, an administrator chooses p
 | Button | What it does |
 |---|---|
 | **This is ours, keep it.** | Approves the file as it is; a later change is found again (**Changed again since it was kept as yours**). Not for HIGH files (code Python imports or the web server serves) or symbolic links. Takes back a not-ours mark |
+| No button | An editor's temporary copy of `.env`, it can hold passwords: close the editor |
 | **Not ours, move to quarantine.** | Records the decision and gives the command to run as the installation's account: `python3 deploy/verify_install.py --quarantine <path>` (moves it to `backups/quarantine-<time>/`, never deletes). On a HIGH row: **Not ours: move this imported file out**, with a warning that a HIGH file you added belongs in `live_edits/ADDED`. A marked file that changes loses its mark |
 | **Move this compiled file out** | The same for compiled Python |
 | **Undo: don't move it.** | With your password, takes the mark back until the command has run |
@@ -572,7 +615,7 @@ downloads them again; `manage/region_aliases.py` re-links report region names (n
 ### Offline name sources (`data/names_misp_galaxy.json`, `data/names_attack.json`)
 What they add: [INSTALLATION.md](INSTALLATION.md#malware-name-lists-misp-galaxy-and-mitre-attck).
 ```bash
-manage/fetch_offline_names.py [--force | --status | --full | --only kev | --schedule | --unschedule]
+manage/fetch_offline_names.py [--force | --status | --full | --only kev | --only location | --schedule | --unschedule]
 ```
 It downloads at most once a week (`--force` now; `--full` ignores `data/names_sources_state.json`; `--schedule` adds
 Mondays 04:17 to the crontab, tagged `# looking-glass-name-sources`, removed by the uninstaller). An invalid, too small
@@ -580,6 +623,9 @@ or under-70% download is refused and the old copy kept (`data/names_refresh.log`
 refresh audit-logged). Administrators can also use **Refresh sources** on the Definitions page (once an hour). It also
 fetches MITRE CTID's KEV → ATT&CK mappings (`data/attack_kev.json`); a new ATT&CK version sends affected report mappings
 back to "please check" (`data/attack_mappings.json`, rules in `data/attack_rules.json`).
+`--only location`: DB-IP City Lite and the two network lists (`data/location_refresh.json` says how it went). While they are on, the
+service also looks once an hour and renews what is 8 days old. Switched off, the files stay unused; to free the space delete
+`data/dbip-city-lite.mmdb` and `data/networks.idx`.
 
 ## Checking your installation
 

@@ -64,11 +64,6 @@
 .row .r-req .host.iss { color: #f5b54a; }
 .row .r-arrow { color: var(--muted); }
 
-/* glossary dialog (same groups as the intro glossary) */
-.svc-gl { margin-top: 12px; }
-#glossary .gl-search { width: 100%; }
-#glossary dd a { color: var(--accent); }
-
 /* drill-down rows that open an analysis */
 .drill-table tr.click { cursor: pointer; }
 

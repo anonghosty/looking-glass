@@ -3,7 +3,7 @@
 """Vulnerability (CVE) look-ups for the issues of the publicly accessible / vulnerable services platform.
 
 * NVD (NIST National Vulnerability Database): description, CVSS score and severity, weakness (CWE), dates, references.
-  Optional NVD_API_KEY in .env raises the limit from 5 to 50 requests per 30 seconds.
+  An optional key (source_keys.py) raises the limit from 5 to 50 requests per 30 seconds.
 * CISA KEV (Known Exploited Vulnerabilities catalog): whether the CVE is confirmed to be actively exploited, when CISA
   added it, known ransomware use, CISA's required action and due date. One download, refreshed daily.
 * EPSS (FIRST.org Exploit Prediction Scoring System): the probability that the CVE is exploited in the next 30 days.
@@ -28,6 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import filesig  # noqa: E402
+import source_keys  # noqa: E402
 
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
 NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId="
@@ -106,7 +107,7 @@ def _why(exc):
 
 class CveIntel:
     def __init__(self, cache_path, api_key="", logger=None):
-        self.path, self.key, self.log = cache_path, (api_key or "").strip(), logger
+        self.path, self._api_key, self.log = cache_path, source_keys.live(api_key), logger
         self.lock, self.nvd_lock = threading.Lock(), threading.Lock()
         self.calls = []                          # NVD request times (rolling 30-second window)
         try:
@@ -125,6 +126,10 @@ class CveIntel:
         self._dirty, self._batching = False, 0
 
     # ------------------------------------------------------------------ plumbing
+    @property
+    def key(self):
+        return self._api_key()
+
     def _refresh(self):
         """Other worker processes (the background check) write the cache too: merge their newer answers."""
         if time.time() - self._checked < 20:
@@ -209,12 +214,13 @@ class CveIntel:
             time.sleep(max(0.5, delay))
 
     # ------------------------------------------------------------------ sources
-    def kev(self):
-        """CISA's catalog of exploited vulnerabilities: {CVE: entry}; refreshed once a day (kept if CISA is unreachable)."""
+    def kev(self, fetch=True):
+        """CISA's catalog of exploited vulnerabilities: {CVE: entry}; refreshed once a day (kept if CISA is unreachable).
+        fetch=False: only what is cached."""
         k = self.cache["kev"]
         # after a failed download, wait KEV_RETRY before the next try: when CISA was unreachable every look-up tried again
         # and waited up to 60 s, once per CVE (external review, 2026-11-12)
-        if time.time() - k.get("t", 0) > KEV_TTL and time.time() - getattr(self, "_kev_failed", 0) > KEV_RETRY:
+        if fetch and time.time() - k.get("t", 0) > KEV_TTL and time.time() - getattr(self, "_kev_failed", 0) > KEV_RETRY:
             try:
                 d = self._get(KEV, timeout=60) or {}
                 items = {v["cveID"].upper(): {
@@ -404,7 +410,7 @@ class CveIntel:
         if nvd_have < len(ids):
             say("step", f"NVD analysis: {nvd_have} of {len(ids)} already added; the rest are added by the background "
                         f"check at NVD's pace ({'50' if self.key else '5'} requests per 30 s"
-                        f"{'' if self.key else '; an NVD_API_KEY in .env makes it 10 times faster'}).")
+                        f"{'' if self.key else '; an NVD key in Settings, Keys makes it 10 times faster'}).")
         else:
             say("step", f"NVD analysis: all {len(ids)} already added")
         return {i: self.card(i, fetch=False) for i in ids}
@@ -466,7 +472,7 @@ class CveIntel:
         if not is_cve(cve):
             raise ValueError("not a CVE id")
         self._refresh()
-        kev = self.kev().get(cve)
+        kev = self.kev(fetch=fetch).get(cve)
         n = self.nvd(cve, fetch=False)
         err = ""
         try:

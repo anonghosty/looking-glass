@@ -3,8 +3,9 @@
 """The reference data Looking Glass ships: where it lives and which files it is.
 
 The curated reference files (the infection and issue definitions, the report definitions, the report map rules and
-snapshot, the impact flags, the ATT&CK rules, the pattern fields and the product rules) are part of the code: they live
-in platform/reference/, a code folder that no service unit can write (their units have ReadOnlyPaths=<platform>,
+snapshot, the impact flags, the ATT&CK rules, the pattern fields, the product rules, the reports by port and the weights of
+LG Activity's abuse score) are part of
+the code: they live in platform/reference/, a code folder that no service unit can write (their units have ReadOnlyPaths=<platform>,
 ReadWritePaths=<platform>/data only), that is on .release_files and .release_fingerprints, and that the daily code check
 and deploy/verify_install.py compare with the release. Nothing reads them anywhere else: a copy left in data/ by an
 earlier release is never read.
@@ -14,13 +15,14 @@ This site's own additions stay in data/ and are applied on top by their readers,
   data/pattern_fields_local.json   a researcher's pattern fields per report
   data/product_rules_local.json    a researcher's product rules
   data/report_map_local.json       an administrator's moves of reports between sections
+  data/activity_weights.json       this installation's own weights of the abuse score (activity_profile.py)
   data/report_map.json             the map built here from the daily report feed
 """
 import os
 
 FOLDER = "reference"
-NAMES = ("attack_rules.json", "infections.json", "issues.json", "pattern_fields.json", "product_rules.json",
-         "report_impact.json", "report_map_rules.json", "report_map_snapshot.json", "service_reports.json")
+NAMES = ("activity_weights.json", "attack_rules.json", "infections.json", "issues.json", "pattern_fields.json", "port_reports.json",
+         "product_rules.json", "report_impact.json", "report_map_rules.json", "report_map_snapshot.json", "service_reports.json")
 # the folder an update moves copies an earlier release left in data/ into (deploy/update_run.py); never read
 LEGACY_PREFIX = "legacy-reference-"
 

@@ -141,6 +141,10 @@ told = open(Q.__file__, encoding="utf-8").read()
 told = told[told.index("def guards("):]
 told = [ln for ln in told[:told.index("\ndef ", 10)].splitlines() if ln.strip().startswith(("ok(\"", "ok(f\""))]
 ok("the accuracy checks are named in plain words (no count_documents, no <=)", len(told) >= 6 and not [ln for ln in told if "count_documents" in ln.split("\", ")[0] or "<=" in ln.split("\", ")[0]], told)
+note = QP._read_me({"failed": []}, {"elapsed": [], "noaddr": 0}, {"opened": 2, "cases": 1, "reviews": 3, "waiting": 1}, False)[-1]
+tile = src[src.index('"Findings opened", f"'):]
+ok("a decision still waiting is asked, not made: the tile and Read me say so (L114)", "more decisions asked (3, 1 of them waiting) than findings" in note
+   and "asked" in tile[:300] and "W['waiting'])} waiting" in tile[:300], note)
 pages23 = src[src.index("d.new_page(\"Reports and networks\")"):src.index("d.new_page(\"Where and what\")")]
 ok("that each card has its own scale is said once, on the first of the two pages with cards side by side, for both",
    src.count("OWN_SCALE,") == 1 and "d.text(M, 36, OWN_SCALE" in pages23 and QP.OWN_SCALE.startswith("Here and on the next page, each card's bars "), QP.OWN_SCALE)

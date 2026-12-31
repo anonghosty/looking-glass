@@ -4,14 +4,14 @@
 # same docs/ folder GitHub shows. Its response headers: docs/_headers.
 # Local preview (in a virtual environment):  pip install --require-hashes -r docs/requirements.lock && mkdocs serve
 site_name: Looking Glass
-site_description: Your Shadowserver reports, replayed as a living picture of your country. Free and open source, built in Africa, for CSIRTs in every country.
+site_description: Your Shadowserver reports, replayed as a living picture of your country or constituency. Free and open source, built in Africa, for CSIRTs in every country.
 site_author: Ike Owuraku Amponsah
 # the site's address: SITE_URL when the host sets it, else the project's docs domain
 site_url: !ENV [SITE_URL, 'https://docs.p-l-g.org/']
 repo_url: https://github.com/anonghosty/looking-glass
 repo_name: anonghosty/looking-glass
 edit_uri: blob/main/docs/
-copyright: Copyright &copy; 2026 Ike Owuraku Amponsah &middot; AGPL-3.0 &middot; screenshots use dummy data only
+copyright: Copyright &copy; 2026 Ike Owuraku Amponsah &middot; AGPL-3.0 &middot; screenshots of Looking Glass show made-up data
 
 docs_dir: docs
 exclude_docs: |
@@ -96,6 +96,7 @@ nav:
       - Architecture and threat model: ARCHITECTURE.md
       - Security: SECURITY.md
       - How the audit log proves itself: AUDIT_LOG_PROOF.md
+      - After a break-in: AFTER_A_BREAK_IN.md
   - Comparison with IntelMQ and Elastic: COMPARISON.md
   - Project:
       - Governance: GOVERNANCE.md

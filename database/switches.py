@@ -26,6 +26,10 @@ SWITCHES = {
     "TRUST_PROXY": (False, True, ON, OFF),
     "ALLOW_INSECURE_REMOTE_LOGIN": (False, False, ("1",), OFF),
     "CSP_REPORT_ONLY": (False, False, ("1",), OFF),
+    # on, addresses are locked by it: only when plainly asked for
+    "ABUSE_LOCK": (False, False, ("1",), OFF),
+    # on, the administrators' bell tells of attack stories: only when plainly asked for
+    "ACTIVITY_BELL": (False, False, ("1",), OFF),
     # these two tighten, but bind every name under the domain: only when plainly asked for
     "HSTS_INCLUDE_SUBDOMAINS": (False, False, ("1",), OFF),
     "HSTS_PRELOAD": (False, False, ("1",), OFF),

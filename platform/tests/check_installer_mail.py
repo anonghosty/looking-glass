@@ -77,7 +77,7 @@ def run(body, env_text, **env):
         return r.stdout + r.stderr, r.returncode
 
 
-FN = (cut(r"(?m)^env_get\(\) \{.*\}$", "env_get") + "".join(fn(n) for n in ("_env_py", "env_set", "check_mail", "imap_ca", "imap_off_note", "imap_expired_note", "mail_auth_word", "mail_auth_note", "env_lists")))
+FN = (cut(r"(?m)^env_get\(\) \{.*\}$", "env_get") + "".join(fn(n) for n in ("_env_py", "env_set", "check_mail", "imap_ca", "imap_off_note", "imap_expired_note", "imap_expired_rerun", "mail_auth_word", "mail_auth_note", "env_lists")))
 START = "IMAP_SERVER=Mail.example.org; imap_ca\n"          # the capital: a name's letters may be typed either way
 ANSWERS = ("M_PROVIDER=imap; IMAP_SERVER=mail.example.org; IMAP_USER=reports; IMAP_PASSWORD=not-a-real-one; IMAP_FOLDER=inbox\n")
 
@@ -103,7 +103,7 @@ ok("another mail server and no file before: nothing is said", rc == 0 and "NOTE 
 ok("it is asked wherever the mail server is known: Google's, the one typed, and before the summary",
    "IMAP_SERVER=imap.gmail.com; imap_ca\n" in inst and 'IMAP_SERVER="$REPLY"; imap_ca\n' in inst
    and inst.index('[[ "$KEEP_DB_ENV" = no ]]; then imap_ca; fi') < inst.index('\n  imap) MAIL_DESC=') < inst.index("\nenv_precheck\n")
-   and 'MAIL_DESC+="${IMAP_CA_NOTE:+; $IMAP_CA_NOTE}"' in inst)
+   and 'MAIL_DESC+="${IMAP_CA_NOTE:+; $IMAP_CA_NOTE}' in inst)
 out, rc = run(START + LISTS + "KEEP_DB_ENV=yes\n" + SHOW, CA)
 ok("database/.env kept: that line is not touched", rc == 0 and "EMAIL_DAYS=x" in out and "IMAP_TLS_CA_FILE" not in out, (rc, out))
 TEXT = cut(r'(?m)^        \[\[ "\$reason" != \*IMAP_TLS_CA_FILE\* \]\] \|\| [^\n]*$', "what a refused certificate adds to the reason")
@@ -176,6 +176,51 @@ with tempfile.TemporaryDirectory(prefix="lg-test-cert-") as t:
                                   ("another failure", LINE("yes"), "check_mail() { echo 'login refused'; return 1; }\n")):
         out, rc = asked(REFUSED + go_on + more, env_text)
         ok(f"…{label}: nothing said", rc == 0 and "Check failed" in out and SAID not in out, (rc, out))
+    # a re-run that keeps its database/.env goes on past an expired date, and past nothing else. FAILS on the old code: it stopped
+    ASK = "the mail server's certificate has expired: ask whoever runs that server to renew it. "
+    fault = "check_mail() {{ echo \"{}\"; return 1; }}\n".format
+    ONLY = fault(ASK + "If that cannot wait (not recommended): Settings, Workers, The mail server's certificate")
+    OLD = fault(ASK + "It cannot be accepted meanwhile: it expired more than 90 days ago")
+    kept, HERE_ENV, WAITS = "ANS[KEEP_DB_ENV]=no\n", "IMAP_SERVER=Mail.Example.org\n", 'trap \'echo "LATE ${MAIL_LATE:-none}"\' EXIT\n'
+    for label, how in (("only its date", ONLY), ("more than 90 days ago", OLD)):
+        out, rc = asked(how + kept + WAITS, HERE_ENV)
+        ok(f"a re-run that keeps database/.env, {label}: it goes on, says so aloud, and keeps it for the end", rc == 0
+           and out.count("CERTIFICATE HAS EXPIRED: no report e-mail is read until it is renewed") == 2 and "login was not tried" in out
+           and "PASSED" not in out and "LATE THE MAIL" in out, (rc, out))
+    # KEEP_DB_ENV=no means "do not replace": the file's sum before and after. FAILS on the old code: the line did not say it
+    SUM = 'sum() { sha256sum "$DB_DIR/.env" | cut -c1-64; }\n'
+    out, rc = asked(ONLY + kept + SUM + 'echo "WAS $(sum)"\ntrap \'echo "NOW $(sum)"\' EXIT\n', HERE_ENV + "EMAIL_DAYS=7\n")
+    sums = re.findall(r"(?m)^(?:WAS|NOW) ([0-9a-f]{64})$", out)
+    ok("…that step leaves database/.env byte for byte, and says what no means", rc == 0 and len(sums) == 2 and sums[0] == sums[1]
+       and "it is not replaced (KEEP_DB_ENV=no: do not replace)" in out, (rc, out))
+    WRITE = cut(r'(?ms)^  for kv in "\$\{DB_PLAIN\[@\]\}" "\$\{DB_SECRET\[@\]\}"; do\n.*?^  done$', "the writing of database/.env")
+    for label, days, same in (("the answers it already holds: the same sum", "x", True), ("another look-back: that line alone changes", "3", False)):
+        have = HERE_ENV + f"IMAP_PASSWORD='not a real one'\nEMAIL_DAYS={days}\nMAIL_AUTH=x\nREPORT_SOURCE=x\n"
+        out, rc = run(START + LISTS + "KEEP_DB_ENV=yes; SS_API_KEY=\nenv_lists\n" + SUM + 'echo "WAS $(sum)"\ncp "$DB_DIR/.env" before\n' + WRITE
+                      + 'echo "NOW $(sum)"\ndiff before "$DB_DIR/.env" || true\n', have)
+        sums = re.findall(r"(?m)^(?:WAS|NOW) ([0-9a-f]{64})$", out)
+        lines = re.findall(r"(?m)^[<>] .*$", out)
+        ok(f"a kept database/.env, {label}", rc == 0 and len(sums) == 2 and (sums[0] == sums[1]) is same
+           and lines == ([] if same else ["< EMAIL_DAYS=3", "> EMAIL_DAYS=x"]), (rc, out))
+    for label, env_text, more in (
+            ("a first installation", None, ONLY + kept), ("database/.env replaced", HERE_ENV, ONLY + "ANS[KEEP_DB_ENV]=yes\n"), ("no answer about database/.env", HERE_ENV, ONLY),
+            ("another mail server than before", "IMAP_SERVER=old.example.org\n", ONLY + kept),
+            ("another certificate than the pipeline knew", HERE_ENV, fault(ASK + "It cannot be accepted meanwhile: it is not the one the pipeline knew") + kept),
+            ("what the pipeline knew is damaged", HERE_ENV, fault(ASK + "It cannot be accepted meanwhile: secrets/mail_certificate.json, what the pipeline knew of it, cannot be used") + kept),
+            ("an authority above it has expired", HERE_ENV, fault("an authority above the mail server's certificate has expired: ask whoever runs that mail server to renew it. Nothing was sent") + kept),
+            ("expired, and not known whether more is wrong", HERE_ENV, fault("the certificate of mail.example.org has expired (certificate has expired): ask whoever runs that mail server to renew it") + kept),
+            ("another name", HERE_ENV, fault("the certificate of mail.example.org is for another name (x)") + kept),
+            ("a refused login that quotes the words", HERE_ENV, fault("login refused for reports: " + ASK + "If that cannot wait") + kept)):
+        out, rc = asked(more + WAITS, env_text)
+        ok(f"…{label}: it stops as before", rc == 1 and "Check failed: Mailbox login" in out and "LATE none" in out, (rc, out))
+    out, rc = asked("ANS=([KEEP_DB_ENV]=no)\n" + ONLY + WAITS, HERE_ENV, typed="mail.example.org\nreports\nnot-a-real-one\nnot-a-real-one\ninbox\n\nc\n")
+    ok("…a person at the terminal is asked, as before", rc == 0 and "Check failed: Mailbox login" in out and "LATE none" in out, (rc, out))
+    advice = os.path.join(next((d for d in (os.path.join(ROOT, "..", "database"), os.path.expanduser("~/shadowserver")) if os.path.isdir(d)), ""), "mail_sources.py")
+    with open(advice, encoding="utf-8") as fh:
+        said = fh.read()
+    ok("…the words it goes by are the pipeline's own", all(w in said for w in (ASK + "{what}", '"If that cannot wait', "It cannot be accepted meanwhile: {", "it expired more than {ACCEPT_DAYS} days ago")))
+    ok("…it is asked for this mailbox only, and the end and the summary say it", inst.count('imap_expired_rerun "$reason"') == 1
+       and '\nDB_WARN="${MAIL_LATE:-}"\n' in inst and "${MAIL_LATE:+; ITS CERTIFICATE HAS EXPIRED}" in inst)
     out, rc = run(START + ANSWERS + "check_mail\n", "MAIL_PROVIDER=imap\n" + LINE("yes"))
     ok("…and the login check is never told to accept it", rc == 0 and "IMAP_SERVER=mail.example.org|" in out.replace("Mail.", "mail.")
        and "ACCEPT_EXPIRED" not in out and "ACCEPT_EXPIRED" not in fn("check_mail"), (rc, out))

@@ -144,10 +144,28 @@ ok("…and the view saw a GET", probe.get("method") == "GET", probe)
 probe.clear(); probe["n"] = 0
 ok("other methods pass untouched", list(hg({"REQUEST_METHOD": "POST"}, lambda s, h: None)) == [b"x"] and probe.get("method") == "POST", probe)
 
+def _long(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain"), ("content-length", "5")], None)
+    return [b"12345"]
+
+
+told = {}
+for m in ("HEAD", "OPTIONS"):
+    came = b"".join(head_as_get.HeadAsGet(_long)({"REQUEST_METHOD": m}, lambda s, h, *_x, m=m: told.update({m: dict(h)["content-length"]})))
+    told[m] = (told[m], len(came))
+ok("the length announced without a body: HEAD the GET's, OPTIONS 0 (a client waits for what is announced)", told == {"HEAD": ("5", 0), "OPTIONS": ("0", 0)}, told)
+wrong = {}
+for p in paths:
+    g_, h_, o_ = (c.open(p, method=m, environ_base=ENV) for m in ("GET", "HEAD", "OPTIONS"))
+    said = [x.headers.get("Content-Length") for x in (g_, h_, o_)]
+    came = [len(x.get_data()) for x in (g_, h_, o_)]
+    if came[1:] != [0, 0] or said[1] not in (None, str(came[0])) or said[2] not in (None, "0"):
+        wrong[p] = (said, came)
+ok("every signed-out path: HEAD announces the bytes the GET brings, OPTIONS those it brings itself, none", len(paths) > 5 and not wrong, wrong)
 opt = {}
 for p in ("/login", "/api/stats", "/nope", "/static/js/app.js") + tuple(sorted(auth.PUBLIC_STATIC))[:1]:
     o_, h_ = c.open(p, method="OPTIONS", environ_base=ENV), c.head(p, environ_base=ENV)
-    skip = {"Date", "Set-Cookie", "Content-Security-Policy", "ETag", "Last-Modified"}
+    skip = {"Date", "Set-Cookie", "Content-Security-Policy", "Content-Length", "ETag", "Last-Modified"}      # the length: the row above
     if o_.status != h_.status or "Allow" in o_.headers or o_.get_data() or \
             {k: v for k, v in o_.headers.items() if k not in skip} != {k: v for k, v in h_.headers.items() if k not in skip}:
         opt[p] = (o_.status, h_.status, o_.headers.get("Allow"))
@@ -181,15 +199,19 @@ if akey:
     AH = {"X-LG-Automation": akey}
     both = sorted(r.rule for r in A.app.url_map.iter_rules() if {"GET", "POST"} <= (r.methods or set()) and "<" not in r.rule)
     data_dir = os.path.join(PLAT, "data")
-    worse = {}
+    worse, waits = {}, {}
     for p in both:
         s0 = _snap(data_dir); g_ = c.get(p, environ_base=ENV, headers=AH); s1 = _snap(data_dir)
         h_ = c.head(p, environ_base=ENV, headers=AH); s2 = _snap(data_dir)
         extra = _changed(s1, s2) - _changed(s0, s1)
         if g_.status_code != h_.status_code or h_.get_data() or extra:
             worse[p] = (g_.status_code, h_.status_code, sorted(os.path.relpath(x, data_dir) for x in extra)[:3])
+        o_ = c.open(p, method="OPTIONS", environ_base=ENV, headers=AH)
+        if o_.get_data() or o_.headers.get("Content-Length") not in (None, "0"):
+            waits[p] = o_.headers.get("Content-Length")
     ok(f"signed in as an administrator, HEAD to each of the {len(both)} GET+POST pages changes nothing a GET does not, "
        "and answers as the GET", len(both) >= 15 and not worse, worse or len(both))
+    ok("...OPTIONS to each of them announces no byte it does not bring", not waits, waits)
 else:
     ok("HEAD changes nothing on GET+POST pages: needs data/automation.key in the platform copy (none here)", False)
 
@@ -244,7 +266,7 @@ _UA = "lg-check-fingerprint-welcome"
 _WENV = dict(ENV, HTTP_USER_AGENT=_UA)
 _wtmp = tempfile.mkdtemp(prefix="lg-fingerprint-welcome-", dir=os.path.dirname(PLAT))   # inside the copy, as below
 _sc = lg_inproc.accounts(A, auth, _wtmp, auth.CHECK_PREFIX + "fpwelcome", _UA, ["admin"])["admin"][0]
-_w = _sc.get("/welcome?next=/overview", environ_base=_WENV)
+_w = _sc.get("/welcome", environ_base=_WENV)
 _wb = _w.get_data(as_text=True)
 ok("signed in, /welcome loads auth-bg.js and carries no land data block (so the page fetches the file)",
    _w.status_code == 200 and "js/auth-bg.js" in _wb and 'type="application/json"' not in _wb, _w.status_code)

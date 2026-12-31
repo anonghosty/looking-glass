@@ -24,16 +24,16 @@
   }
 
   // ---------------- the window
-  const back = el("div", "kbn-back"); back.hidden = true;
-  const box = el("section", "kbn-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "kbnTitle");
-  const head = el("header", "kbn-mhead");
-  const titles = el("div"); const eyebrow = el("div", "kbn-eyebrow", "Notes"); const title = el("h2", "kbn-title"); title.id = "kbnTitle";
+  const back = el("div", "pop-back kbn-back"); back.hidden = true;
+  const box = el("section", "pop kbn-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "kbnTitle");
+  const head = el("header", "m-head"), ic = el("span", "pop-ic warn"); ic.dataset.ic = "note";
+  const titles = el("div", "m-title"), eyebrow = el("div", "m-kicker", "Notes"), title = el("h2"); title.id = "kbnTitle";
   const sub = el("p", "kbn-sub", "New findings on this name, for everyone who reads about it: they appear on the cards and in the PDF reports as " +
     "“Notes shared by Researcher/TI: your name”, with the date. Saved straight away, apart from the definition.");
-  titles.append(eyebrow, title, sub);
-  const close = el("button", "icon-btn kbn-close"); close.type = "button"; close.setAttribute("aria-label", "Close"); close.append(window.LGLoader.closeIcon());
-  head.append(titles, close);
-  const bodyEl = el("div", "kbn-body");
+  titles.append(eyebrow, title);
+  const close = el("button", "icon-btn"); close.type = "button"; close.setAttribute("aria-label", "Close"); close.append(window.LGLoader.closeIcon());
+  head.append(ic, titles, close);
+  const bodyEl = el("div", "kbn-body pop-body");
   // the list of notes
   const listHead = el("div", "kbn-h"); listHead.append(el("h3", null, "Notes"), el("span", "kbn-count", ""));
   const list = el("ul", "kbn-list");
@@ -61,7 +61,7 @@
   track.append(tl, tt);
   if (toMgr) track.append(toMgr.el);
   comp.append(ta, combosH, picked, tabs, pane, track, row);
-  bodyEl.append(listHead, list, el("h3", "kbn-newh", "New note"), comp);
+  bodyEl.append(sub, listHead, list, el("h3", "kbn-newh", "New note"), comp);
   box.append(head, bodyEl);
   document.body.append(back, box);
 
@@ -202,7 +202,7 @@
 
   // ---------------- open / close
   let opener = null;
-  function shut() { box.hidden = true; back.hidden = true; document.body.classList.remove("kbn-open"); opener?.focus?.(); }
+  function shut() { box.hidden = true; back.hidden = true; opener?.focus?.(); }
   close.addEventListener("click", shut); back.addEventListener("click", shut);
   box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } });
   // label: the readable title to show (e.g. a report's official name); the notes stay keyed on name
@@ -214,7 +214,6 @@
     cur = { name: name || "", section: section || "infections" }; codes = (attach || []).slice(0, 10);
     const svc = cur.section === "services";              // a services report: its pattern combinations, as for any name
     title.textContent = label || cur.name; eyebrow.textContent = `Notes · ${svc ? "services report" : cur.section === "issues" ? "issue" : "infection / category"}`;
-    title.classList.toggle("kbn-title-text", !!label);
     ta.value = prefill ? `${String(prefill).slice(0, 500)}\n\n` : ""; msg.textContent = ""; msg.className = "kbn-msg";
     if (prefill) { tt.value = String(label || "").slice(0, 200); }
     // the list says it is loading, not "No notes yet.", until the notes are in (2026-11-15)
@@ -225,7 +224,7 @@
       msg.textContent = `${codes.length === 1 ? (beacons ? "The decoded beacons are" : "The combination is") : `${codes.length} codes are`} attached: write what you found and add the note${beacons ? "; track it as a finding to have it worked on" : ""}.`;
       msg.className = "kbn-msg ok";
     }
-    box.hidden = false; back.hidden = false; document.body.classList.add("kbn-open");
+    box.hidden = false; back.hidden = false;
     setTimeout(() => ta.focus(), 30);
   }
   window.LGNotes = { open };

@@ -1,4 +1,35 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
-/* Admin, Locked sign-ins: the locked visitors and their exceptions stand apart as the lists above them (app.css, #tried) */
+/* LG Activity, Access locks: the locked visitors and their exceptions stand apart as the lists above them (app.css, #tried) */
 #visLocks, #visLocks > h2:not(:first-child) { margin-top: 24px; }
+/* the search, the choices and the pages of the locked visitors */
+.avl-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0 0; }
+.avl-tools .search { flex: 1 1 280px; width: auto; max-width: 460px; min-width: 0; }
+.avl-tools .lgs { flex: 0 1 230px; }
+.avl-line { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; min-height: 32px; margin: 12px 0 4px; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.avl-line .lga-acts { margin-left: auto; } .avl-line .pill-btn { min-width: 84px; justify-content: center; } .avl-line .pill-btn:disabled { opacity: .45; cursor: not-allowed; }
+.avl-line :focus:not(:focus-visible) { outline: none; }
+:is(#lkFull, #lkNote) { margin: 12px 0 0; }
+.avl-phone { display: none; }
+/* the tick boxes, and the bar of what is chosen */
+.avl-box { display: flex; justify-content: center; cursor: pointer; } .avl-box input, .avl-bar input, .avl-all input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.lga-page .st-card .hosts .avl-tick { width: 40px; padding: 0; } .lga-page .st-card .hosts td.avl-tick .avl-box { padding: 13px 10px; } .lga-page .st-card .hosts th.avl-tick .avl-box { padding: 8px 10px; }
+#visLockTable tr:has(> .avl-tick input:checked) > td { background: color-mix(in srgb, var(--surface-solid) 92%, var(--accent)); }
+.avl-bar { z-index: 15; flex-wrap: wrap; } .avl-bar label { display: flex; flex: 1; gap: 10px; align-items: center; min-height: 40px; min-width: 0; font-size: 13px; cursor: pointer; }
+.avl-bar .lg-btn { flex: none; }
+#pane-locked[hidden] ~ .avl-bar { display: none; }
+@media (max-width: 1000px) {      /* as cards (row-cards.js): the box stands at the left of its own card */
+  .avl-phone { display: flex; }
+  .avl-all { flex: 1 0 100%; order: 3; gap: 14px; align-items: center; min-height: 44px; padding-left: 14px; cursor: pointer; }
+  :root #visLockTable.row-cards:not(#_) > tbody > tr:has(> .avl-tick) { position: relative; padding-left: 44px; }
+  :root #visLockTable.row-cards:not(#_) > tbody > tr > td.avl-tick:not([colspan]) { position: absolute; top: 0; left: 0; width: 44px; padding: 0; background: none; }
+  .lga-page .st-card .hosts.row-cards td.avl-tick .avl-box { min-height: 44px; padding: 0; align-items: center; }
+  :root #visLockTable.row-cards:not(#_) > tbody > tr:has(> .avl-tick input:checked) { background: color-mix(in srgb, var(--surface-solid) 92%, var(--accent)); }
+  :root #visLockTable.row-cards:not(#_) > tbody > tr:has(> .avl-tick input:checked) > td { background: none; }
+  #visLockTable.row-cards thead :is(input, button) { display: none; }
+}
+@media (max-width: 700px) {
+  .avl-tools .lgs, .avl-tools .search { flex: 1 1 100%; max-width: none; }
+  .avl-line .pill-btn { min-height: 44px; }
+}
+@media (min-width: 1001px) { .avl-tools .lgs.lgs-avl-phone { display: none; } }

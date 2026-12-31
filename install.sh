@@ -291,7 +291,7 @@ ask_input() {  # KEY TITLE TEXT DEFAULT [validator]
 #   _env_py check|check-secret            -> prints the reason and exits 1 when V cannot be written; nothing otherwise
 #   _env_py write FILE                    -> K=V written into FILE (the first copy of K replaced, later copies removed)
 _env_py() {
-  python3 - "$@" <<'EOF'
+  python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - "$@" <<'EOF'
 import os, re, sys
 mode, v, k = sys.argv[1], os.environ["V"], os.environ.get("K", "")
 # quoted when it holds a space, #, $, " or `, or starts with a quote; an empty value is written K= (v[:1] of "" is "",
@@ -339,13 +339,13 @@ os.chmod(p, 0o600)
 EOF
 }
 v_env_secret() { V="$1" _env_py check-secret; }   # a validator: the reason a secret cannot be written, exit 1
-ask_secret() {  # KEY TITLE TEXT [allow-empty]  -> REPLY (never logged)
+ask_secret() {  # KEY TITLE TEXT [allow-empty] [validator]  -> REPLY (never logged)
   [[ "$UI" = dialog ]] && fit_windows
-  local k="$1" t="$2" x="$3" empty="${4:-no}" a b err
+  local k="$1" t="$2" x="$3" empty="${4:-no}" valid="${5:-v_env_secret}" a b err
   if step "$k"; then record "$k" "$REPLY"; return 0; fi
   if [[ -n "${ANS[$k]+x}" ]]; then
     REPLY="${ANS[$k]}"
-    if ! err=$(v_env_secret "$REPLY"); then echo "Answer for $k is not valid: $err" >&2; exit 1; fi
+    if ! err=$("$valid" "$REPLY"); then echo "Answer for $k is not valid: $err" >&2; exit 1; fi
     log "answer $k (secret, from file)"; record "$k" "$REPLY"; return 0
   fi
   if [[ "$INTERACTIVE" = 0 ]] || [[ "$ASSUME_YES" = 1 ]]; then
@@ -364,7 +364,7 @@ ask_secret() {  # KEY TITLE TEXT [allow-empty]  -> REPLY (never logged)
     fi
     if [[ -z "$a" ]]; then [[ "$empty" = yes ]] && { REPLY=""; log "answer $k (secret, empty)"; record "$k" ""; return 0; }; msg "Please check" "This cannot be empty."; continue; fi
     # asked again here, before anything is installed: never refused half way through the installation (audit 2026-11-27)
-    if ! err=$(v_env_secret "$a"); then msg "Please check" "$err"; continue; fi
+    if ! err=$("$valid" "$a"); then msg "Please check" "$err"; continue; fi
     if [[ "$UI" = dialog ]]; then
       rc=0
       b=$(whiptail --title " $t " --backtitle "$TITLE" --cancel-button Back --passwordbox "Type it again to confirm." 9 $W 3>&1 1>&2 2>&3) || rc=$?
@@ -606,6 +606,18 @@ imap_expired_note() {  # REASON -> what to add when the certificate has expired 
   case "$(env_get "$DB_DIR/.env" IMAP_ACCEPT_EXPIRED_CERT | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
     1|true|yes|on) echo ". IMAP_ACCEPT_EXPIRED_CERT is on in the present database/.env; a new file does not take it over. Continue and keep the present one (No at \"Existing settings\"; it works if the pipeline saw this certificate good), or accept it in Settings → Workers";; esac
 }
+imap_expired_rerun() {  # REASON -> 0: go on, with MAIL_LATE saying what waits. Only without a person to ask, on a re-run that keeps its database/.env (KEEP_DB_ENV=no) for this same mail server, and only when the certificate's date is its one fault: those words come from mail_sources.py short_time_advice alone, once issuer and name have passed. Nothing is accepted here: no e-mail is read until it is renewed
+  { [[ -n "${ANS[IMAP_SERVER]+x}" ]] || [[ "$INTERACTIVE" = 0 ]] || [[ "$ASSUME_YES" = 1 ]]; } || return 1
+  case "${ANS[KEEP_DB_ENV]:-yes}" in [Yy]*|[Tt][Rr][Uu][Ee]|1) return 1;; esac
+  [[ -n "$IMAP_SERVER" ]] && [[ "${IMAP_SERVER,,}" = "$(env_get "$DB_DIR/.env" IMAP_SERVER | tr '[:upper:]' '[:lower:]')" ]] || return 1
+  case "$1" in
+    "the mail server's certificate has expired: ask whoever runs that server to renew it. If that cannot wait"*) ;;
+    "the mail server's certificate has expired: ask whoever runs that server to renew it. It cannot be accepted meanwhile: it expired more than "*) ;;
+    *) return 1;; esac
+  MAIL_LATE="THE MAIL SERVER'S CERTIFICATE HAS EXPIRED: no report e-mail is read until it is renewed; the reports wait in the mailbox. Ask whoever runs $IMAP_SERVER to renew it (docs/MAIL_SETUP.md, D)."
+  log "check failed, going on (a re-run that keeps database/.env; only the date is wrong): $1"
+  printf '\n  %s! %s%s\n    The mailbox login was not tried. The installation goes on with your present database/.env: it is not replaced (KEEP_DB_ENV=no: do not replace).\n' "$YEL$B" "$MAIL_LATE" "$R"
+}
 mail_auth_word() {  # MAIL_AUTH as the pipeline reads it (database/switches.py mail_auth): log when not set, also with a comment behind it; a word that is none of its own ("off" with a comment too) counts as enforce
   local w="${1,,}"
   [[ "$w" =~ ^log[[:space:]]*(#.*)?$ ]] && w=log
@@ -703,7 +715,7 @@ if not steps and audit_key_place.state(p + "/data") == "data":
       fi ;;
   esac
 }
-gen_password() { python3 -c 'import secrets; print(secrets.token_urlsafe(24))'; }
+gen_password() { python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import secrets; print(secrets.token_urlsafe(24))'; }
 v_port() { [[ $1 =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || { echo "A port is a number from 1 to 65535."; return 1; }; }
 v_nonempty() { [[ -n "$1" ]] || { echo "This cannot be empty."; return 1; }; }
 in_use() { ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; }
@@ -775,12 +787,20 @@ v_lg_port() {  # free, or already a Looking Glass service (a re-run); never one 
   return 1
 }
 v_time() { [[ $1 == off || $1 =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "Use HH:MM on the 24-hour clock (for example 06:30), or off."; return 1; }; }
-v_agekey() { [[ -z "$1" ]] || [[ $1 =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "Paste the one public line that starts with age1 (age-keygen -y looking-glass-backup-key.txt on your own computer), never the key file. For another kind of key, copy the file instead. Or leave it empty."; return 1; }; }
+v_agekey() { [[ -z "$1" ]] || [[ $1 =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { [[ $1 != age1pq1* ]] || { echo "This is a post-quantum key of age. Looking Glass does not support these yet: make one of the older kind with the age of your system. Or leave it empty."; return 1; }; echo "Paste the one public line that starts with age1 (age-keygen -y looking-glass-backup-key.txt on your own computer), never the key file. For another kind of key, copy the file instead. Or leave it empty."; return 1; }; }
+v_api_key() { [[ -z "$1" ]] || [[ $1 =~ ^[A-Za-z0-9_-]{20,200}$ ]] || { echo "This does not look like an API key: 20 to 200 letters, digits, dashes or underscores, without blanks. Copy it again, or leave it empty."; return 1; }; }
+v_geo_account() { [[ -z "$1" ]] || [[ $1 =~ ^[0-9]{1,12}$ ]] || { echo "The MaxMind account ID does not look right. Copy it again, or leave it empty."; return 1; }; }
+v_geo_license() { [[ -z "$1" ]] || [[ $1 =~ ^[A-Za-z0-9_]{16,64}$ ]] || { echo "The MaxMind license key does not look right. Copy it again, or leave it empty."; return 1; }; }
+both_or_none() {  # NAME NAME: when one of them is given now, each is given now or stands in the earlier platform/.env
+  local k
+  [[ -n "${!1:-}${!2:-}" ]] || return 0
+  for k in "$1" "$2"; do [[ -n "${!k:-}" ]] || [[ -n "$(env_get "$PF_DIR/.env" "$k")" ]] || return 1; done
+}
 v_guid() { [[ $1 =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || { echo "The client ID looks like 1a2b3c4d-1234-5678-9abc-0123456789ab (Overview page of the app)."; return 1; }; }
 v_keyfile() {
   local p="${1/#\~/$HOME}"
   [[ -r "$p" ]] || { echo "Cannot read $1 (give the full path of the downloaded JSON key file)."; return 1; }
-  python3 - "$p" <<'EOF' || return 1
+  python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - "$p" <<'EOF' || return 1
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -803,7 +823,7 @@ v_host() {
 v_internal_host() {
   v_host "$1" || return 1
   local why
-  why="$(PYTHONPATH="$PF_DIR:$DB_DIR" python3 -c 'import sys, db_connect as d; w = d.check_internal(sys.argv[1]); print(w or ""); sys.exit(1 if w else 0)' "$1" 2>&1)" && return 0
+  why="$(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import sys; sys.path[:0] = sys.argv[2:]; import db_connect as d; w = d.check_internal(sys.argv[1]); print(w or ""); sys.exit(1 if w else 0)' "$1" "$PF_DIR" "$DB_DIR" 2>&1)" && return 0
   echo "${why:-$1 is neither this computer nor an internal network address.} Use this computer, or a server in your own network (10.x, 172.16-31.x, 192.168.x, or a name that resolves to one)."
   return 1
 }
@@ -830,7 +850,7 @@ v_domain() {  # a domain name people type: letters, digits, dashes, dots, a top-
   [[ $1 == *://* || $1 == */* || $1 == *:* ]] && { echo "Type only the domain (for example lookingglass.example.org), without https://, a port or a path."; return 1; }
   [[ ${1,,} =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || { echo "That is not a domain name (for example lookingglass.example.org)."; return 1; }
 }
-v_networks() { python3 - "$1" <<'EOF' || return 1
+v_networks() { python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - "$1" <<'EOF' || return 1
 import ipaddress, sys
 items = [x.strip() for x in sys.argv[1].split(",") if x.strip()]
 if not items:
@@ -924,7 +944,7 @@ If it is this Looking Glass:"
 If it is not, ask whoever runs that Caddy, and leave its file as it is: it may hold keys.
 "
   elif ! caddy_ours; then return 0; fi
-  log "stopped before any change: only this computer was chosen, and Caddy is (or, its file not readable, may be) in front of this installation"
+  log "stopped before any change of Looking Glass: only this computer was chosen, and Caddy is (or, its file not readable, may be) in front of this installation"
   fail "Only this computer cannot be set yet, and nothing of Looking Glass was changed: $why
 
  1. Take Caddy away (other computers cannot open Looking Glass after that):
@@ -942,7 +962,7 @@ caddy_port() {  # our Caddy stands in front on another port than the one chosen 
   [[ -n "${PUBLIC_PORT:-}" ]] && caddy_ours || return 0
   old="$(sed -n 's#^https://[^ ]*:\([0-9][0-9]*\) {$#\1#p' "$f" 2>/dev/null | head -1)"
   [[ -n "$old" ]] && [[ "$old" != "$PUBLIC_PORT" ]] || return 0
-  log "stopped before any change: Caddy is in front of this installation on port $old, and port $PUBLIC_PORT was chosen"
+  log "stopped before any change of Looking Glass: Caddy is in front of this installation on port $old, and port $PUBLIC_PORT was chosen"
   MEM[LG_PORT]="$old"      # what the next run offers
   fail "Nothing of Looking Glass was changed: Caddy is set up in front of it on port $old, and you chose port $PUBLIC_PORT.
 
@@ -1152,7 +1172,7 @@ requirements() {  # prints the checklist; sets MISSING
     else row "$NOM" "$why" "${REQ_PKGS[$i]}: missing, will be installed"; MISSING+=("${REQ_PKGS[$i]}"); fi
   done
   if command -v python3 >/dev/null; then
-    local pv; pv=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+    local pv; pv=$(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import sys; print("%d.%d" % sys.version_info[:2])')
     if python3 "$SAFE_LIBS" check-machine >/dev/null 2>&1; then row "$OKM" "Python and processor" "Python $pv on $(uname -m) (3.12-3.14, x86_64 or aarch64)"
     else row "$NOM" "Python and processor" "Python $pv on $(uname -m): Looking Glass needs Python 3.12, 3.13 or 3.14 on x86_64 or aarch64 (Ubuntu 24.04 or later)"; PY_OLD=1; fi
   fi
@@ -1311,7 +1331,7 @@ Folder: $ROOT"
 
 # ---------------------------------------------------------------------------------------------------------- live checks
 # Each returns 0 when valid; prints one line (the reason) otherwise. Secrets travel in the environment, never in argv.
-chk_py() { "$CHK" - "$@"; }
+chk_py() { "$CHK" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - "$@"; }
 check_mail() {  # uses the M_* variables; writes a temporary env file (mode 600) for the pipeline's own test
   local tmp rc out; tmp="$(mktemp "$ROOT/install-logs/.mailtest.XXXXXX")"; chmod 600 "$tmp"
   # written as database/.env will be (env_set), so the test reads the values the pipeline will read
@@ -1854,6 +1874,7 @@ Then a run that cannot reach Shadowserver's API reads the mailbox instead (and s
   fi
 fi
 if [[ $WANT_DB = 1 ]]; then
+  MAIL_LATE=""      # imap_expired_rerun
   IMAP_TLS_CA_FILE=""; IMAP_CA_NOTE=""; CERT_FOR=""      # imap_ca, once the mail server is known; CERT_FOR: the server it was answered for
   IMAP_SERVER=""; IMAP_USER=""; IMAP_PASSWORD=""; IMAP_FOLDER=inbox; M_PROVIDER=imap
   GMAIL_KEY_SRC=""; GMAIL_USER=""; GMAIL_LABEL=INBOX
@@ -1963,6 +1984,7 @@ Leave it empty when a public authority signed it." "" v_imap_ca; IMAP_TLS_CA_FIL
         fi
         checking "the login of $IMAP_USER on $IMAP_SERVER"
         if reason="$(check_mail)"; then passed "Mailbox login succeeded.\n\n   $reason"; break; fi
+        ! imap_expired_rerun "$reason" || break
         [[ "$reason" != *IMAP_TLS_CA_FILE* ]] || reason+=". Change the answer and name that file (in an answers file: IMAP_TLS_CA_FILE=); docs/MAIL_SETUP.md, D"
         reason+="$(imap_expired_note "$reason")"
         after_failure IMAP_SERVER "Mailbox login" "$reason" IMAP_SERVER IMAP_USER IMAP_PASSWORD IMAP_FOLDER IMAP_TLS_CA_FILE || break
@@ -2011,8 +2033,8 @@ fi
 if [[ $WANT_PF = 1 ]]; then
   # every country in the world (2026-11-15): the continent first, then its countries (one list of ~250 is too long)
   IDX="$PF_DIR/static/data/adm1/index.json"
-  CONT_OF() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["countries"].get(sys.argv[2].upper(), {}).get("continent", ""))' "$IDX" "$1" 2>/dev/null; }
-  mapfile -t CONTS < <(python3 -c '
+  CONT_OF() { python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import json, sys; print(json.load(open(sys.argv[1]))["countries"].get(sys.argv[2].upper(), {}).get("continent", ""))' "$IDX" "$1" 2>/dev/null; }
+  mapfile -t CONTS < <(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
 for c in d.get("continents") or sorted({v.get("continent") or "Africa" for v in d["countries"].values()}):
@@ -2023,7 +2045,7 @@ for c in d.get("continents") or sorted({v.get("continent") or "Africa" for v in 
   CDEF="$(CONT_OF "$(prev COUNTRY GH)")"; CDEF="${CDEF:-Africa}"
   ask_menu CONTINENT "Continent" "Which continent is your CSIRT's country on? (the next question lists its countries)" "$CDEF" "${CONTS[@]}"
   CONTINENT="$REPLY"
-  mapfile -t CTRY < <(python3 -c '
+  mapfile -t CTRY < <(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c '
 import json, sys
 d = json.load(open(sys.argv[1]))["countries"]
 for k, v in sorted(d.items(), key=lambda x: x[1]["country"]):
@@ -2048,43 +2070,61 @@ Leave it at off to keep the replay starting whenever the reports arrive. Changea
       https://account.mapbox.com/access-tokens/
  3. Later, restrict it there to your site's address (URL restriction).
 
-The free tier covers a CSIRT's use. The token is checked with Mapbox next."
+The free tier covers a CSIRT's use."
   while :; do
-    ask_input MAPBOX_TOKEN "Map (Mapbox)" "Mapbox public token (pk.…). Leave empty to add it later in platform/.env:" "" ""; MAPBOX_TOKEN="$REPLY"
+    ask_input MAPBOX_TOKEN "Map (Mapbox)" "Mapbox public token (pk.…). Leave empty to add it later in Settings, Keys (one already in platform/.env stays):" "" ""; MAPBOX_TOKEN="$REPLY"
     [[ -z "$MAPBOX_TOKEN" ]] && break
     checking "the Mapbox token with Mapbox"
     if reason="$(check_mapbox "$MAPBOX_TOKEN")"; then passed "Mapbox accepted the token: it is valid and public (pk.)."; break; fi
     after_failure MAPBOX_TOKEN "Mapbox token" "$reason" MAPBOX_TOKEN || break
   done
   msg "Malpedia (optional): how to get a token" "Malpedia (Fraunhofer FKIE) describes malware families; Looking Glass adds
-'Look up on Malpedia' buttons with a token. Optional: skip it if you have none.
+'Look up on Malpedia' buttons with a token.
 
  1. Request a free account (for security professionals):
       https://malpedia.caad.fkie.fraunhofer.de/  (top right: Login > Register)
- 2. Once approved, your API token is on your Malpedia profile page.
-
-The token is checked with Malpedia next."
+ 2. Once approved, your API token is on your Malpedia profile page."
   while :; do
-    ask_secret MALPEDIA_TOKEN "Malpedia (optional)" "Malpedia API token. Leave empty to skip:" yes; MALPEDIA_TOKEN="$REPLY"
+    ask_secret MALPEDIA_TOKEN "Malpedia (optional)" "Malpedia API token. Leave empty to skip (a token already in platform/.env stays):" yes; MALPEDIA_TOKEN="$REPLY"
     [[ -z "$MALPEDIA_TOKEN" ]] && break
     checking "the Malpedia token with Malpedia"
     if reason="$(check_malpedia "$MALPEDIA_TOKEN")"; then passed "Malpedia accepted the token."; break; fi
     after_failure MALPEDIA_TOKEN "Malpedia token" "$reason" MALPEDIA_TOKEN || break
   done
   msg "NVD (optional): how to get an API key" "The CVE cards look up NIST's National Vulnerability Database. Without a key NVD allows
-5 look-ups per 30 seconds; with a free key, 50. Optional: skip it if you have none.
+5 look-ups per 30 seconds; with a free key, 50.
 
  1. Request a key (free, an e-mail address only):
       https://nvd.nist.gov/developers/request-an-api-key
- 2. Open the link in NVD's e-mail: the key is shown there.
-
-The key is checked with NVD next."
+ 2. Open the link in NVD's e-mail: the key is shown there."
   while :; do
-    ask_secret NVD_API_KEY "NVD (optional)" "NVD API key. Leave empty to skip:" yes; NVD_API_KEY="$REPLY"
+    ask_secret NVD_API_KEY "NVD (optional)" "NVD API key. Leave empty to skip (a key already in platform/.env stays):" yes; NVD_API_KEY="$REPLY"
     [[ -z "$NVD_API_KEY" ]] && break
     checking "the NVD key with NVD"
     if reason="$(check_nvd "$NVD_API_KEY")"; then passed "NVD accepted the key."; break; fi
     after_failure NVD_API_KEY "NVD key" "$reason" NVD_API_KEY || break
+  done
+  msg "Outside sources (optional): GreyNoise and AbuseIPDB" "LG Activity can ask these two what they know about an attacking address, with your own keys.
+
+ 1. GreyNoise: sign in at https://viz.greynoise.io ; the API key is in your account.
+ 2. AbuseIPDB: sign in at https://www.abuseipdb.com ; make a key under your account's API tab.
+
+The keys are not tested here, and a key switches nothing on: an administrator does."
+  ask_secret GREYNOISE_API_KEY "GreyNoise (optional)" "GreyNoise API key. Leave empty to skip (a key already in platform/.env stays):" yes v_api_key; GREYNOISE_API_KEY="$REPLY"
+  ask_secret ABUSEIPDB_API_KEY "AbuseIPDB (optional)" "AbuseIPDB API key. Leave empty to skip (a key already in platform/.env stays):" yes v_api_key; ABUSEIPDB_API_KEY="$REPLY"
+  msg "MaxMind GeoLite (optional)" "LG Activity can ask MaxMind for the region of a visitor's address, with your own account.
+This source is for LG Activity only. Its terms are yours to read and accept.
+
+ Sign in at https://www.maxmind.com ; the account ID and a license key are in your account. Both are needed.
+
+They are not tested here, and they switch nothing on: an administrator does."
+  while :; do
+    ask_secret GEOLITE_ACCOUNT_ID "MaxMind account ID (optional)" "MaxMind account ID. Leave empty to skip (one already in platform/.env stays):" yes v_geo_account; GEOLITE_ACCOUNT_ID="$REPLY"
+    ask_secret GEOLITE_LICENSE_KEY "MaxMind license key (optional)" "MaxMind license key. Leave empty to skip (one already in platform/.env stays):" yes v_geo_license; GEOLITE_LICENSE_KEY="$REPLY"
+    both_or_none GEOLITE_ACCOUNT_ID GEOLITE_LICENSE_KEY && break
+    half="The MaxMind account ID and license key belong together: give both, or leave both empty."
+    if [[ -n "${ANS[GEOLITE_ACCOUNT_ID]+x}${ANS[GEOLITE_LICENSE_KEY]+x}" ]]; then echo "GEOLITE_ACCOUNT_ID, GEOLITE_LICENSE_KEY: $half" >&2; exit 1; fi
+    msg "Please check" "$half"
   done
   # the backup key's PUBLIC line (age), written to platform/backup_public_key at the backup step; asked only when this
   # installation has no backup key yet. The private key is made and kept on the administrator's own computer. Unattended
@@ -2231,6 +2271,29 @@ if [[ $WANT_PF = 1 ]] && [[ -f "$PF_DIR/.env" ]]; then
 (No = keep the existing file; its port and its service name are still set in it, and where they apply TRUST_PROXY for Caddy in front and a new password for the backup account.)" yes
   [[ "$REPLY" = no ]] && KEEP_PF_ENV=yes
 fi
+# ---- location data: asked once, only while neither platform/.env nor Settings (data/location_data.json) has an answer. A yes agrees
+# to the makers' terms, so an answers file without its line, --yes or no terminal is no answer. LOCATION_DATA: yes or no as answered now, empty when it was not asked
+LOCATION_DATA=""; LOCATION_HELD=no; LOCATION_SAID=""
+location_question() {  # the words are the platform's own (location_data.py question), standard library only
+  python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import location_data; print(location_data.question())' "$PF_DIR" 2>>"${LOG:-/dev/null}"
+}
+location_ask() {
+  local text later="an administrator can enable it in Settings"
+  if [[ -n "$(env_get "$PF_DIR/.env" NETWORK_LISTS)$(env_get "$PF_DIR/.env" REGION_FILE)" ]] || [[ -e "$PF_DIR/data/location_data.json" ]]; then
+    LOCATION_HELD=yes; LOCATION_SAID="kept as it is"
+  elif [[ "$KEEP_PF_ENV" = yes ]]; then
+    LOCATION_SAID="off (platform/.env is kept); $later"
+  elif [[ -z "${ANS[LOCATION_DATA]:-}" ]] && { [[ -n "${ANSWERS:-}" ]] || [[ "$INTERACTIVE" = 0 ]] || [[ "$ASSUME_YES" = 1 ]]; }; then
+    LOCATION_SAID="off, nothing is downloaded: nobody agreed to its terms (no LOCATION_DATA line in an answers file); $later"
+  elif ! text="$(location_question)" || [[ -z "$text" ]]; then
+    LOCATION_SAID="off: its terms could not be shown (see the log); $later"
+  else
+    ask_yesno LOCATION_DATA "Location data" "$text" yes; LOCATION_DATA="$REPLY"
+    LOCATION_SAID="$([[ "$LOCATION_DATA" = yes ]] && echo "downloaded once Looking Glass runs, checked every week" || echo "off; $later")"
+  fi
+  log "location data: $LOCATION_SAID"
+}
+if [[ $WANT_PF = 1 ]]; then location_ask; fi
 KEPT_LOCAL=""; TRUST_NOTE=""
 if [[ $WANT_PF = 1 ]]; then kept_local; caddy_port; fi
 if [[ $WANT_PF = 1 ]]; then host_kept; tls_plan; fi
@@ -2244,7 +2307,7 @@ case "${M_PROVIDER:-}" in
   *) MAIL_DESC="-" ;;
 esac
 [[ "${WANT_MAIL:-yes}" = yes ]] || MAIL_DESC="none (API only)"
-MAIL_DESC+="${IMAP_CA_NOTE:+; $IMAP_CA_NOTE}"
+MAIL_DESC+="${IMAP_CA_NOTE:+; $IMAP_CA_NOTE}${MAIL_LATE:+; ITS CERTIFICATE HAS EXPIRED}"
 case "${REPORT_SOURCE:-email}" in
   api) SOURCE_DESC="Shadowserver report API$([[ "${WANT_MAIL:-yes}" = yes ]] && echo ', the mailbox as a fallback' || echo ' only')" ;;
   *)   SOURCE_DESC="e-mail (the mailbox)" ;;
@@ -2260,9 +2323,10 @@ yesno() { [[ "$1" = yes ]] && echo yes || echo no; }
 # already replaced by the example (Ponytail review, 2026-11-28)
 # The values are listed ONCE (env_lists) and the same lists are what is written below, so the check and the writing can
 # never drift apart. *_PLAIN: written as they are; *_SECRET: passwords, keys and tokens (never a single quote).
-DB_PLAIN=(); DB_SECRET=(); PF_PLAIN=(); PF_SECRET=()
+# PF_KEEP: keys left empty in this run, whose lines in the earlier platform/.env stay.
+DB_PLAIN=(); DB_SECRET=(); PF_PLAIN=(); PF_SECRET=(); PF_KEEP=()
 env_lists() {
-  DB_PLAIN=(); DB_SECRET=(); PF_PLAIN=(); PF_SECRET=()
+  DB_PLAIN=(); DB_SECRET=(); PF_PLAIN=(); PF_SECRET=(); PF_KEEP=()
   if [[ $WANT_DB = 1 ]]; then
     if [[ "$KEEP_DB_ENV" = no ]]; then
       # GMAIL_SERVICE_ACCOUNT_FILE: where the installation copies the key (database/secrets/, private), always this name
@@ -2289,7 +2353,14 @@ env_lists() {
               "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT" "MONGO_DB=$MONGO_DB" "COUNTRY=$COUNTRY" "ACCESS_MODE=$ACCESS_MODE" "VIEWER_NETWORKS=$VIEWER_NETWORKS"
               "ALLOWED_HOSTS=$ALLOWED_HOSTS" "TRUST_PROXY=$TRUST_PROXY" "ALLOW_INSECURE_REMOTE_LOGIN=$INSECURE"
               "REGISTRATION=$REGISTRATION" "LG_PORT=$LG_PORT" "OPS_START=${OPS_START:-}")
-    PF_SECRET=("MONGO_PASSWORD=$MONGO_ADMIN_PASSWORD" "MAPBOX_TOKEN=$MAPBOX_TOKEN" "MALPEDIA_TOKEN=$MALPEDIA_TOKEN" "NVD_API_KEY=${NVD_API_KEY:-}")
+    PF_SECRET=("MONGO_PASSWORD=$MONGO_ADMIN_PASSWORD" "MAPBOX_TOKEN=$MAPBOX_TOKEN" "MALPEDIA_TOKEN=$MALPEDIA_TOKEN" "NVD_API_KEY=${NVD_API_KEY:-}"
+               "GREYNOISE_API_KEY=${GREYNOISE_API_KEY:-}" "ABUSEIPDB_API_KEY=${ABUSEIPDB_API_KEY:-}"
+               "GEOLITE_ACCOUNT_ID=${GEOLITE_ACCOUNT_ID:-}" "GEOLITE_LICENSE_KEY=${GEOLITE_LICENSE_KEY:-}")
+    # as answered now, marked as the installer's so that Settings may change it; not asked: the earlier file's lines stay
+    if [[ -n "${LOCATION_DATA:-}" ]]; then PF_PLAIN+=("NETWORK_LISTS=$LOCATION_DATA" "REGION_FILE=$LOCATION_DATA" "LOCATION_DATA_SET_BY=installer")
+    else PF_KEEP+=(NETWORK_LISTS REGION_FILE LOCATION_DATA_SET_BY); fi
+    local k
+    for k in MAPBOX_TOKEN MALPEDIA_TOKEN NVD_API_KEY GREYNOISE_API_KEY ABUSEIPDB_API_KEY GEOLITE_ACCOUNT_ID GEOLITE_LICENSE_KEY; do [[ -n "${!k:-}" ]] || PF_KEEP+=("$k"); done
   fi
   return 0
 }
@@ -2312,6 +2383,12 @@ ${bad}Change them and run the installer again."
   fi
 }
 env_precheck
+key_said() {  # NAME: what the summary says of a token or key, never the key itself
+  if [[ -n "${!1:-}" ]]; then
+    if [[ "$KEEP_PF_ENV" = yes ]]; then echo "NOT written (platform/.env is kept)"; else echo given; fi
+  elif [[ -n "$(env_get "$PF_DIR/.env" "$1")" ]]; then echo "kept as it is"
+  else echo "not given"; fi
+}
 S="Install:          $([[ $WANT_DB = 1 ]] && echo -n 'database pipeline ')$([[ $WANT_PF = 1 ]] && echo -n 'platform')
 MongoDB:          $(case "$MONGO_MODE" in local) [[ "$MDB_MANAGED" = 1 ]] && echo "keep the one set up before, port $MONGO_PORT" || echo "install here, port $MONGO_PORT$([[ "$MONGO_BIND" != 127.0.0.1 ]] && echo ", also on ${MONGO_BIND#127.0.0.1,}")" ;; existing) echo "the one already on this computer, port $MONGO_PORT (not reconfigured)" ;; *) echo "internal, $MONGO_HOST:$MONGO_PORT, $([[ "$MONGO_TLS" = 1 ]] && echo 'TLS' || echo 'NOT encrypted (trusted link)')" ;; esac) · database $MONGO_DB · account ${MONGO_ADMIN_USER:-(none)}"
 if [[ $WANT_DB = 1 ]]; then S+="
@@ -2320,7 +2397,11 @@ Mailbox:          $MAIL_DESC
 Fetching:         $SCHED_DESC, each run looks back $EMAIL_DAYS day(s) · first run: $([[ "$RUN_PIPELINE_NOW" = yes ]] && echo "now, $FIRST_DAYS days" || echo later)
 Sender check:     $(case "${MAIL_AUTH:-log}" in enforce) echo "DKIM signature of every report checked; reports that do not pass are HELD BACK";; off) echo "OFF (MAIL_AUTH=off in database/.env): signatures are not checked";; *) echo "DKIM signature of every report checked; recorded only, nothing held back";; esac)$(mail_auth_note "${MAIL_AUTH_NOW:-}")"; fi
 if [[ $WANT_PF = 1 ]]; then S+="
-Country:          $COUNTRY · start of work: $([[ -n "${OPS_START:-}" ]] && echo "$OPS_START (the day ready an hour before)" || echo "off (replay starts when the reports arrive)") · map token $([[ -n "$MAPBOX_TOKEN" ]] && echo given || echo 'NOT given (add later)') · Malpedia token $([[ -n "$MALPEDIA_TOKEN" ]] && echo given || echo 'not given (add later)')
+Country:          $COUNTRY · start of work: $([[ -n "${OPS_START:-}" ]] && echo "$OPS_START (the day ready an hour before)" || echo "off (replay starts when the reports arrive)")
+Tokens and keys:  map $(key_said MAPBOX_TOKEN) · Malpedia $(key_said MALPEDIA_TOKEN) · NVD $(key_said NVD_API_KEY) · GreyNoise $(key_said GREYNOISE_API_KEY) · AbuseIPDB $(key_said ABUSEIPDB_API_KEY) · MaxMind account ID $(key_said GEOLITE_ACCOUNT_ID), license key $(key_said GEOLITE_LICENSE_KEY)
+                  To remove one: empty its line in platform/.env, then run platform/deploy/reload.sh
+Outside sources:  the GreyNoise, AbuseIPDB and MaxMind keys are not tested, and each source stays off until an administrator switches it on
+Location data:    $LOCATION_SAID
 Access:           $ACCESS_MODE$([[ -n "$VIEWER_NETWORKS" ]] && echo " ($VIEWER_NETWORKS)") · HTTPS: $HTTPS$([[ -n "$TLS_DOMAIN" ]] && echo " ($TLS_DOMAIN, certificate checked)")$([[ -n "${PUBLIC_PORT:-}" ]] && echo " · Caddy in front on port $PUBLIC_PORT, Looking Glass on 127.0.0.1:$LG_PORT" || echo " · port $LG_PORT") · service $SERVICE_NAME${TLS_SAY:+
 Certificate:      $TLS_SAY}
 Accounts:         sign-up on the sign-in page: $([[ "$REGISTRATION" = 1 ]] && echo on || echo off) · MFA for everyone
@@ -2336,7 +2417,7 @@ database/.env:    replaced (a copy stays in database/env_backups/); DATA_DIR is 
                   back to the value in the example: $back}"
 fi
 if [[ $WANT_PF = 1 ]] && [[ "$KEEP_PF_ENV" = no ]] && [[ -f "$PF_DIR/.env" ]]; then
-  back="$(names=("${PF_PLAIN[@]%%=*}" "${PF_SECRET[@]%%=*}"); env_back "$PF_DIR/.env" "$PF_DIR/.env.example" REF_SECRET CONNECTOR_KEY_SECRET BACKUP_DIR BACKUP_PUBLIC_KEY LG_SERVICE "${names[@]}")"
+  back="$(names=("${PF_PLAIN[@]%%=*}" "${PF_SECRET[@]%%=*}"); env_back "$PF_DIR/.env" "$PF_DIR/.env.example" REF_SECRET CONNECTOR_KEY_SECRET BACKUP_DIR BACKUP_PUBLIC_KEY LG_SERVICE NETWORK_LISTS REGION_FILE LOCATION_DATA_SET_BY "${names[@]}")"
   S+="
 platform/.env:    replaced (a copy stays in platform/env_backups/); REF_SECRET, CONNECTOR_KEY_SECRET, BACKUP_DIR and BACKUP_PUBLIC_KEY are kept${back:+
                   back to the value in the example: $back}"
@@ -2370,7 +2451,7 @@ gauge 3 "Starting the cron service (it runs the pipeline on schedule)..."
 run "cron service" sudo systemctl enable --now cron
 
 # ---- database pipeline
-DB_WARN=""
+DB_WARN="${MAIL_LATE:-}"
 if [[ $WANT_DB = 1 ]]; then
   gauge 10 "Writing database/.env..."
   # the installer's copies of an earlier database/.env: in database/env_backups/ (owner only; the web service's unit
@@ -2405,7 +2486,7 @@ if [[ $WANT_DB = 1 ]]; then
   log "\$ database/deploy.sh ${sargs[*]}"
   if ! bg_wait bash -c 'cd "$1" && shift && ./deploy.sh "$@"' _ "$DB_DIR" "${sargs[@]}"; then
     grep -q 'Running checks' "$LOG" || { gauge_close; fail "Installing the database pipeline failed."; }
-    DB_WARN="The pipeline is installed, but its setup check reported a problem (see the log; often the mailbox login)."
+    DB_WARN="${DB_WARN:+$DB_WARN }The pipeline is installed, but its setup check reported a problem (see the log; often the mailbox login)."
   fi
   [[ "$SCHEDULE" = off ]] && (cd "$DB_DIR" && bin/shadowserver schedule off >> "$LOG" 2>&1 || true)
   # the pipeline's own account: read and write on its database only, not the administrator (root). The script then
@@ -2444,16 +2525,18 @@ if [[ $WANT_PF = 1 ]]; then
     old_env=""; if [[ -f "$PF_DIR/.env" ]]; then old_env="$(cat "$PF_DIR/.env")"; fi
     install -m 600 "$PF_DIR/.env.example" "$PF_DIR/.env"
     went="$(OLD="$old_env" env_carry "$PF_DIR/.env" REF_SECRET CONNECTOR_KEY_SECRET BACKUP_DIR BACKUP_PUBLIC_KEY)" || fail "REF_SECRET, CONNECTOR_KEY_SECRET, BACKUP_DIR and BACKUP_PUBLIC_KEY of the earlier platform/.env could not be written into the new one (see the log); the earlier file is in platform/env_backups/."
-    unset old_env
     log "kept from the earlier platform/.env: ${went:-nothing (not set there)}"
     # exactly the values env_precheck checked (env_lists)
     for kv in "${PF_PLAIN[@]}" "${PF_SECRET[@]}"; do
       env_set "$PF_DIR/.env" "${kv%%=*}" "${kv#*=}"
     done
+    stayed="$(OLD="$old_env" env_carry "$PF_DIR/.env" "${PF_KEEP[@]}")" || fail "The keys left empty in this run could not be taken over: those of the earlier platform/.env could not be written into the new one (see the log); the earlier file is in platform/env_backups/."
+    unset old_env
+    log "left empty, so kept from the earlier platform/.env: ${stayed:-nothing}"
     # made here, never typed: hexadecimal, always written as they are; only when the earlier file had none
-    [[ " $went " == *" REF_SECRET "* ]] || env_set "$PF_DIR/.env" REF_SECRET "$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    [[ " $went " == *" REF_SECRET "* ]] || env_set "$PF_DIR/.env" REF_SECRET "$(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import secrets; print(secrets.token_hex(32))')"
     # the connectors' stored keys are encrypted under this (connectors.py); the service can read .env, never change it
-    [[ " $went " == *" CONNECTOR_KEY_SECRET "* ]] || env_set "$PF_DIR/.env" CONNECTOR_KEY_SECRET "$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    [[ " $went " == *" CONNECTOR_KEY_SECRET "* ]] || env_set "$PF_DIR/.env" CONNECTOR_KEY_SECRET "$(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import secrets; print(secrets.token_hex(32))')"
   fi
   gauge 60 "Setting up the platform's Python environment and packages..."
   # --no-sources: the name sources are downloaded below as a step of their own, which never stops the installation
@@ -2477,12 +2560,16 @@ if [[ $WANT_PF = 1 ]]; then
   if [[ "${OFFLINE_NAMES:-yes}" = no ]]; then
     # skipped: nothing downloaded, and the weekly refresh deploy/install.sh scheduled is taken out again
     bash -c 'cd "$1" && manage/fetch_offline_names.py --unschedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
+    # the network lists and the region file are settings of their own (NETWORK_LISTS, REGION_FILE; the program refuses when
+    # one is off): their weekly jobs stay
+    bash -c 'cd "$1" && manage/fetch_offline_names.py --only networks --schedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
+    bash -c 'cd "$1" && manage/fetch_offline_names.py --only regions --schedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
     SOURCES_WARN="Malware name lists skipped: to add them later, run platform/manage/fetch_offline_names.py --force --schedule (docs/INSTALLATION.md, Malware name lists)."
     log "$SOURCES_WARN"
   else
     gauge 66 "Downloading MISP Galaxy, MITRE ATT&CK and the KEV to ATT&CK mappings (public lists that explain malware names; about a minute)..."
     # its exit code says how it went (0 all, 3 some, 1 none: manage/fetch_offline_names.py); its last line names them
-    src_rc=0; bg_wait bash -c 'cd "$1" && manage/fetch_offline_names.py --by installer' _ "$PF_DIR" || src_rc=$?
+    src_rc=0; bg_wait bash -c 'cd "$1" && manage/fetch_offline_names.py --only names --by installer' _ "$PF_DIR" || src_rc=$?
     # no such line when every list was looked at within the last week (the installer run again): nothing to name then
     src_last="$(grep -E '^(DOWNLOADED|PARTLY DOWNLOADED|NOT DOWNLOADED):' "$LOG" | tail -n1 || true)"
     case "$src_rc" in
@@ -2565,7 +2652,8 @@ if [[ $WANT_PF = 1 ]]; then
     # LG_CA_BUNDLE: a private certificate authority's roots (test installations), else the system's
     gauge 80 "Checking https://$TLS_DOMAIN with its certificate..."
     cab=(); [[ -n "${LG_CA_BUNDLE:-}" ]] && cab=(--cacert "$LG_CA_BUNDLE")
-    if curl -sf --max-time 15 "${cab[@]}" --resolve "$TLS_DOMAIN:$PUBLIC_PORT:127.0.0.1" "https://$TLS_DOMAIN:$PUBLIC_PORT/healthz" >/dev/null 2>>"$LOG"; then
+    # 200, no other answer: Looking Glass is up and took the caller for this computer (any other is sent to the sign-in)
+    if [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "${cab[@]}" --resolve "$TLS_DOMAIN:$PUBLIC_PORT:127.0.0.1" "https://$TLS_DOMAIN:$PUBLIC_PORT/healthz" 2>>"$LOG" || true)" = 200 ]]; then
       log "HTTPS self-check passed for $TLS_DOMAIN:$PUBLIC_PORT (through Caddy)"
     else
       gauge_close; fail "Looking Glass runs, but https://$TLS_DOMAIN:$PUBLIC_PORT does not answer with a certificate a browser would accept. The log says why."
@@ -2613,8 +2701,25 @@ if [[ $WANT_PF = 1 ]]; then
   if ! bg_wait sudo bash "$PF_DIR/deploy/update_helper.sh" install; then
     PF_WARN="${PF_WARN:+$PF_WARN }Settings -> Update needs its helper: run platform/deploy/update_helper.sh install."
   fi
+  # the location data (about 125 MB): now that the service runs, so nobody waits for it; as this user, the service's own. It never
+  # stops the installation. Exit 2: it is off
+  if [[ "$LOCATION_DATA" = yes ]] || { [[ "$LOCATION_HELD" = yes ]] && ! grep -Eqs '"on": *false' "$PF_DIR/data/location_data.json"; }; then
+    gauge 81 "Downloading the location data (DB-IP City Lite and two network lists, about 125 MB; Looking Glass already runs)..."
+    loc_rc=0; bg_wait bash -c 'cd "$1" && manage/fetch_offline_names.py --only location --by installer' _ "$PF_DIR" || loc_rc=$?
+    loc_warn=""
+    case "$loc_rc" in
+      0) log "location data: downloaded, or looked at within the last week" ;;
+      2) log "location data: off" ;;
+      3) loc_warn="Location data only partly downloaded." ;;
+      *) loc_warn="Location data NOT downloaded (no internet?)." ;;
+    esac
+    if [[ -n "$loc_warn" ]]; then
+      loc_warn+=" Looking Glass tries again by itself within a day, or run platform/manage/fetch_offline_names.py --only location."
+      log "$loc_warn"; PF_WARN="${PF_WARN:+$PF_WARN }$loc_warn"
+    fi
+  fi
   # added to the notes before it, never in their place (audit 2026-11-27: it replaced the timer and update-helper notes)
-  [[ -z "$MAPBOX_TOKEN" ]] && PF_WARN="${PF_WARN:+$PF_WARN }No Mapbox token yet: add MAPBOX_TOKEN to platform/.env, then platform/deploy/reload.sh."
+  [[ -n "$(env_get "$PF_DIR/.env" MAPBOX_TOKEN)" ]] || PF_WARN="${PF_WARN:+$PF_WARN }No Mapbox token yet: add it in Settings -> Keys."
   [[ -n "$SOURCES_WARN" ]] && PF_WARN="${PF_WARN:+$PF_WARN }$SOURCES_WARN"
 fi
 
@@ -2778,7 +2883,7 @@ Certificate: self-signed, SHA-256 fingerprint
 fi
 # encryption at rest (platform/at_rest.py): MongoDB Community does not encrypt its files; an encrypted volume does
 if [[ -f "$PF_DIR/at_rest.py" ]]; then
-  AT_REST="$(python3 "$PF_DIR/at_rest.py" "data=$PF_DIR/data" "database=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import at_rest; print(at_rest.mongo_dbpath())' "$PF_DIR" 2>/dev/null || echo /var/lib/mongodb)" \
+  AT_REST="$(python3 "$PF_DIR/at_rest.py" "data=$PF_DIR/data" "database=$(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import at_rest; print(at_rest.mongo_dbpath())' "$PF_DIR" 2>/dev/null || echo /var/lib/mongodb)" \
               ${DB_DIR:+"reports=$DB_DIR"} 2>/dev/null | sed -n 's/^SUMMARY //p')"
   log "encryption at rest: ${AT_REST:-not checked}"
   case "$AT_REST" in

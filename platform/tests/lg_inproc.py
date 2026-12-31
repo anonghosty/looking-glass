@@ -53,8 +53,11 @@ def _copy_data_file(src, dst):
 
 def copy_data(src, dst):
     """data/ for a test's copy, without the names tried at the sign-in: typed texts are never put in a second place. Without
-    the decoy names too: a test's made-up name could be one."""
-    shutil.copytree(src, dst, symlinks=True, copy_function=_copy_data_file, ignore=shutil.ignore_patterns("tried_names.json*", "known_browsers.json*", "decoy_names.json*"))
+    the decoy names too: a test's made-up name could be one. Nor what LG Activity keeps of visitors, nor its switches: a test's
+    server would ask outside sources about a visitor."""
+    shutil.copytree(src, dst, symlinks=True, copy_function=_copy_data_file, ignore=shutil.ignore_patterns(
+        "tried_names.json*", "known_browsers.json*", "decoy_names.json*", "activity_switches.json*", "activity_payload.jsonl*",
+        "activity_cases.json*", "activity_groups.json*", "activity_reports", "outside_sources.json*", "outside_settings.json*"))
 
 
 def _refuse_outside_links(data):
@@ -151,6 +154,12 @@ SERVER_WRITES = (
     "data/sessions.json", "data/login_counters.json",       # auth.py: every request, sign-in counters, session-prune
     "data/known_browsers.json",                             # known_browsers.py: each finished sign-in
     "data/visitor_memory.json", "data/visitor_locks.txt",   # visitor_memory.loop, once a minute
+    "data/activity_payload.jsonl",                          # activity_payload.py: a request for a page that does not exist
+    "data/activity_bell.json", "data/activity_cases.json",  # activity_bell.py, activity_cases.py: LG Activity's stories
+    "data/activity_groups.json",                            # activity_groups.py: traces of linked hosts, with the stories
+    "data/outside_sources.json",                            # outside_sources.py: its own round, once a source is enabled
+    "data/activity_reports/",                               # visitor_reports.drop_old: reports past their time
+    "data/location_started.json",                           # location_data.py: the hourly look for a newer file
     "data/tried_names.json",                                # tried_names.py: the bell's thread, lists past 30 days
     "data/lock_lifts.json",                                 # ...which also drops lifts older than 7 days (lock_lift_watch)
     "data/much_viewed.json",                                # the same, for much_viewed.py

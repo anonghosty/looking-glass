@@ -263,6 +263,8 @@ try:
         SQ._p = p_
     told = " ".join(told)
     ok("the PDF says how long the files are kept, without the setting's name", "keeps the files for 1 day and then purges them" in told and "QUARANTINE_KEEP_DAYS" not in told, told[:900])
+    ok("…and what a Shadowserver e-mail is, in one plain sentence", "A Shadowserver e-mail is validly signed by shadowserver.org (or a subdomain) or sent From it." in told
+       and "neither" not in told, told[:500])
     ok("the PDF lists at most 2,000 e-mails one by one", getattr(SQ, "PDF_MAX", None) == 2000, str(getattr(SQ, "PDF_MAX", None)))
     keep_max = getattr(SQ, "PDF_MAX", None)
     SQ.PDF_MAX = 2                                       # 3 quarantined e-mails, 2 listed: the cap without 2,001 rows

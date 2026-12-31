@@ -7,7 +7,7 @@
 
 <h1 align="center">Looking Glass</h1>
 
-<p align="center"><b>Your Shadowserver reports, replayed as a living picture of your country.</b><br>
+<p align="center"><b>Your Shadowserver reports, replayed as a living picture of your country or constituency.</b><br>
 Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<br>
 <sub>Built by <a href="https://www.linkedin.com/in/iowuraku">Ike Owuraku Amponsah</a>, Cybersecurity Threat Intelligence Analyst</sub></p>
 
@@ -161,6 +161,9 @@ plus room for your reports · a free [Mapbox](https://account.mapbox.com/) token
 [Malpedia](https://malpedia.caad.fkie.fraunhofer.de/) token. No reports yet?
 [Sign up your CSIRT](https://www.shadowserver.org/what-we-do/network-reporting/get-reports/): it is free.
 
+**See it first:** a demonstration with made-up data runs at [vista.p-l-g.org](https://vista.p-l-g.org). Ask for an account
+at security@p-l-g.org.
+
 1. **Get the code and run the guided installer**
    ```bash
    git clone https://github.com/anonghosty/looking-glass.git
@@ -202,7 +205,7 @@ plus room for your reports · a free [Mapbox](https://account.mapbox.com/) token
 ## Using it, step by step
 
 1. **Sign in** with your password and authenticator code; new accounts wait for an administrator's approval.
-2. **Read your Overview:** yesterday at a glance and *Your pages* for your role; the **Glossary** tab explains every term.
+2. **Read your Overview:** yesterday at a glance and *Your pages* for your role; the **Glossary** (the book in every header) explains every term.
 3. **Explore the map** and the services platform; open any event or host for its details, with Malpedia enrichment.
 4. **Researchers define what the reports name**; an analyst looks up a code (`LG-C-…`) to get exactly those devices.
 5. **Hand it on as a finding:** analyst → management (approve to an advisor, or reject) → one advisory per organisation.
@@ -219,7 +222,7 @@ The complete guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 | **Researcher/TI** (researcher or threat intelligence analyst) | only the Definitions page (no addresses) | define malware names and issues with references, study the intel gathered, share notes, correct network names |
 | **Management** | the Executive portal (aggregates, never addresses) and the findings it decides | filter, explain, download executive reports; approve findings to a named advisor or reject them |
 | **Advisor** | the Advisory portal and the findings sent to them | write and send one advisory per organisation, signed by the CSIRT |
-| **Auditor** | only the Audit portal (never the platforms or host data) | read the audit log, control checks, access review and integrity; export evidence. Changes nothing |
+| **Auditor** | only the Audit portal and LG Activity (never the platforms or the data of the reports). LG Activity shows this role visitors' addresses, whoever they belong to, and does not say whether one is a constituent's | read the audit log, control checks, access review and integrity; export evidence. Changes nothing |
 | **Admin** | everything | also Settings, accounts, roles, the Audit portal and every portal; Peace of mind to step out of the operations |
 
 Every role has an Overview; all but external accounts and the auditor have the Findings they take part in. The
@@ -319,8 +322,13 @@ qrcode-generator 1.4.4 (MIT) in `static/js/vendor/`; [world-atlas](https://githu
 
 Region boundaries come from [geoBoundaries](https://www.geoboundaries.org/) (Runfola et al., 2020), each under its
 source's open licence (named in each file of `platform/static/data/adm1/`, listed in `index.json`); CC BY-SA and ODbL
-maps keep those terms when simplified. A few small territories come from [Natural Earth](https://www.naturalearthdata.com/).
-Credit geoBoundaries when you show the maps. Shadowserver reports and the look-up services are under their providers'
+maps keep those terms when simplified. Used here with region names corrected: Argentina's (three) and
+Brazil's (two), [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/), after Wikimedia's maps of their provinces and states; South
+Africa's (one), [CC BY 3.0 IGO](https://creativecommons.org/licenses/by/3.0/igo/), after OCHA and its Municipal Demarcation Board; Latvia's
+(two) and Myanmar's (one), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); Guyana's, Somalia's and Nicaragua's (one each), Oman and Yemen with one region more, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); Turkmenistan's, China's and Bangladesh's (one each), public domain. A few small territories come from [Natural Earth](https://www.naturalearthdata.com/).
+Credit geoBoundaries when you show the maps. Estimated regions and towns, when switched on:
+[IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0). With your own MaxMind account: this product includes GeoLite Data
+created by MaxMind, available from https://www.maxmind.com. Shadowserver reports and the look-up services are under their providers'
 terms.
 
 The Audit portal and its report cite **CIS Critical Security Controls® v8.1** safeguard numbers and titles, unchanged,
@@ -350,5 +358,5 @@ My sincere gratitude to my mentor, **Kwadwo Osafo-Maafo**, who mentored me over 
 my critical thinking skills and the habit of deliberating carefully on ideas and systems, pointed out what I should
 learn, and showed me which aspects of cyber threat intelligence to take seriously.
 
-<sub>All screenshots use **dummy data**: documentation IP ranges (RFC 5737 / RFC 2544 / RFC 3849), private AS numbers
-and fictional network names.</sub>
+<sub>The screenshots of Looking Glass show **made-up data**: documentation and test IP ranges (RFC 5737, RFC 2544, RFC
+3849), shared address space (RFC 6598), documentation and private AS numbers and fictional network names.</sub>

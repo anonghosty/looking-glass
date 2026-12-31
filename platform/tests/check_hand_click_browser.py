@@ -53,7 +53,7 @@ def ok(label, cond, info=""):
 # The page does its own steps (?do=...) and the server writes down what arrives: a test tool that runs a line of script in
 # the page counts as the person using it (userActivation), so nothing here asks the page anything after it is open.
 PAGE = b"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="csrf-token" content="made-up">
-<title>Made up</title><style>button { position: fixed; left: 20px; top: 20px; width: 160px; height: 60px; }</style></head><body>
+<title>Made up</title><style>#go, #other { position: fixed; left: 20px; top: 20px; width: 160px; height: 60px; }</style></head><body>
 <button id="other" type="button" style="top:200px">Other</button><button id="go" type="button">Export</button>
 <script src="/static/js/loader.js"></script><script>
 const q = new URLSearchParams(location.search), go = document.getElementById("go"), other = document.getElementById("other");
@@ -199,11 +199,11 @@ def run(p, origin, elsewhere):
 
     pg = page("save,save,save")
     for made_up in ("111111", "222222"):
-        pg.locator("dialog.lg-stepup input").fill(made_up)
-        pg.locator("dialog.lg-stepup input").press("Enter")
-        pg.wait_for_function("(v) => document.querySelector('dialog.lg-stepup input')?.value !== v", arg=made_up)
-    says = pg.locator("dialog.lg-stepup .lg-stepup-text").inner_text()
-    pg.locator("dialog.lg-stepup button", has_text="Cancel").click()
+        pg.locator("dialog.lg-stepup[open] input").fill(made_up)
+        pg.locator("dialog.lg-stepup[open] input").press("Enter")
+        pg.wait_for_function("(v) => document.querySelector('dialog.lg-stepup[open] input')?.value !== v", arg=made_up)
+    says = pg.locator("dialog.lg-stepup[open] .lg-stepup-text").inner_text()
+    pg.locator("dialog.lg-stepup[open] button", has_text="Cancel").click()
     got = came(3)
     save = ("/api/made-up/save", "kept", '{"on":true}')
     asked = [s for s in SENT if s[0] == save[0]]

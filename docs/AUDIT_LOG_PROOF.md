@@ -37,9 +37,14 @@ The check compares each line's `prev` with the SHA-256 of the line before it.
 |---|---|
 | An entry was changed, inserted or removed | the `prev` links no longer line up: broken at that point |
 | Entries were cut from the end, or `audit.head` deleted | not verified. The next entry records it; from then on the log is *whole now, with a past event*, said for good; the last entries before it may be missing or changed: compare with your earlier head or a checkpoint, and ask the operator what happened |
-| A line was cut off while it was written | *damaged*, not verified, for good: the same advice. An older version may have counted it twice in `audit.head`: a warning says so, and the next start corrects the number, with an entry (`audit_count_corrected`) |
+| A line was cut off while it was written | *damaged*, not verified, for good: the same advice. The portal lists it, and an administrator can have it recorded as known by this server: the verdict stays. An older version may have counted it twice: a warning says so, and the next start corrects it (`audit_count_corrected`) |
 | `audit.seal` deleted or rewritten, then a pre-chain entry changed | a break: the seal's count and SHA-256 are taken from its own entry in the chain (`audit_sealed`) |
 | An archive deleted, with hand-written, made-up or no retention notes | a break: every rotation entry still in the log must point to an archive that is there (same name, same last link) or to a note for exactly that archive, backed by its removal entry in the chain; a note is matched by last link as well as name, so the archive's real name and dates are judged; a note for an empty archive, or a line that is not a note, is a break |
+| An archive noted as removed is still there | whole: said by name, not a break, its entries counted once (a stop before it went); not whole, or noted before the newest: a break |
+
+A stop of Looking Glass loses no entry already written. Sign-ins, changes to accounts, roles and settings, and exports
+are on the disk before they are answered. A power cut can take about the last second of the others: compare with your
+earlier head or a checkpoint.
 
 The portal's **Verify the audit log** runs the same code as the verifier in the proof package (`audit_verifier.py`),
 so the two never disagree. That is still Looking Glass checking itself, hence the next step.
@@ -76,7 +81,7 @@ A tampered server could hand out a verifier that always says "verified". So:
   PowerShell) with the current release's, published here outside the server:
 
   ```text
-  282dcbb62b8252562ed426d6c68a05c242208a9487f22e897d70ec32efcc92af
+  04bd7360d7b4cc5cb38499c6f4dd2d6ee1d391e203947f1d112f786f2a4bd9f5
   ```
 
   An older release ships its own verifier: compare with this guide in the repository's history at that release. The
@@ -142,7 +147,9 @@ the server can write but not delete from), or another computer fetching `data/au
 a new file. Archives older than `AUDIT_RETENTION_DAYS` (default 400) are deleted; each one's last hash and entry count
 go first to `removed.jsonl`, so the chain still checks out and entry numbers still count from the start. Each removal
 is also **an entry in the chain** ("Old audit archive removed by the retention", with its entries, newest time and last
-link), so it cannot be hidden or its note changed; one made between two writes is recorded with the next entry.
+link), so it cannot be hidden or its note changed; one made between two writes is recorded with the next entry. A removed
+archive that somebody puts back is not deleted again: it stays, with the names and addresses in it, and the check names it
+until you move it out.
 
 A removal must also be **allowed**: only once the archive's newest entry is older than the retention. Neither value is
 taken from the note: the removal time is that of its chain entry, and the retention is the **setting in force then, as

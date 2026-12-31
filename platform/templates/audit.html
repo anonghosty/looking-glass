@@ -22,7 +22,7 @@
   <header class="hud">
     <div class="hud-left">
       <img class="brand-mark" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="32" height="32">
-      <div class="brand"><div class="brand-title">Looking Glass</div><div class="brand-sub"><span>Audit portal · read only · signed in as {{ lg_name }} ({{ lg_role_name }})</span></div></div>
+      <div class="brand"><div class="brand-title">Looking Glass</div><div class="brand-sub"><span>Audit portal · signed in as {{ lg_name }} ({{ lg_role_name }})</span></div></div>
     </div>
     <div class="hud-right">
       {% set nav_here = "audit" %}{% set nav_go = false %}{% include "_page_nav.html" %}
@@ -39,7 +39,7 @@
         <label class="au-date">From <input type="date" id="auFrom"></label>
         <label class="au-date">To <input type="date" id="auTo"></label>
       </div>
-      <p class="au-read" title="The auditor role is fixed to read-only audit access: nothing on these pages changes anything.">Read only · nothing here changes anything</p>
+      <p class="au-read" title="The auditor role is fixed to read-only audit access.">Nothing here changes what the log recorded.</p>
     </section>
     <nav class="au-tabs" role="tablist" aria-label="Audit portal">
       <button type="button" role="tab" data-tab="overview" aria-selected="true">Overview</button>
@@ -48,7 +48,6 @@
       <button type="button" role="tab" data-tab="live" aria-selected="false">Signed in now</button>
       <button type="button" role="tab" data-tab="sender" aria-selected="false">Sender check</button>
       <button type="button" role="tab" data-tab="signups" aria-selected="false">Sign-up conflicts</button>
-      <button type="button" role="tab" data-tab="visitors" aria-selected="false">Visitors</button>
       <button type="button" role="tab" data-tab="sent" aria-selected="false">Data sent out</button>
       <button type="button" role="tab" data-tab="evidence" aria-selected="false">Integrity and evidence</button>
       <button type="button" role="tab" data-tab="trace" aria-selected="false">Trace a leak</button>
@@ -112,42 +111,12 @@
       <div id="scaBody"></div>
     </section>
 
-    {# Visitors (visitors.py, visitors-audit.js): from the log Caddy keeps in front, not the period chosen above #}
-    <section class="st-card adm-pane au-pane" id="pane-visitors" hidden>
-      <h2>Visitors</h2>
-      <p class="st-hint">Who asked for what from outside, from the log Caddy keeps (30 days at most; not the period chosen above), also
-        what never reached Looking Glass. "Worth a look" gives the reason; files of other systems count among the pages that do not exist. Press an address for its newest requests.
-        Your view is in the audit log.</p>
-      <div id="visTop"></div>
-      <div id="visList" hidden><div class="table-wrap"><table class="hosts adm-table au-table" id="visTable"><thead><tr>
-        <th>Address</th><th>Worth a look</th><th>Requests</th><th>Refused</th><th>Files of other systems</th><th>Pages that do not exist</th><th>Connections without a request</th><th>Someone signed in from it</th><th>First</th><th>Last</th></tr></thead><tbody></tbody></table></div></div>
-      <div id="visMemory" hidden>
-        <h3>What is remembered</h3>
-        <p class="st-hint">Who behaved like a scanner, 30 days after the last sign; one locked for good until Unlock. The rules put an address on the list of locks; the website is closed
-          to it only if the server's administrator set up the lock on the server. Nobody is locked by a rule who signed in from there, who is an
-          exception, or who is a scanner of Shadowserver. Administrators unlock on Admin, Locked sign-ins.</p>
-        <p class="muted" id="visMemSaid" role="status"></p>
-        <div class="table-wrap"><table class="hosts adm-table au-table" id="visMemTable"><thead><tr>
-          <th>Address</th><th>State</th><th>Why</th><th>Last sign</th></tr></thead><tbody></tbody></table></div>
-        <div id="visExc" hidden>
-          <h3>Exceptions: these may scan</h3>
-          <div class="table-wrap"><table class="hosts adm-table au-table" id="visExcTable"><thead><tr>
-            <th>Address or range</th><th>Who is it</th><th>Added</th></tr></thead><tbody></tbody></table></div>
-        </div>
-      </div>
-      <div id="visAsked" hidden>
-        <h3 id="visAskedTitle">What this address asked for</h3>
-        <p class="muted" id="visAskedSaid" role="status"></p>
-        <div class="table-wrap"><table class="hosts adm-table au-table" id="visAskedTable"><thead><tr>
-          <th>Time (UTC)</th><th>Method</th><th>Page</th><th>Result</th></tr></thead><tbody></tbody></table></div>
-      </div>
-    </section>
-
     <section class="st-card adm-pane au-pane" id="pane-sent" hidden>
       <h2>Data sent out</h2>
       <p class="st-hint">What Looking Glass sent to the CSIRT's own OpenCTI and MISP (Settings, Connectors): each target as it is set up, then
-        every send, retry, revocation and failure in the period chosen above. Looking Glass's own analysis only; never raw report rows,
-        findings, notes, names or keys. No verdict: the auditor decides.</p>
+        every send, retry, revocation and failure in the period chosen above. To these targets: Looking Glass's own analysis only; never raw
+        report rows, findings, notes, names or keys. Look-ups of visitors' addresses at external sources (LG Activity) are listed too, by
+        number; the audit log names each host by its reference. No verdict: the auditor decides.</p>
       <p class="au-sent-sum" id="snSum" role="status"></p>
       <h3>Targets</h3>
       <div class="table-wrap"><table class="st-table" id="snTargets"><thead><tr><th>Target</th><th>Platform</th><th>Address</th><th>TLP</th>
@@ -216,7 +185,9 @@
   <script src="{{ url_for('static', filename='js/sender-audit.js') }}"></script>
   <script src="{{ url_for('static', filename='js/leak-trace.js') }}"></script>
   <script src="{{ url_for('static', filename='js/signup-conflicts-audit.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/visitors-audit.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/audit-charts.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/audit-known.js') }}"></script>
   <script src="{{ url_for('static', filename='js/audit.js') }}"></script>
 </body>
 </html>

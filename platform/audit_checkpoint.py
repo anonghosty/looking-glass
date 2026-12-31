@@ -35,6 +35,7 @@ import fcntl
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -226,6 +227,7 @@ class Signer:
             every_hours = every_hours if every_hours is not None else getattr(self, "loop_hours", None)   # set by loop()
             if prev and not force and every_hours and time.time() - _num(prev.get("made")) < every_hours * 3600 - 60:
                 return None                            # another worker made it a moment ago
+            chain.to_disk()                            # before it is signed: a copy elsewhere never names an entry a power cut took
             line, fp = self.ensure_key(audit)
             now = time.time()
             ck = {"format": 1, "what": "Looking Glass audit log checkpoint", "head": r["head"], "entry": r["head_entry"],
@@ -366,8 +368,14 @@ def loop(signer, audit, logger=None):
         time.sleep(3600)
 
 
+def _archive_kind(name):
+    """"db" or "pipeline" for those two archives of a run (backup_files.py pattern), "" for the platform's."""
+    m = re.search(r"-(db|pipeline)-\d{8}-\d{6}UTC", str(name))
+    return m.group(1) if m else ""
+
+
 def backup_freshness(data_dir, archive_name, sha256=None):
-    """Is this backup the newest one this installation signed? From the audit log's "backup_signed" entries (security
+    """Is this backup the newest one of its kind that this installation signed? From the audit log's "backup_signed" entries (security
     review of a40f17a: an older genuine backup still verifies, and someone who can write to the backup folder could make
     it look newest by its file date). Returns {"recorded", "at", "newest", "newest_at", "is_newest", "newer",
     "unread"}: newer is how many backups were signed after it. Not recorded: a backup from another installation, or from before signing.
@@ -381,7 +389,7 @@ def backup_freshness(data_dir, archive_name, sha256=None):
             rec = json.loads(ln)
         except ValueError:
             continue
-        if isinstance(rec, dict) and rec.get("event") == "backup_signed":
+        if isinstance(rec, dict) and rec.get("event") == "backup_signed" and _archive_kind(rec.get("target")) == _archive_kind(archive_name):
             rows.append(rec)
     mine = [r for r in rows if r.get("target") == archive_name and (not sha256 or sha256 in str(r.get("detail") or ""))]
     newest = rows[-1] if rows else None

@@ -16,7 +16,6 @@ own conditions, then a test send. A failed test cannot be saved (the save needs 
 exactly those values; there is no "save anyway"). Turning on, changing or deleting a target asks for the fresh check
 every time (stepup.py). The connectors worker (connectors_worker.py) does the sending.
 """
-import base64
 import calendar
 import hashlib
 import hmac
@@ -30,10 +29,10 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from flask import g, jsonify, request
 
 import connector_net as net
+from key_vault import KeyVault
 from user_words import Said, words
 
 KINDS = {"opencti": "OpenCTI (TAXII Push)", "misp": "MISP"}
@@ -54,9 +53,6 @@ def env_name(tid):
     return f"LG_TARGET_{tid.upper()}_KEY"
 
 
-KEY_FORMAT = 2
-
-
 def key_origin(address):
     """https://host:port of a target's address (what its key is bound to), or None when it is not a valid address."""
     try:
@@ -66,14 +62,15 @@ def key_origin(address):
     return f"https://{host}:{port}"
 
 
-class Vault:
-    """The targets' keys, encrypted (AES-GCM) under CONNECTOR_KEY_SECRET, with the target's id AND its address
-    (https://host:port) as associated data: a key decrypts only for the address it was stored for. A key stored for
-    another address (connectors.json changed), or stored in the earlier format (the id only), reads as missing: an
-    administrator enters it again (Settings -> Connectors, Replace key)."""
+class Vault(KeyVault):
+    """The targets' keys (key_vault.py), each with the target's id AND its address (https://host:port) as associated data:
+    a key decrypts only for the address it was stored for. A key stored for another address (connectors.json changed), or
+    in the earlier format (the id only), reads as missing: an administrator enters it again (Settings -> Connectors,
+    Replace key)."""
 
     def __init__(self, path, environ=os.environ, targets=None):
-        self.path, self.env, self.lock, self.targets = path, environ, threading.Lock(), targets
+        super().__init__(path, environ, b"looking-glass connectors|", "looking-glass connector key")
+        self.targets = targets
 
     def _address(self, tid):
         """The target's saved address: from the Targets given, else connectors.json beside the key file."""
@@ -84,63 +81,22 @@ class Vault:
             t = Targets(os.path.join(os.path.dirname(self.path), "connectors.json")).get(tid)
         return str((t or {}).get("address") or "")
 
-    @staticmethod
-    def _ad(tid, origin):
-        return f"looking-glass connector key|{KEY_FORMAT}|{tid}|{origin}".encode()
-
-    def ready(self):
-        return len((self.env.get("CONNECTOR_KEY_SECRET") or "").strip()) >= 32
-
-    def _aes(self):
-        secret = (self.env.get("CONNECTOR_KEY_SECRET") or "").strip()
-        if len(secret) < 32:
-            raise Said("CONNECTOR_KEY_SECRET is not set in .env (64 random hex characters; the installer makes it).")
-        return AESGCM(hashlib.sha256(b"looking-glass connectors|" + secret.encode()).digest())
-
-    def _load(self):
+    def entries(self):
         try:
-            with open(self.path, encoding="utf-8") as f:
-                d = json.load(f)
-            return d if isinstance(d, dict) else {}
+            return super().entries()
         except (OSError, ValueError):
             return {}
-
-    def _save(self, d):
-        tmp = f"{self.path}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(d, f)
-        os.replace(tmp, self.path)
 
     def put(self, tid, key, address=None):
         origin = key_origin(address if address is not None else self._address(tid))
         if not origin:
             raise Said("The target has no valid https:// address: its key cannot be stored.")
-        n = os.urandom(12)
-        c = self._aes().encrypt(n, key.encode(), self._ad(tid, origin))
-        with self.lock:
-            d = self._load()
-            d[tid] = {"v": KEY_FORMAT, "n": base64.b64encode(n).decode(), "c": base64.b64encode(c).decode()}
-            self._save(d)
+        self.store(tid, key, origin)
 
     def get(self, tid, address=None):
         """The key, only for the address it was stored for (the target's saved address unless one is given)."""
-        e = self._load().get(tid)
-        if not isinstance(e, dict) or e.get("v") != KEY_FORMAT:
-            return None                           # none, or stored in the earlier format: entered again
         origin = key_origin(address if address is not None else self._address(tid))
-        if not origin:
-            return None
-        try:
-            return self._aes().decrypt(base64.b64decode(e["n"]), base64.b64decode(e["c"]), self._ad(tid, origin)).decode()
-        except Exception:  # noqa: BLE001  (another secret, another address, or a damaged file: no key)
-            return None
-
-    def drop(self, tid):
-        with self.lock:
-            d = self._load()
-            if d.pop(tid, None) is not None:
-                self._save(d)
+        return self.opened(self.entries().get(tid), tid, origin) if origin else None
 
 
 class Targets:

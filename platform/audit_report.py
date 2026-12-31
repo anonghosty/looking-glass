@@ -120,23 +120,26 @@ def build(d):
                                             st["b"])],
             [_p("Head", st["cellb"]), _p(f"entry {v.get('head_entry', v['entries'])}: {v['head']}", st["mono"])],
             *([[_p("Before the chain", st["cellb"]),
-                _p(f"{shares.count(v['seal']['entries'], 'entry', 'entries')} written before the chain started {'was' if v['seal']['entries'] == 1 else 'were'} sealed on "
-                   f"{d.get('sealed_at', '')} with SHA-256 {v['seal']['sha256']} (the seal is recorded in the chain). State: "
-                   f"{v['seal']['state']}. Changes after the seal are detected; nothing can prove these entries were unchanged before it.",
-                   st["b"])]] if v.get("seal") else []),
+                [_p(f"{shares.count(v['seal']['entries'], 'entry', 'entries')} written before the chain started {'was' if v['seal']['entries'] == 1 else 'were'} sealed on "
+                    f"{d.get('sealed_at', '')} with this SHA-256 (the seal is recorded in the chain):", st["b"]),
+                 _p(v["seal"]["sha256"], st["mono"]),
+                 _p(f"State: {v['seal']['state']}. Changes after the seal are detected; nothing can prove these entries were unchanged "
+                    "before it.", st["b"])]]] if v.get("seal") else []),
             [_p("Independent proof", st["cellb"]),
-             _p("This section is Looking Glass checking itself. To check it without trusting Looking Glass, take the proof package "
-                "(Audit portal, Integrity and evidence): the log's files exactly as stored, the SHA-256 of each, and a verifier "
-                "in plain Python (standard library only) that recomputes the whole chain on your own computer: "
-                "python verify_audit_log.py. The verifier comes from this server: before relying on it, compare its SHA-256 "
-                f"({d.get('verifier_sha256', '')}) with the one published in \"How the audit log proves itself\" on GitHub "
-                "(github.com/anonghosty/looking-glass), or use the copy from there.", st["b"])],
+             [_p("This section is Looking Glass checking itself. To check it without trusting Looking Glass, take the proof package "
+                 "(Audit portal, Integrity and evidence): the log's files exactly as stored, the SHA-256 of each, and a verifier "
+                 "in plain Python (standard library only) that recomputes the whole chain on your own computer: "
+                 "python verify_audit_log.py. The verifier comes from this server: before relying on it, compare its SHA-256 "
+                 "with the one published in \"How the audit log proves itself\" on GitHub "
+                 "(github.com/anonghosty/looking-glass), or use the copy from there. Its SHA-256:", st["b"]),
+              _p(d.get("verifier_sha256", ""), st["mono"])]],
             [_p("At the next audit", st["cellb"]),
-             _p(f"Keep the head above with this report. At the next audit, take a new proof package and run "
-                f"python verify_audit_log.py --earlier {v['head']}@{v.get('head_entry', v['entries'])} "
-                "(or enter it in the portal's continuity check). Each entry's hash depends on every entry before it: if this hash "
-                "is still at this entry number, every entry up to it is unchanged since this report, even against someone able "
-                "to rewrite the whole log on the server.", st["b"])]]
+             [_p("Keep the head above with this report. At the next audit, take a new proof package and run this "
+                 "(or enter the part after --earlier in the portal's continuity check):", st["b"]),
+              _p(f"python verify_audit_log.py --earlier {v['head']}@{v.get('head_entry', v['entries'])}", st["mono"]),
+              _p("Each entry's hash depends on every entry before it: if this hash "
+                 "is still at this entry number, every entry up to it is unchanged since this report, even against someone able "
+                 "to rewrite the whole log on the server.", st["b"])]]]
     out += [_table(rows, [38 * mm, W - 38 * mm], head=False)]
     # every archive the retention removed, so an auditor sees what is gone and whether it was old enough to go
     removals, gaps, hist = v.get("removals") or [], v.get("removal_gaps") or [], v.get("retention_history") or []

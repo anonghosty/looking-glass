@@ -8,6 +8,7 @@ module with its own install(app, ctx), and gets one entry below, built from `cor
 core: db (the reports database, read only), registry (the communications reports), store (the communications day
 store), settings (the constituency), svc (the services platform: its "registry" and "store"), replay_now(),
 day_start(dt), AUTH (has_perm, csrf_ok, audit, ...), app_logger, findings (findings.Findings), acodes (acodes.install's api),
+cve_intel (cves.CveIntel), attack (attack_map.AttackMap), visitor (host_ref, public_demo: for visitors.py and LG Activity),
 serving (True only in the running service: background jobs start then, never in a check that imports app.py).
 Returns {name: what each feature's install returned}, for tests and for other modules.
 """
@@ -36,7 +37,7 @@ def install(app, core):
     if "sessions" in A and "audit" in A:          # a check that installs the features with a stand-in AUTH has none
         out["dbsc"] = dbsc.install(app, {"sessions": A["sessions"], "audit": A["audit"]})
 
-    if "users" in A:                              # Admin, Locked sign-ins: names that belong to nobody
+    if "users" in A:                              # LG Activity, Access locks: names that belong to nobody
         import decoy_names
         decoy_names.install(app, {k: A[k] for k in ("has_perm", "csrf_ok", "fresh", "old_session", "audit", "users")})
 
@@ -151,15 +152,24 @@ def install(app, core):
         out["signup_conflicts_audit"] = signup_conflicts_audit.install(app, {"has_perm": A["has_perm"], "audit": A["audit"],
                                                                              "people": _PeopleSCA(A["users"])})
 
-    if all(k in A for k in ("has_perm", "audit")) and "visitor" in core:      # Audit portal -> Visitors, from Caddy's own log
+    if all(k in A for k in ("has_perm", "audit", "csrf_ok")) and "visitor" in core:      # LG Activity, Access locks: Visitors, from Caddy's own log
         import visitors
-        out["visitors"] = visitors.install(app, {"has_perm": A["has_perm"], "audit": A["audit"], **core["visitor"]})
-        if all(k in A for k in ("csrf_ok", "fresh")):              # what is remembered about them, locks and exceptions (visitor_memory.py)
+        out["visitors"] = visitors.install(app, {**{k: A[k] for k in ("has_perm", "audit", "csrf_ok")}, **core["visitor"]})
+        if "fresh" in A:              # what is remembered about them, locks and exceptions (visitor_memory.py)
             import visitor_memory
             out["visitor_memory"] = visitor_memory.install(app, {
-                **{k: A[k] for k in ("has_perm", "audit", "csrf_ok", "fresh")}, **core["visitor"], **out["visitors"], "throttle": A.get("throttle"),
+                **{k: A[k] for k in ("has_perm", "audit", "csrf_ok", "fresh")}, **core["visitor"], **out["visitors"], "throttle": A.get("throttle"), "sessions": A.get("sessions"),
                 "data_dir": os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
                 "serving": core.get("serving"), "logger": core["app_logger"]})
+            # Settings -> Location data: the switch, the terms, one download an hour (location_data.py)
+            import location_data
+            venv = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".venv", "bin", "python")
+            out["location_data"] = location_data.install(app, {
+                **{k: A[k] for k in ("has_perm", "audit", "csrf_ok", "fresh")}, "throttle": A.get("throttle"), "public_demo": core["visitor"]["public_demo"],
+                "base_dir": os.path.dirname(os.path.abspath(__file__)), "python": venv if os.path.exists(venv) else None,
+                "serving": bool(core.get("serving")), "logger": core["app_logger"]})
+            if "users" in A:          # a check's cut-down AUTH has none
+                _lg_activity(app, core, out, old_session)
 
     # what someone not signed in can learn about the server: as little as possible (neutral.py, anti-fingerprinting):
     # plain status lines and error pages, neutral file tags, a short policy before sign-in, /healthz for this computer
@@ -189,8 +199,7 @@ def install(app, core):
     # right after signing in: the dive into the globe, the logo, then the page (signin_welcome.py, the user 2026-11-19);
     # behind the sign-in, so nobody signed out sees the product's logo
     import signin_welcome
-    from auth import _safe_next
-    out["signin_welcome"] = signin_welcome.install(app, {"safe_next": _safe_next})
+    out["signin_welcome"] = signin_welcome.install(app, {"asked": A["page_asked"], "csrf_ok": A["csrf_ok"]})
 
     # Settings → Constituency: pick address blocks (/24) from the reports, with their records and network
     # (address_blocks.py, the user 2026-11-19); counted by both day loaders before the constituency
@@ -206,6 +215,7 @@ def install(app, core):
             return [d for s in (store, svc_store) for d in list(s.days.values()) if d is not None]
         out["address_blocks"] = address_blocks.install(app, {
             "has_perm": A["has_perm"], "settings": st, "days": blocks_days, "all_days": blocks_all_days,
+            "awaited": core.get("awaited"),
             "company": lambda asn: asns.company(asn, False), "day": lambda: core["day_start"](core["replay_now"]()).date().isoformat()})
 
     # the quarterly report and the quarterly purge's permit (quarterly.py, r85, the user 2026-11-20): made once a quarter
@@ -344,6 +354,13 @@ def install(app, core):
                                                      "settings": core.get("settings"),
                                                      "people_name": people_name if "users" in A else None})
 
+    if "visitor" in core and all(k in A for k in ("has_perm", "csrf_ok", "fresh", "audit")):      # Settings -> Keys
+        import key_box
+        out["key_box"] = key_box.install(app, {
+            **{k: A[k] for k in ("has_perm", "csrf_ok", "fresh", "audit")}, "old_session": old_session, "public_demo": core["visitor"]["public_demo"],
+            "people_name": people_name if "users" in A else (lambda _u: ""), "logger": core.get("app_logger") or app.logger,
+            "data_dir": os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")})
+
     # unusual activity (unusual.py, unusual_detect.py; the user, 2026-11-24): each network-and-report thread and each
     # report pair against its own normal; unusual_worker.py (its own timer) counts, the Unusual activity page and the Executive
     # card show; analysts and administrators confirm or dismiss
@@ -460,6 +477,19 @@ def install(app, core):
         import acode_warm
         out["acode_warm"] = acode_warm.install(app, {"acodes": core["acodes"], "logger": core.get("app_logger")})
 
+    # Incident assessment (incident_page.py): seven questions after a break-in, answered from this server's own records; administrators only.
+    # After LG Activity, the connectors and the sign-up links, which it reads. ctx["copy"]: does the second computer's copy agree (evidence_send.py)
+    if "visitor" in core and all(k in A for k in ("has_perm", "csrf_ok", "fresh", "audit", "users", "sessions")):
+        import evidence_send
+        import incident_page
+        out["incident"] = incident_page.install(app, {
+            **{k: A[k] for k in ("has_perm", "csrf_ok", "fresh", "audit", "users", "sessions")}, "old_session": old_session,
+            **core["visitor"], "base_dir": os.path.dirname(os.path.abspath(__file__)),
+            "visitors": (out.get("visitors") or {}).get("visitors"), "invites": (out.get("invites") or {}).get("invites"),
+            "connectors": (out.get("connectors") or {}).get("targets"),
+            "copy": lambda: evidence_send.copy(os.path.dirname(os.path.abspath(__file__))),
+            **({"stories": out["activity"]["activity"].ctx["cases"].read} if "activity" in out else {})})
+
     # compressed answers (response_compress.py, 2026-12-15): JSON and the platform's own text files, never a page or an
     # answer with the form token. LAST, so its after-request step runs after every other one (static_cache.py's style
     # sheet rewrite, neutral.py, the security headers) and its If-None-Match step right after proxy_guard.py's
@@ -467,3 +497,83 @@ def install(app, core):
     out["response_compress"] = response_compress.install(app, {"logger": core.get("app_logger")})
 
     return out
+
+
+def _lg_activity(app, core, out, old_session):
+    """LG Activity: its page and answers (activity.py), what external sources know of a visitor (outside_sources.py) and the
+    reports to other teams (visitor_reports.py). After visitors.py and visitor_memory.py, whose readings all three use."""
+    import os
+    import activity
+    from flask import render_template
+    from organisation import Organisation
+    from privacy import kept_secret
+    A, st, seen = core["AUTH"], core["settings"], out["visitors"]
+    data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    org, attack, cves = Organisation(os.path.join(data, "organisation.json")), core.get("attack"), core.get("cve_intel")
+    stores = (core["store"], core["svc"]["store"])
+
+    def technique(tid):
+        """Its name in the ATT&CK copy, "" when it has none."""
+        name = attack.tech(tid)["name"] if attack else ""
+        return "" if name == tid else name
+
+    def held(cve):
+        """What this server holds of a CVE; nothing is fetched (cves.py, card)."""
+        return cves.card(cve, fetch=False) if cves else {}
+
+    def cve_card(cve):
+        card = held(cve)
+        if not (card.get("found") or card.get("exploited")):
+            return None
+        return {**card, "attack": ((attack.cve_attack(cve) if attack else None) or {}).get("techniques", [])}
+
+    def gate():
+        """The state of the limit on requests (abuse_gate.py), None while none is set."""
+        g = app.extensions.get("abuse_gate")
+        return g.state() if g else None
+
+    out["activity"] = activity.install(app, {
+        **{k: A[k] for k in ("has_perm", "audit", "csrf_ok", "fresh")}, "old_session": old_session, "names": A["users"].all, "data_dir": data,
+        "sessions": A.get("sessions"), **core["visitor"], **seen, "memory": out["visitor_memory"]["memory"], "settings": st,
+        "organisation": lambda: org.get()["name"], "gate": gate, "technique": technique, "cve_card": cve_card, "serving": core.get("serving"),
+        "secret": kept_secret,
+        "days": lambda: [d for s in stores if (d := s.days.get(core["day_start"](core["replay_now"]()))) is not None]})
+    act = out["activity"]["activity"]
+
+    @app.route("/activity")
+    def activity_page():
+        if not A["has_perm"]("audit"):
+            return render_template("denied.html", message="LG Activity is for the auditor role and administrators (permission 'audit')."), 403
+        return render_template("activity.html")
+
+    import offline_regions      # not a feature: the region of an address, from a file on this server
+    import outside_sources
+    out["outside"] = outside = outside_sources.install(app, {
+        **{k: A[k] for k in ("has_perm", "audit", "csrf_ok", "fresh")}, **core["visitor"], "throttle": A.get("throttle"), "sessions": A.get("sessions"),
+        "refused": seen["refused"], "activity": act, "memory": out["visitor_memory"]["memory"], "settings": st, "cves": cves,
+        "regions": offline_regions, "serving": core.get("serving"), "logger": core["app_logger"], "data_dir": data})
+
+    if core.get("findings") is None:          # a check's cut-down core: no report without the findings it stands in
+        return
+    import time      # not a feature
+    import offline_networks      # not a feature: the names of the countries
+    import security      # not a feature: this server's own names
+    import visitor_reports
+    from people import People
+    users, people, findings, countries = A["users"], People(A["users"]), core["findings"], offline_networks._country_names()
+
+    def abuse_score(host):
+        p = act.profile(activity.EVERYTHING._replace(host=host, asof=time.time()))
+        return p[0]["score"]["score"] if p else None
+
+    out["visitor_reports"] = visitor_reports.install(app, {
+        **{k: A[k] for k in ("has_perm", "audit", "csrf_ok", "fresh")}, "throttle": A.get("throttle"), **core["visitor"], "people": people, "data_dir": data,
+        "logger": core["app_logger"], "findings": findings, "org": org.get, "visitors": seen["visitors"], "accounts": lambda: set(users.all()),
+        "names": lambda: {*users.all(), *(people.full_name(u) for u in users.all()), *security._own_names()} - {"", None},
+        "ours": lambda asn, ip, iso: st.in_scope(asn, ip) if st.restricted else iso == st.data["country"],
+        "own": lambda hosts: visitor_reports.own_records([d for s in stores for d in list(s.days.values()) if d is not None], hosts, findings.title_of),
+        "score": abuse_score, "technique": technique, "region": offline_regions.of, "region_credit": lambda: offline_regions.status()["credit"],
+        "whole_country": lambda: "" if st.restricted else countries.get(st.data["country"], st.data["country"]),
+        "cve": {"title": lambda c: held(c).get("title") or "", "score": lambda c: (held(c).get("cvss") or {}).get("score"), "card": held},
+        "may_attach": outside["may_attach"], "frozen": outside["frozen"]})
+    findings.activity_of = out["visitor_reports"]["state_of"]

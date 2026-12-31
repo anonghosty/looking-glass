@@ -8,6 +8,7 @@ a failed or non-GET request, the self-test or an unrelated page; off with DATA_A
 Run: .venv/bin/python tests/check_data_access.py"""
 import os
 import sys
+import tempfile
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
@@ -92,6 +93,8 @@ ok("…but never the downloads: each one is still an export entry (r89)", len(en
 n = len(entries)
 get("/api/svc/hosts.csv", user="lg-selftest-admin")
 ok("…the self-test's downloads stay out, as before", len(entries) == n)
+get("/api/svc/hosts.csv", user="lg-selftestx")
+ok("…a name like the self-test's without its dash is a person's: the download is logged", len(entries) == n + 1 and entries[-1]["user"] == "lg-selftestx", str(entries[n:]))
 os.environ.pop("DATA_ACCESS_LOG")
 
 print("Every download is its own entry, the same list twice included (review 2026-11-13)")
@@ -181,6 +184,35 @@ for path, part, target in (("/api/unusual/u-7/devices", "tid=u-7", "the devices 
 
 print("Every route that returns a device's address is logged: each route in the source is placed (tests/_address_views.py)")
 SOURCE, PLAIN = _address_views.in_source(BASE), _address_views.no_address()
+hand = [r for r in SOURCE if r.startswith("UNREAD ")]
+ok("every route is made by a decorator that names it, so none is missed here in silence", not hand, hand)
+with tempfile.TemporaryDirectory(prefix="lg-data-access-") as made:
+    with open(os.path.join(made, "made_up.py"), "w", encoding="utf-8") as fh:
+        fh.write('''def install(app, other):
+    @app.route("/api/written-out", methods=["POST"])
+    @other("made-up")
+    def written_out():
+        return other.get("route")
+    def helper(name):
+        app.route("/api/" + name)(written_out)
+    def rule():
+        app.add_url_rule("/api/rule", "rule", written_out)
+    def short():
+        app.post("/api/short")(written_out)
+    def short_by_name(path):
+        app.get(path)(written_out)
+    def of_a_dict():
+        return other.get("fresh", bool)() and other.get("words", str)("Sign in again.")
+    def renamed():
+        make = app.route
+        return make
+    def asked():
+        return getattr(app, "route")
+''')
+    got = _address_views.in_source(made)
+ok("a made-up module: the route written out is read, each made by hand is named and is in no list; what a dict holds, called, is no route",
+   sorted(got) == ["POST /api/written-out"] + [f"UNREAD made_up.py:{x}" for x in ("asked", "helper", "renamed", "rule", "short", "short_by_name")]
+   and not any(_address_views.logged(r) or r in PLAIN for r in got), sorted(got))
 unplaced = [r for r in SOURCE if not _address_views.logged(r) and r not in PLAIN]
 gone = sorted((set(PLAIN) | set(_address_views.LOGS_ITSELF)) - set(SOURCE))
 ok(f"every route is logged or named as returning no address ({len(SOURCE)} routes read)",

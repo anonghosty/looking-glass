@@ -4,29 +4,16 @@
    and researchers' notes in the define window (static/js/kb-notes.js). Looking Glass palette: accent #5b8def. */
 :root { --ig-net: #5b8def; --ig-web: #2bb07f; --ig-cred: #e5484d; --ig-cve: #f0616d; --ig-tag: #22b8a6; --ig-fp: #b18cf5;
   --ig-sw: #f5b54a; --ig-meta: #7c7c85; --ig-panel: #111114; --ig-line: rgba(255, 255, 255, .07); }
-html.ig-open { overflow: hidden; }
 
 /* ---------- the window */
-.ig-back { position: fixed; inset: 0; z-index: 80; background: radial-gradient(ellipse at 50% 20%, rgba(20, 30, 60, .55), rgba(3, 4, 8, .82));
-  backdrop-filter: blur(8px) saturate(120%); -webkit-backdrop-filter: blur(8px) saturate(120%); animation: igFade .18s ease; }
-.ig-modal { position: fixed; z-index: 81; inset: 24px max(24px, calc((100vw - 1240px) / 2)); display: flex; flex-direction: column;
-  background: linear-gradient(180deg, #16161b 0, var(--ig-panel) 220px); border: 1px solid rgba(255, 255, 255, .1); border-radius: 20px;
-  box-shadow: 0 40px 120px rgba(0, 0, 0, .65), 0 0 0 1px rgba(91, 141, 239, .08), inset 0 1px 0 rgba(255, 255, 255, .05); overflow: hidden; animation: igIn .22s cubic-bezier(.2, .8, .2, 1); }
-@keyframes igFade { from { opacity: 0; } }
-@keyframes igIn { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+.ig-back { z-index: 80; }
+.ig-modal { z-index: 81; display: flex; flex-direction: column; height: 100%; overflow: hidden; }   /* one height for every report of the rail; ig-body scrolls */
 .ig-modal button { font: inherit; }
 
-.ig-head { position: relative; display: flex; align-items: center; gap: 16px; padding: 18px 20px 16px 22px; border-bottom: 1px solid var(--ig-line); }
-.ig-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, transparent, rgba(91, 141, 239, .5), transparent); }
-.ig-icon { display: grid; place-items: center; width: 46px; height: 46px; flex: none; border-radius: 14px; color: #a9c4ff;
-  background: radial-gradient(circle at 30% 25%, rgba(91, 141, 239, .35), rgba(91, 141, 239, .08)); border: 1px solid rgba(91, 141, 239, .35); box-shadow: 0 6px 24px rgba(91, 141, 239, .18); }
-.ig-titles { min-width: 0; flex: 1; display: grid; gap: 3px; }
-.ig-eyebrow { display: flex; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ig-eyebrow { display: flex; gap: 6px; }
 .ig-eyebrow .ig-sec { color: #9cbcff; }
-.ig-name { margin: 0; font: 600 22px/1.15 "Geist Mono", ui-monospace, monospace; letter-spacing: -.01em; color: #f4f4f6; overflow-wrap: anywhere; }
-.ig-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.ig-meta { display: flex; flex-wrap: wrap; margin-top: 4px; gap: 4px 14px; font-size: 12px; color: var(--muted); }
 .ig-meta b { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
-.ig-tools { display: flex; align-items: center; gap: 8px; flex: none; }
 .ig-search { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 8px 0 10px; border-radius: 10px; color: var(--muted);
   background: rgba(255, 255, 255, .04); border: 1px solid var(--border-strong); transition: border-color .15s, box-shadow .15s; }
 .ig-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); color: var(--text-2); }
@@ -36,7 +23,6 @@ html.ig-open { overflow: hidden; }
 .ig-ibtn { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 8px; border: 1px solid var(--border-strong);
   background: rgba(255, 255, 255, .03); color: var(--text-2); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
 .ig-ibtn:hover { color: #fff; border-color: var(--accent); background: var(--accent-soft); }
-.ig-close { width: 34px; height: 34px; border-radius: 10px; }
 
 .ig-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px 22px; display: flex; flex-direction: column; gap: 16px; scroll-behavior: smooth; }
 .ig-body > * { flex: none; }
@@ -350,12 +336,8 @@ html.ig-open { overflow: hidden; }
   .ig-search input { width: 120px; }
 }
 @media (max-width: 860px) {
-  .ig-modal { inset: 10px; border-radius: 16px; }
-  .ig-head { flex-wrap: wrap; gap: 12px; padding: 14px; }
-  .ig-icon { width: 38px; height: 38px; }
-  .ig-name { font-size: 18px; }
-  .ig-tools { width: 100%; flex-wrap: wrap; }
-  .ig-search { order: 3; flex: 1 1 100%; } .ig-search input { width: 100%; }
+  .ig-modal > .m-head { flex-wrap: wrap; }
+  .ig-search { order: 1; flex: 1 1 100%; } .ig-search input { width: 100%; }
   .ig-body { padding: 14px; }
   .ig-mrow { grid-template-columns: repeat(var(--cols), 24px) minmax(90px, 1fr) 30px; }
   .ig-mrow > .ig-f-host, .ig-mrow > .ig-f-rep, .ig-mhead .ig-mlab:not(:first-of-type) { display: none; }
@@ -447,21 +429,12 @@ html.ig-open { overflow: hidden; }
 .ig-one-code .ig-code { margin-top: 0; }
 
 /* ---------- the Notes window (kb-notes.js): its own window, apart from Define; notes carry combination codes */
-body.kbn-open { overflow: hidden; }
-.kbn-back { position: fixed; inset: 0; z-index: 84; background: radial-gradient(ellipse at 50% 20%, rgba(40, 30, 10, .5), rgba(3, 4, 8, .82));
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); animation: igFade .18s ease; }
-.kbn-modal { position: fixed; z-index: 85; inset: 28px max(20px, calc((100vw - 980px) / 2)); display: flex; flex-direction: column;
-  background: linear-gradient(180deg, #19170f 0, var(--ig-panel) 200px); border: 1px solid rgba(245, 181, 74, .22); border-radius: 20px;
-  box-shadow: 0 40px 120px rgba(0, 0, 0, .65), inset 0 1px 0 rgba(255, 255, 255, .05); overflow: hidden; animation: igIn .22s cubic-bezier(.2, .8, .2, 1); }
+.kbn-back { z-index: 84; }
+.kbn-modal { z-index: 85; }
 .kbn-modal button, .kbn-modal input, .kbn-modal select { font: inherit; }
-.kbn-mhead { display: flex; align-items: flex-start; gap: 16px; padding: 18px 20px 14px 22px; border-bottom: 1px solid var(--ig-line); }
-.kbn-mhead > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .kbn-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #f5b54a; }
-.kbn-title { margin: 0; font: 600 20px/1.25 "Geist Mono", ui-monospace, monospace; color: #fff; overflow-wrap: anywhere; }
 .kbn-sub { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 760px; }
-.kbn-close { flex: none; width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--ig-line); background: rgba(255, 255, 255, .03); color: var(--text-2); cursor: pointer; }
-.kbn-close:hover { background: rgba(255, 255, 255, .08); color: #fff; }
-.kbn-body { flex: 1; overflow: auto; padding: 16px 22px 22px; display: grid; gap: 10px; align-content: start; }
+.kbn-body { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); padding: 4px 20px 20px; }
 .kbn-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .kbn-h h3, .kbn-newh { margin: 0; font-size: 14px; color: #f5d9a8; }
 .kbn-newh { margin-top: 10px; }
@@ -513,7 +486,6 @@ body.kbn-open { overflow: hidden; }
 .kbn-made span { font-size: 13px; }
 .kbn-paste { display: flex; gap: 8px; } .kbn-paste .kbn-in { max-width: 240px; font-family: "Geist Mono", ui-monospace, monospace; text-transform: uppercase; }
 @media (max-width: 640px) {
-  .kbn-modal { inset: 0; border-radius: 0; }
   .kbn-choice { grid-template-columns: minmax(0, 1fr) auto; } .kbn-figs { grid-column: 1 / -1; justify-content: flex-start; }
 }
 .ig-xc-part > .ig-code, .ig-xc-parts > .ig-code { align-self: flex-start; justify-self: start; width: fit-content; }

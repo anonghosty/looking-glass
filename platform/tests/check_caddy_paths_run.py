@@ -6,6 +6,8 @@ machine (the harness of tests/check_caddy_adopt_run.py: a copy of the script who
 a temporary folder, stand-ins on PATH that record what they are asked). The production check of 2026-11-26 found that
 no test ran these paths. What is proved, by running them:
 
+  0. a Caddy older than CADDY_MIN: setup and update stop before they change a setting; sync renews the certificate and keeps the
+     settings, but for the new name of an internal one; a refused step takes the log's folder away only when it made it, without a line;
   1. setup (a domain, and --internal): every file it writes, and a Caddyfile with the cap on Caddy's connections to
      Looking Glass (max_conns_per_host and keepalive_idle_conns_per_host 6) and tls_trust_pool file, never the old
      tls_trusted_ca_certs; a step that fails puts every file back as it was (none of ours left, the package's sample
@@ -41,6 +43,7 @@ KEY_FP = re.search(r'^KEY_FP="([0-9A-F]+)"', open(os.path.join(H.PF, "deploy", "
 EXTRA = {
     "systemctl": H.STUBS["systemctl"].replace('  *) exit 0 ;;', '  is-active) echo active; exit 0 ;;\n  *) exit 0 ;;'),
     "dpkg-query": r'''case "$*" in
+  "-S "*) [ -f "$T/caddy.ver" ] && [ "$2" = "$(cat "$T/caddy.path" 2>/dev/null || echo "$T/stub/caddy")" ] && { echo "caddy: $2"; exit 0; }; exit 1 ;;
   *Conffiles*) [ -f "$T/sample.md5" ] && echo " $T/etc/caddy/Caddyfile $(cat "$T/sample.md5")"; exit 0 ;;
   *Version*) [ -f "$T/caddy.ver" ] && { cat "$T/caddy.ver"; exit 0; }; exit 1 ;;
   *Status*) echo "install ok installed"; exit 0 ;;
@@ -49,9 +52,14 @@ esac; exit 1''',
     # its label translated, as on a German server, unless it is asked in the C locale
     "apt-cache": r'''w=Installationskandidat; [ "${LC_ALL:-}" = C ] && w=Candidate; echo "caddy:"; echo "  Installed: x"; echo "  $w: ${CAND:-(none)}"''',
     "apt-get": r'''echo "apt-get $*" >> "$T/calls.log"; case "$*" in *only-upgrade*) [ -n "${NEW_VER:-}" ] && echo "$NEW_VER" > "$T/caddy.ver" ;; esac; exit 0''',
+    # a package when $T/caddy.ver is there (dpkg-query above; its program is this one or the one $T/caddy.path names), else a program that
+    # says CADDY_SAYS. validate: FAULT is a fault it finds; LOG_LINE what it leaves in the log ("" is an empty file, as Caddy's own check makes)
+    "caddy": r'''echo "caddy $*" >> "$T/calls.log"; echo "$0 $1" >> "$T/asked.log"; case "$1" in version) echo "${CADDY_SAYS-v2.11.9 h1:made-up}" ;; validate)
+  [ -n "${LOG_LINE+x}" ] && printf %s "$LOG_LINE" >> "$T/var/log/looking-glass-caddy/requests.log"
+  [ -n "${FAULT:-}" ] && { echo "Error: $FAULT" >&2; exit 1; } ;; esac; exit 0''',
     "sleep": "exit 0",
     "chgrp": r'''echo "chgrp $*" >> "$T/calls.log"; exit 0''',
-    "curl": r'''echo "curl $*" >> "$T/calls.log"; [ -n "${FAIL_CURL:-}" ] && exit 7; exit 0''',
+    "curl": r'''echo "curl $*" >> "$T/calls.log"; [ -n "${FAIL_CURL:-}" ] && exit 7; case "$*" in *http_code*) printf %s "${CURL_SAYS:-200}" ;; esac; exit 0''',
 }
 
 
@@ -86,6 +94,40 @@ def ours_left(T):
     left = [k for k in ("conf", "certs", "dropin", "nft", "sample") if os.path.exists(p[k])]
     left += [d for d in (os.path.dirname(p["dropin"]), os.path.dirname(p["nft"])) if os.path.isdir(d)]
     return left
+
+
+def everything(T, *tops):
+    """Every file and folder in etc/ and var/ of the made-up machine, or in these of its folders: (mode, content)."""
+    out = {}
+    for top in tops or ("etc", "var"):
+        for d, folders, files in os.walk(os.path.join(T, top)):
+            for n in (*folders, *files):
+                f = os.path.join(d, n)
+                out[f] = (os.stat(f).st_mode, None)
+                if n in files:
+                    with open(f, "rb") as fh:
+                        out[f] = (out[f][0], fh.read())
+    return out
+
+
+def acted(T):
+    """The calls that change something: a service, the firewall, a package."""
+    return [c for c in (read(os.path.join(T, "calls.log")) or "").splitlines()
+            if re.match(r"systemctl (restart|stop|start|enable|disable|daemon-reload)|nft (-f|delete)|apt-get|curl|caddy validate", c)]
+
+
+def caddy_is(T, version):
+    with open(os.path.join(T, "caddy.ver"), "w") as f:
+        f.write(version + "\n")
+
+
+def service(T, program, copy=True):
+    """The caddy service of the made-up machine starts this program; copy: a second Caddy, beside the one in the path."""
+    if copy:
+        os.makedirs(os.path.dirname(program), exist_ok=True)
+        shutil.copy(os.path.join(T, "stub", "caddy"), program)
+    with open(os.path.join(T, "etc", "systemd", "system", "caddy.service"), "w") as f:
+        f.write(f"[Service]\nExecStart={program} run\n")
 
 
 def setup_args(P, domain="lg.example.org", ca_bundle=None):
@@ -234,6 +276,68 @@ def main():
         ok("…a link in its place: refused, what it points to as it was, nothing of ours left", rc != 0 and "is a link: move it aside" in out
            and stat.S_IMODE(os.stat(elsewhere).st_mode) == 0o755 and not ours_left(T), (ours_left(T), out[-300:]))
 
+        print("1b. the lowest Caddy")
+        for what, version, says in (("2.7.6, a package", "2.7.6", None), ("2.8.4, a package, whatever a program says", "2.8.4", "v2.11.9 h1:x"), ("2.8.4, no package", None, "v2.8.4 h1:x"),
+                                    ("a test version before the lowest one", None, "v2.9.0-beta.1 h1:x"), ("a program that names no version", None, "(devel)"), ("one that says nothing", None, "")):
+            T, P, s = box(); cleanup.append(T)
+            if version:
+                caddy_is(T, version)
+            before = everything(T)
+            rc, out = run(T, s, *setup_args(P), **({} if says is None else {"CADDY_SAYS": says}))
+            found = version or {"(devel)": "cannot be read", "": "cannot be read"}.get(says) or says.split()[0][1:].replace("-", "~")
+            ok(f"setup, {what}: refused with the version found and the one needed, nothing changed", rc != 0 and f"{found}) is too old" in out and "needs 2.9.0 or newer" in out
+               and everything(T) == before and not acted(T), (out[-300:], acted(T)))
+        for version, says in (("2.9.0", "v2.7.6 h1:x"), ("2.11.9", None), (None, "v2.9.0 h1:x")):
+            T, P, s = box(); cleanup.append(T)
+            if version:
+                caddy_is(T, version)
+            rc, out = run(T, s, *setup_args(P), **({} if says is None else {"CADDY_SAYS": says}))
+            ok(f"…{version or says}: accepted", rc == 0 and "too old" not in out, out[-300:])
+
+        # two Caddys: the one the service starts is judged, and checks the settings, whichever comes first in the path
+        for first, version, says, good in (("a hand-made one", "2.8.4", "v2.11.9 h1:x", False), ("a hand-made one", "2.11.9", "v2.8.4 h1:x", True),
+                                           ("the package's", "2.11.9", "v2.8.4 h1:x", False), ("the package's", "2.8.4", "v2.11.9 h1:x", True)):
+            T, P, s = box(); cleanup.append(T); other = os.path.join(T, "other", "caddy")
+            caddy_is(T, version)
+            service(T, other)
+            if first == "a hand-made one":
+                with open(os.path.join(T, "caddy.path"), "w") as f:
+                    f.write(other)
+            before = everything(T)
+            rc, out = run(T, s, *setup_args(P), CADDY_SAYS=says)
+            what = f"{first} first in the path, the service starts the other; the package {version}, the hand-made one {says.split()[0]}"
+            if good:
+                ok(f"{what}: accepted, the settings checked by the service's", rc == 0 and "too old" not in out
+                   and [x for x in (read(os.path.join(T, "asked.log")) or "").splitlines() if x.endswith(" validate")] == [f"{other} validate"], out[-300:])
+            else:
+                ok(f"{what}: refused, nothing changed", rc != 0 and "(2.8.4) is too old" in out and everything(T) == before and not acted(T), out[-300:])
+        T, P, s = box(); cleanup.append(T)
+        caddy_is(T, "2.11.9")
+        service(T, os.path.join(T, "other", "gone"), copy=False)
+        before = everything(T)
+        rc, out = run(T, s, *setup_args(P))
+        ok("the service starts a program that is not there: too old, nothing changed", rc != 0 and "cannot be read) is too old" in out and everything(T) == before and not acted(T), out[-300:])
+        T, P, s = box(); cleanup.append(T)
+        service(T, os.path.join(T, "other", "caddy"))
+        os.remove(os.path.join(T, "etc", "apt", "sources.list.d", "caddy-stable.list"))
+        before = everything(T)
+        rc, out = run(T, s, *setup_args(P), CADDY_SAYS="v2.8.4 h1:x")
+        ok("no repository yet, and a service that starts a hand-made one: judged too, for the package would not replace it", rc != 0 and "(2.8.4) is too old" in out
+           and everything(T) == before and not acted(T), out[-300:])
+
+        print("1c. the log's folder after a refused setup")
+        for what, line in (("no file", None), ("an empty file", "")):
+            T, P, s = box(); cleanup.append(T); logs = os.path.join(T, "var", "log", "looking-glass-caddy")
+            rc, out = run(T, s, *setup_args(P), FAULT="made-up fault", **({} if line is None else {"LOG_LINE": line}))
+            ok(f"made by this run, {what} in it: gone", rc != 0 and "made-up fault" in out and not os.path.exists(logs), out[-300:])
+        T, P, s = box(); cleanup.append(T); logs = os.path.join(T, "var", "log", "looking-glass-caddy")
+        rc, out = run(T, s, *setup_args(P), FAULT="made-up fault", LOG_LINE="x")
+        ok("…one byte in it: stays, and it is said", rc != 0 and read(os.path.join(logs, "requests.log")) and "is not empty: it stays" in out, out[-300:])
+        T, P, s = box(); cleanup.append(T); logs = os.path.join(T, "var", "log", "looking-glass-caddy")
+        os.mkdir(logs)
+        rc, out = run(T, s, *setup_args(P), FAULT="made-up fault")
+        ok("…there before, though empty: stays, and it is said", rc != 0 and os.path.isdir(logs) and "was there before: it stays" in out, out[-300:])
+
         print("2. sync")
         T, P, s = box(); cleanup.append(T); p = paths(T)
         old_site(T, P)
@@ -246,6 +350,71 @@ def main():
         ok("…a Caddyfile from an older version is written again: the cap and tls_trust_pool (with the CA bundle kept)",
            capped(conf) and "https://lg.example.org:8443 {" in conf and "reverse_proxy https://127.0.0.1:5000 {" in conf
            and f"tls_trust_pool file {p['certs']}/ca-bundle.pem" in conf, conf[-700:])
+
+        ok("…its log has the word on how a visitor came, the browser's name and the TLS details, and no warning", conf.count("\tlog_append ") == 5 and "WARNING" not in out, out[-300:])
+        T, P, s = box(); cleanup.append(T); p = paths(T)
+        old_site(T, P)
+        old = {f: read(f) for f in (p["conf"], *(os.path.join(p["certs"], n) for n in ("cert.pem", "key.pem")))}
+        H.make_cert(os.path.join(P, "data", "tls"), "DNS:lg.example.org", ca=True)
+        rc, out = run(T, s, "sync", "--project", P, FAULT="made-up fault")
+        ok("a fault in the settings: refused with its reason, Caddy's settings and certificate as they were", rc != 0 and "made-up fault" in out and "WARNING" not in out
+           and {f: read(f) for f in old} == old, out[-400:])
+
+        def warned(out, version):
+            return f"WARNING: this Caddy ({version}) is too old: Looking Glass needs 2.9.0 or newer" in out and "sudo deploy/caddy_front.sh update" in out
+        caddy_is(T, "2.7.6")
+        os.chmod(p["certs"], 0o750)                                                          # as setup leaves it
+        before = everything(T, "etc")
+        for turn in ("a Caddy too old: the renewed certificate is in place, Caddy started anew, not a byte of anything else changed, and it is said", "…the next renewal: the same"):
+            H.make_cert(os.path.join(P, "data", "tls"), "DNS:lg.example.org", ca=True)
+            done = len(acted(T))
+            rc, out = run(T, s, "sync", "--project", P)
+            now = everything(T, "etc")
+            ok(turn, rc == 0 and read(os.path.join(p["certs"], "cert.pem")) == read(os.path.join(P, "data", "tls", "cert.pem")) and warned(out, "2.7.6")
+               and {os.path.basename(f) for f in now.keys() | before.keys() if now.get(f) != before.get(f)} == {"cert.pem", "key.pem"}
+               and "systemctl restart caddy" in acted(T)[done:] and not os.path.exists(os.path.join(T, "var", "log", "looking-glass-caddy")), (out[-400:], acted(T)[done:]))
+        rc, out = run(T, s, "status")
+        ok("…status says what its log leaves out", rc == 0 and "without browsers' names and TLS details" in out, out[-300:])
+        open(os.path.join(T, "usr", "share", "keyrings", "caddy-stable-archive-keyring.gpg"), "w").write("key")
+        before = everything(T, "etc")
+        rc, out = run(T, s, "update")
+        ok("…update, when the repository has no newer one: stops with both versions, no setting changed, no log folder", rc != 0 and "(2.7.6) is too old" in out and "needs 2.9.0 or newer" in out
+           and everything(T, "etc") == before and not os.path.exists(os.path.join(T, "var", "log", "looking-glass-caddy")), out[-400:])
+        rc, out = run(T, s, "update", NEW_VER="2.11.9")
+        ok("…update to a newer one: today's settings", rc == 0 and (read(p["conf"]) or "").count("\tlog_append ") == 5 and "too old" not in out, out[-400:])
+        rc, out = run(T, s, "status")
+        ok("…and status is silent about it", rc == 0 and "Caddy's log: without" not in out, out[-300:])
+        new = read(p["conf"]) or ""
+        with open(p["conf"], "w", encoding="utf-8") as fh:
+            fh.write(new.replace("\tlog_append came {lg_came}\n", ""))
+        rc, out = run(T, s, "status")
+        ok("…settings without the word on how a visitor came: status says it", rc == 0 and "\tlog_append came " in new and "without the word on how a visitor came" in out, out[-300:])
+        with open(p["conf"], "w", encoding="utf-8") as fh:
+            fh.write(new)
+
+        T, P, s = box(["ACCESS_MODE=private"], cert="DNS:old.internal", ca=False); cleanup.append(T); p = paths(T)
+        rc, out = run(T, s, *setup_args(P, domain=None))
+        caddy_is(T, "2.8.4")
+        H.make_cert(os.path.join(P, "data", "tls"), "DNS:new.internal")
+        before = everything(T, "etc")
+        for what, extra in (("refuses the copy with the new name", {"FAULT": "made-up fault"}), ("does not answer with it", {"FAIL_CURL": "1"}),
+                            ("answers with it, but Looking Glass sends the caller to the sign-in", {"CURL_SAYS": "302"})):
+            rc, out = run(T, s, "sync", "--project", P, **extra)
+            ok(f"a Caddy too old, a new name in an internal certificate, and Caddy {what}: everything as it was, and it is said", rc != 0 and warned(out, "2.8.4")
+               and everything(T, "etc") == before, out[-400:])
+        conf0, done = read(p["conf"]), len(acted(T))
+        rc, out = run(T, s, "sync", "--project", P)
+        lines = [(a, b) for a, b in zip(conf0.splitlines(), (read(p["conf"]) or "").splitlines()) if a != b]
+        ok("…taken: the new name in its three lines, every other one as it was", rc == 0 and warned(out, "2.8.4") and len(lines) == 3 and conf0.replace("old.internal", "new.internal") == read(p["conf"])
+           and read(os.path.join(p["certs"], "cert.pem")) == read(os.path.join(P, "data", "tls", "cert.pem")), (lines, out[-300:]))
+        checked = [c for c in acted(T)[done:] if c.startswith("caddy validate")]
+        ok("…Caddy checked a copy, not the file in use", len(checked) == 1 and p["conf"] not in checked[0], checked)
+        for version in ("2.8.4", "2.11.9"):
+            caddy_is(T, version)
+            H.make_cert(os.path.join(P, "data", "tls"), "DNS:bad{name")
+            before = everything(T, "etc")
+            rc, out = run(T, s, "sync", "--project", P)
+            ok(f"a name that is none in the certificate, Caddy {version}: refused, everything as it was", rc != 0 and "no usable name" in out and everything(T, "etc") == before, out[-300:])
 
         T, P, s = box(["ACCESS_MODE=private"], cert="DNS:old.internal", ca=False); cleanup.append(T); p = paths(T)
         rc, out = run(T, s, *setup_args(P, domain=None))

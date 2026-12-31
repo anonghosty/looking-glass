@@ -6,7 +6,9 @@ ISO alias, accent-free spelling or the administrator's choice; a name the map do
 choices are kept per country in data/region_matches.json (0600), apply to whole-country maps, and the routes refuse
 non-admins, requests from another page, stale sign-ins, unknown countries and regions not on the map. Every change is
 audited. No database needed.  Run: .venv/bin/python tests/check_region_matches.py"""
+import hashlib
 import json
+import logging
 import os
 import stat
 import sys
@@ -17,6 +19,7 @@ sys.path.insert(0, HERE)
 from flask import Flask, g  # noqa: E402
 
 import region_matches as RM  # noqa: E402
+import region_outlines as RO  # noqa: E402
 import secrets  # noqa: E402
 import auth  # noqa: E402
 
@@ -55,6 +58,12 @@ ok("an unknown name is not matched", f("Bono East") is None)
 f2 = RM.resolver(FILE, {"Bono East": "BRONG AHAFO", "Somewhere": RM.COUNTRY}, ["Ghana"])
 ok("the administrator's choice wins (Bono East on Brong Ahafo)", f2("BONO EAST") == "BRONG AHAFO")
 ok("…and 'the whole country' is a choice too", f2("somewhere") == RM.COUNTRY)
+# a region whose name on the map was corrected: the choice still holds the key of before, which is an alias now
+RENAMED = {"regions": {"NORTHERN CAPE": {"name": "Northern Cape", "aliases": ["NOTHERN CAPE"]}, "GAUTENG": {"name": "Gauteng"}}}
+OLD_CHOICE = {"UPPER KAROO": "NOTHERN CAPE", "RAND": "GAUTENG", "ALL": RM.COUNTRY, "LOST": "NO SUCH KEY"}
+f3 = RM.resolver(RENAMED, OLD_CHOICE, [])
+ok("a choice saved under the region's old key still finds the region", f3("Upper Karoo") == "NORTHERN CAPE", f3("Upper Karoo"))
+ok("…the other choices are as before", (f3("Rand"), f3("All"), f3("Lost")) == ("GAUTENG", RM.COUNTRY, "NO SUCH KEY"))
 w = RM.resolver(WHOLE, {}, ["Monaco"])
 ok("a whole-country map takes every name", w("Monte-Carlo") == "MONACO" and w("anything") == "MONACO")
 
@@ -65,6 +74,72 @@ ok("…unless the administrator said it means the country", RM.resolver(BZ, {"Be
 ok("region_names() lists the map's names, for the 'region unknown' checks", "BELIZE" in RM.region_names(BZ) and RM.region_names(WHOLE) == set())
 LV = {"regions": {"JELGAVA": {"name": "Jelgava", "aliases": ["JELGAVAS NOVADS"]}, "JELGAVAS NOVADS": {"name": "Jelgavas novads"}}}
 ok("a region's own name wins over another region's alias (Jelgavas novads)", RM.resolver(LV, {}, [])("Jelgavas novads") == "JELGAVAS NOVADS")
+
+print("Pairs of names (reference/region_outlines.json): asked last")
+SAME = {"Ashanti": "BRONG AHAFO", "Accra": "BRONG AHAFO", "Ghana": "BRONG AHAFO", "Bono East": "BRONG AHAFO", "Świętokrzyskie": "ASHANTI", "Far Away": "ASHANTI"}
+PAIRED = {"Ashanti": "ASHANTI", "Greater Accra": "GREATER ACCRA", "ACCRA": "GREATER ACCRA", "Bono-East": "GREATER ACCRA", "SWIETOKRZYSKIE": "ASHANTI", "Far Away": RM.COUNTRY, "Elsewhere": None}
+MINE = {"BONO EAST": "GREATER ACCRA", "FAR AWAY": RM.COUNTRY}
+f4 = RM.resolver(FILE, {**MINE, "BONO-EAST": "GREATER ACCRA"}, ["Ghana"], SAME)
+got = {n: f4(n) for n in PAIRED}
+ok("a region's own name and alias win, then the administrator's choice, and only then a pair", got == PAIRED, got)
+ok("...the country's own name, too, stays the country", f4("Ghana") == RM.COUNTRY, f4("Ghana"))
+ok("...without a choice the pair counts", RM.resolver(FILE, {}, ["Ghana"], SAME)("BONO EAST") == "BRONG AHAFO")
+real_folder = RO.reference_data.folder
+with tempfile.TemporaryDirectory() as d:
+    RO.reference_data.folder = lambda _base: d
+    for iso_ in ("GH", "CZ"):
+        with open(os.path.join(d, f"{iso_}.json"), "w", encoding="utf-8") as fh:
+            json.dump(FILE, fh)
+    with open(os.path.join(d, "GH.json"), "rb") as fh:
+        SUM = hashlib.sha256(fh.read()).hexdigest()
+    said = []
+    hear = logging.Handler()
+    hear.emit = lambda record: said.append(record.getMessage())
+    RO.log.addHandler(hear)
+    PAIR = {"name": "Bono East", "region": "BRONG AHAFO", "on": "2026-12-29", "read": "example.org/bono"}
+
+    def listed(text):
+        """The pairs of Ghana and of a country that is not on the list, with this list."""
+        with open(os.path.join(d, "region_outlines.json"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        said.clear()
+        return RO.same_names("GH", d), RO.same_names("CZ", d)
+
+    good = json.dumps({"countries": {"GH": {"map": SUM, "same": [PAIR]}}})
+    got = listed(good)
+    ok("the pairs of a country on the list are its own: one that is not on it has none, though its map has the region", got == ({"Bono East": "BRONG AHAFO"}, {}) and not said, (got, said))
+    for label, text in (("cut short", good[:-3]), ("with a pair without its page", good.replace("example.org/bono", "")), ("of another shape", "[]")):
+        got = listed(text)
+        ok(f"a list {label}: no pairs, and the log says so once", got == ({}, {}) and len(said) == 1 and "region_outlines.json cannot be read" in said[0], (got, said))
+    got = listed(good.replace(SUM, "0" * 64))
+    ok("another map than the one measured: no pairs", got == ({}, {}), got)
+    listed(good)
+    ok("all countries at once: the same pairs, and no country without", RO.every_same(d) == {"GH": {"Bono East": "BRONG AHAFO"}}, RO.every_same(d))
+    many = {"countries": {"GH": {"map": SUM, "same": [PAIR]}, **{f"X{k}": {"map": SUM} for k in range(9)}}}
+    listed(json.dumps(many))
+    real_sig, looked = RO.filesig.sig, []
+    RO.filesig.sig = lambda path: (looked.append(os.path.basename(path)), real_sig(path))[1]
+    got = RO.every_same(d)
+    RO.filesig.sig = real_sig
+    ok("...the list is looked at once for all of them, and only the map of a country with pairs", got == {"GH": {"Bono East": "BRONG AHAFO"}} and looked == ["region_outlines.json", "GH.json"], (got, looked))
+    ok("...the Settings answer asks that way, never country by country", "region_same=region_outlines.every_same(ADM1_DIR)" in open(os.path.join(HERE, "app.py"), encoding="utf-8").read())
+    listed(good)
+    opened = []
+    RO.open = lambda path, *a, **k: (opened.append(os.path.basename(path)), open(path, *a, **k))[1]
+    got = [RO.same_names("GH", d) for _ in range(2)]
+    ok("asked again: neither the map nor the list is opened a second time", got == [{"Bono East": "BRONG AHAFO"}] * 2 and not opened, (got, opened))
+    with open(os.path.join(d, "GH.json"), "a", encoding="utf-8") as fh:
+        fh.write("\n")
+    got = [RO.same_names("GH", d) for _ in range(2)]
+    ok("...a changed map is read again, once, at the next call: no pairs", got == [{}, {}] and opened == ["GH.json"], (got, opened))
+    with open(os.path.join(d, "GH.json"), "rb") as fh:
+        now = hashlib.sha256(fh.read()).hexdigest()
+    opened.clear()
+    got = listed(good.replace(SUM, now) + "\n")
+    ok("...a changed list, too: the pairs count again", got == ({"Bono East": "BRONG AHAFO"}, {}) and opened == ["region_outlines.json"], (got, opened))
+    del RO.open
+    RO.log.removeHandler(hear)
+RO.reference_data.folder = real_folder
 
 print("The default frame: where the records are (islands far apart)")
 sq = lambda x, y, d=0.1: [[[[x, y], [x + d, y], [x + d, y + d], [x, y + d], [x, y]]]]  # noqa: E731
@@ -152,6 +227,14 @@ if _node and os.path.isfile(_js):
            f"js {js_} py {py_}")
     except ValueError:
         ok("the map pages' focusBox runs under node", False, (r_.stdout + r_.stderr)[:300])
+    prog = ("global.window = {}; require(process.argv[1]); const [f, c, names] = JSON.parse(process.argv[2]);"
+            "const find = window.LGRegions.index(f, c); console.log(JSON.stringify(names.map(find)));")
+    r_ = _sp.run([_node, "-e", prog, _js, _json.dumps([RENAMED, OLD_CHOICE, ["Upper Karoo", "Rand", "All", "Lost"]])], capture_output=True, text=True, timeout=30)
+    prog = prog.replace("[f, c, names]", "[f, c, s, names]").replace("index(f, c)", "index(f, c, s)")
+    for label, args, want in (("", [FILE, {**MINE, "BONO-EAST": "GREATER ACCRA"}, SAME], PAIRED), (", without a choice", [FILE, {}, SAME], {"BONO EAST": "BRONG AHAFO"})):
+        p_ = _sp.run([_node, "-e", prog, _js, _json.dumps([*args, list(want)])], capture_output=True, text=True, timeout=30)
+        ok(f"the map pages give the same answers with the pairs of names{label}", p_.stdout.strip() == _json.dumps([None if v == RM.COUNTRY else v for v in want.values()], separators=(",", ":")), (p_.stdout + p_.stderr)[:300])
+    ok("the map pages find a choice saved under the region's old key, too", r_.stdout.strip() == '["NORTHERN CAPE","GAUTENG",null,"NO SUCH KEY"]', (r_.stdout + r_.stderr)[:300])
 elif os.environ.get("LG_SUITE") == "all":     # the Node part is the maintainer's (rule 2): a failure there
     ok("node is here to run the map pages' focusBox (LG_NODE)", False, _js)
 else:
@@ -237,6 +320,10 @@ with tempfile.TemporaryDirectory() as d:
     post({"country": "GH", "name": "Ashantii", "target": ""})
     ok("the last choice removed: the country leaves the file", json.load(open(p)) == {})
     ok("a whole-country map lists its one area", c.get("/api/settings/region-matches?country=MC").get_json()["whole"] is True)
+    ctx["region_matches"].set("GH", "BONO EAST", "GH-BA")              # as if the region's key had been GH-BA, an alias now
+    rows = {x["name"]: x for x in c.get("/api/settings/region-matches?country=GH").get_json()["rows"]}
+    ok("a choice saved under an old key: Settings shows the region of today", (rows["Bono East"]["status"], rows["Bono East"]["target"]) == ("chosen", "BRONG AHAFO"), rows["Bono East"])
+    ctx["region_matches"].set("GH", "BONO EAST", "")
     n = len(audit)
     state["csrf"] = False
     ok("a request from another page is refused", post({"country": "GH", "name": "Bono East", "target": "ASHANTI"}).status_code == 403)

@@ -105,7 +105,7 @@
     $("issN1").textContent = fmt(iss.filter((x) => !x.cve && !x.defined).length); $("issN2").textContent = fmt(iss.filter((x) => x.exploited).length);
     $("issN3").textContent = fmt(iss.filter((x) => x.cve).length); $("issN4").textContent = fmt(iss.filter((x) => x.defined).length);
     const c = data.check || {};
-    flash($("infStatus"), !data.malpedia ? "Malpedia is not set up (MALPEDIA_TOKEN in .env): the look-up uses your definitions, MISP Galaxy and MITRE ATT&CK."
+    flash($("infStatus"), !data.malpedia ? "Malpedia is not set up (an administrator adds its token in Settings, Keys): the look-up uses your definitions, MISP Galaxy and MITRE ATT&CK."
       : c.running ? `Background check running: ${c.done} done, ${c.left} to go…`
       : data.unchecked.length ? `${data.unchecked.length} new name${data.unchecked.length === 1 ? "" : "s"} from the reports not checked yet.` : "Every name in the loaded reports has been checked.",
       data.unchecked.length ? "warn" : "ok");
@@ -190,7 +190,7 @@
       if (x.defined) def.append(window.lgWhole(el("b", null, x.title || x.malpedia || "Defined")), window.lgWhole(el("small", null, `${x.malpedia ? `Malpedia ${x.malpedia} · ` : ""}${x.references.length} reference${x.references.length === 1 ? "" : "s"}${x.by ? ` · ${x.by}` : ""}${x.updated ? `, ${x.updated}` : ""}${known ? ` · also ${known.slice(10)}` : ""}`)));
       else if (x.family_found) def.append(el("b", "mono", x.family_found.replace("actor:", "")), el("small", null, known || "found in Malpedia"));
       else if (srcs.length) def.append(el("b", null, srcs.join(", ")), el("small", null, "describe this name (open Define to see what they say)"));
-      else def.append(window.lgWhole(el("span", "muted", x.title ? `${x.title} (no references yet)` : x.kinds?.length ? `Seen as: ${x.kinds.join(", ")}` : "-")));
+      else def.append(window.lgWhole(el("span", "muted", x.title ? `${x.title} (no references yet)` : x.kinds?.length ? `Seen as: ${x.kinds.join(", ")}` : "–")));
       const act = el("td", "dz-act"), b = el("button", `lg-btn sm${x.defined || x.family_found || srcs.length ? "" : " primary"}`, x.defined ? "Edit" : "Define"); b.type = "button";
       b.addEventListener("click", () => openEditor(x.name, "infections"));
       act.append(intelBtn(x.name, "infections"), notesBtn(x.name, "infections"), b);
@@ -201,7 +201,7 @@
       else if (x.last_seen?.length) {
         seen.append(el("span", "muted", "Last seen in "), document.createTextNode(x.last_seen[0].report), window.lgWhole(el("span", "muted", ` on ${x.last_seen[0].date}`)));
         if (x.last_seen.length > 1) seen.title = x.last_seen.map((s) => `${s.report}: ${s.date}`).join("\n");
-      } else seen.append(el("span", "muted", x.seen_days ? `Not seen in the last ${x.seen_days} day${x.seen_days === 1 ? "" : "s"}` : "-"));
+      } else seen.append(el("span", "muted", x.seen_days ? `Not seen in the last ${x.seen_days} day${x.seen_days === 1 ? "" : "s"}` : "–"));
       tr.append(window.lgWhole(el("td", "mono dz-name", x.name)), seen, status, def, acrossCell("infections", x.name), act);
       tb.append(tr);
     }
@@ -266,7 +266,7 @@
         if (x.defined) status.append(pill("Note", "ok"));
       } else status.append(pill(x.defined ? "Defined" : "Needs a definition", x.defined ? "ok" : "warn"));
       const what = el("td", "dz-def");
-      what.append(window.lgWhole(el("b", null, x.title || (x.cve ? "CVE" : "-"))));
+      what.append(window.lgWhole(el("b", null, x.title || (x.cve ? "CVE" : "–"))));
       // what it is, in full: a CVE's public description (NVD / CVE.org / CISA), another issue's definition (2026-11-19)
       if (x.description) what.append(window.lgWhole(el("p", "dz-what-d", x.description)));
       if (x.by) what.append(window.lgWhole(el("small", null, `${x.cve ? "Note" : "Definition"} by ${x.by}${x.updated ? `, ${x.updated}` : ""}`)));
@@ -284,6 +284,10 @@
     window.LGIntel?.decorate(tb);
   }
   for (const b of document.querySelectorAll("[data-iss]")) b.addEventListener("click", () => { issTab = b.dataset.iss; renderIss(); });
+  window.LGBack?.keep("names", () => ({ inf: infTab, iss: issTab }), (v) => {
+    if (window.LGBack.known("inf", v?.inf)) infTab = v.inf;
+    if (window.LGBack.known("iss", v?.iss)) issTab = v.iss;
+  });
   sortHeads("infTable", "inf", renderInf); sortHeads("issTable", "iss", renderIss);
   // the "Across reports" flags and the "Seen in" figures come with Intel gathered's summary: draw again when it is in
   window.LGIntel?.summaryReady?.then(() => { if (data) { renderInf(); renderIss(); } });

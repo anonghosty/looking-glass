@@ -20,6 +20,7 @@ import name_sources
 import pdf_refs
 import reports_pdf as rp
 import timezones
+from schedule import AWAITED_SUB, UNKNOWN, awaited_words, figure
 
 
 def hard_lines(doc, lines, font, size, width):
@@ -88,6 +89,14 @@ class Doc:
         self.c.setTitle(f"Looking Glass · Executive report · {meta['platform_label']}")
         self.c.setAuthor("Looking Glass")
         self.meta, self.page = meta, 0
+
+    def awaited(self):
+        """The day, while its reports are still awaited; else ""."""
+        return (self.meta or {}).get("awaited") or ""
+
+    def none(self, words):
+        """What stands where a list is empty."""
+        return awaited_words(self.awaited()) if self.awaited() else words
 
     @classmethod
     def painter(cls, canvas, meta=None):
@@ -389,6 +398,8 @@ class Doc:
         w = ((total or (W - 2 * M)) - gap * (n - 1)) / n
         for i, (v, label, sub, tone) in enumerate(tiles):
             x = x0 + i * (w + gap)
+            v = figure(v, self.awaited())
+            sub = AWAITED_SUB if v == UNKNOWN else sub
             self.card(x, y, w, 66, tone=tone)
             c = self.c
             c.saveState(); clip = c.beginPath(); clip.roundRect(x, y - 66, w, 66, 10); c.clipPath(clip, stroke=0, fill=0)
@@ -413,6 +424,8 @@ class Doc:
         L, B, R = x + 40, y - h + 26, x + w - 16
         T = top - 16                                    # room for the peak's label above its dot
         mx = max(1, max(hours or [0]))
+        if self.awaited() and not any(hours or []):
+            self.wrap(x + 14, top - 4, self.none(""), w - 28, 8.5, MUTE); return
         X = lambda i: L + i * (R - L) / 23
         Y = lambda v: B + (T - B) * v / mx
         c.setLineWidth(.5)
@@ -474,7 +487,7 @@ class Doc:
         total = max(total or 0, len(rows))
         rows = rows[:n]
         if not rows:
-            self.text(x, y - 10, "Nothing for this selection.", 8.5, MUTE); return y - 20
+            self.wrap(x, y - 10, self.none("Nothing for this selection."), w, 8.5, MUTE); return y - 20
         mx = max(r.get(metric) if r.get(metric) is not None else r["count"] for r in rows) or 1
 
         def names(r):                                   # a word longer than its room breaks, never over the bar
@@ -523,7 +536,7 @@ class Doc:
         col = lambda i, p: (grey if p.get("other") else sevc.get(p.get("value"), HexColor("#64748b")) if severity else
                             PALETTE[i % len(PALETTE)])
         if not rows:
-            self.text(x, y - 10, "Nothing for this selection.", 8.5, MUTE); return
+            self.wrap(x, y - 10, self.none("Nothing for this selection."), w, 8.5, MUTE); return
         tot = max(total or 0, sum(r["count"] for r in rows))
         missing = other(rows, tot)                         # in the total, in none of the rows sent
         top, rest = rows[:7], sum(r["count"] for r in rows[7:]) + missing
@@ -654,6 +667,8 @@ class Doc:
         unit = "devices" if comms else "hosts"
         mx = max([r.get("hosts") or r["count"] for r in regions] or [1]) or 1
         yy, shown = y, 0
+        if self.awaited() and not regions:
+            return self.wrap(x, y - 9, self.none(""), w, 8.5, MUTE)
         unknown = sum(r.get("hosts") or r["count"] for r in regions if r["value"] == "Unknown region")
         regions = [r for r in regions if r["value"] != "Unknown region"]
         bottom += 12 if unknown else 0                       # room for the line that counts them
@@ -701,6 +716,8 @@ class Doc:
         total: how many there are in all (else the rows given): fewer drawn, a last line says "Top N of M" (2026-11-26)."""
         mx = max([r.get("hosts") or r["count"] for r in rows] or [1])
         total = max(total or 0, len(rows))
+        if self.awaited() and not rows:
+            return self.wrap(x, y - 9, self.none(""), w, 8.5, MUTE)
         c = self.c
         described = described or {}
 
@@ -773,7 +790,7 @@ class Doc:
         for i, (v, label, col) in enumerate(items):
             xx = x + i * (gw + 8)
             self.c.setFillColor(Color(1, 1, 1, .035)); self.c.setStrokeColor(Color(1, 1, 1, .06)); self.c.roundRect(xx, y - 40, gw, 40, 8, stroke=1, fill=1)
-            self.text(xx + 10, y - 20, v, 16, col, True)
+            self.text(xx + 10, y - 20, figure(v, self.awaited()), 16, col, True)
             self.text(xx + 10, y - 32, self.fit(label, gw - 16, 7.4), 7.4, MUTE)
         return y - 48
 
@@ -781,7 +798,7 @@ class Doc:
         n = len(rows); gw = (w - 8 * (n - 1)) / max(1, n); mx = max([r["count"] for r in rows] or [1]) or 1
         for i, r in enumerate(rows):
             xx = x + i * (gw + 8)
-            self.text(xx + gw / 2, y - 9, fmt(r["count"]), 8.6, TXT, True, "middle")
+            self.text(xx + gw / 2, y - 9, figure(fmt(r["count"]), self.awaited()), 8.6, TXT, True, "middle")
             colh = h - 32
             self.c.setFillColor(Color(1, 1, 1, .03)); self.c.roundRect(xx, y - 14 - colh, gw, colh, 5, stroke=0, fill=1)
             bh = max(3, colh * r["count"] / mx) if r["count"] else 0
@@ -892,24 +909,27 @@ class Doc:
 def build(d, enr, meta):
     comms = d["platform"] == "comms"
     k = d["kpis"]
-    doc = Doc({**meta, "day": d["day"], "cities": d.get("cities_map") or [], "tz": d.get("tz")})
+    doc = Doc({**meta, "day": d["day"], "awaited": d.get("awaited"), "cities": d.get("cities_map") or [], "tz": d.get("tz")})
     unit = "Events" if comms else "Records"
 
     # ---------------- page 1: overview
     y = doc.new_page("Overview")
     doc.text(M, y - 4, (("Infections & attacks" if comms else "Exposure & vulnerabilities") + f" · {d['day']}").upper(), 8, HexColor("#a9b8ff"), True)
-    y = doc.wrap(M, y - 22, d["findings"][0] if d["findings"] else "Nothing was reported for this selection.", W - 2 * M - 120, 17, TXT, True, 21, 2) - 4
+    y = doc.wrap(M, y - 22, d["findings"][0] if d["findings"] else doc.none("Nothing was reported for this selection."), W - 2 * M - 120, 17, TXT, True, 21, 2) - 4
     tiles = [(fmt(k["devices"]), "Affected devices", "infected or attacking", BLUE), (fmt(k["infections"]), "Infections", "families and categories", VIOLET),
              (fmt(k["multi_infected"]), "Several infections", "devices to clean up first", AMBER), (fmt(k["cross_report"]), "In several reports", "devices seen by more than one report", RED),
              (fmt(k["regions"]), "Regions affected", count(k["networks"], "network"), TEAL), (fmt(k["events"]), "Events", f"{pct(k['share_of_day'], 1)} of the day", SLATE)] if comms else \
-            [(fmt(k["hosts"]), "Internet-facing hosts", f"{units(k['services'], 'services')} exposed", BLUE), (fmt(k["vulnerable_hosts"]), "Hosts with an issue", f"{pct(k['vulnerable_hosts'] / max(1, k['hosts']))} of the hosts", AMBER),
+            [(fmt(k["hosts"]), "Internet-facing hosts", f"{units(k['services'], 'services')} exposed", BLUE), (fmt(k["vulnerable_hosts"]), "Hosts with an issue",
+              f"in these records; {fmt(k['vulnerable_day'])} in all of the day's" if k.get("vulnerable_day", 0) > k["vulnerable_hosts"] else f"{pct(k['vulnerable_hosts'] / max(1, k['hosts']))} of the hosts", AMBER),
              (fmt(k["kev_hosts"]), "Actively exploited", f"{units(k['kev_cves'], 'CVEs')} in CISA KEV", RED), (fmt(k["critical_cves"]), "Critical CVEs", "CVSS 9 or more", VIOLET),
              (fmt(k["multi_issue"]), "Several issues", "largest attack surface", TEAL), (fmt(k["records"]), "Records", f"{pct(k['share_of_day'], 1)} of the day", SLATE)]
     y = doc.kpis(y, tiles)
+    if d.get("selection_note"):
+        y = doc.wrap(M, y - 2, d["selection_note"], W - 2 * M, 8.5, DIM)
     hgt = y - 30
     cw = (W - 2 * M - 12) * .62
     doc.area(M, y, cw, hgt, d["hours"], d["peak_hour"], unit)
-    more = doc.findings(M + cw + 12, y, W - 2 * M - cw - 12, hgt, d["findings"][1:] or ["No further findings for this selection."])
+    more = doc.findings(M + cw + 12, y, W - 2 * M - cw - 12, hgt, d["findings"][1:] or [doc.none("No further findings for this selection.")])
     if more:                                        # findings that did not fit the card: in full, on a page of their own
         yy = doc.new_page("Key findings (continued)")
         n0 = len(d["findings"][1:]) - len(more)
@@ -989,7 +1009,8 @@ def build(d, enr, meta):
     yy = doc.hero(M + 14, top, cw3 - 28, [(*units(mlt["devices"] if comms else mlt["hosts"], "devices" if comms else "hosts").split(" "), HexColor("#ffd38a")),
                                           (pct(mlt["share"]), "of the affected devices" if comms else "of the hosts with an issue", TXT)])
     yy = doc.steps(M + 14, yy, cw3 - 28, 92, mlt["by_count"], "devices")
-    doc.text(M + 14, yy - 4, f"Top findings · {units(mlt.get('combinations', len(mlt['combos'])), 'combinations')} in all (CSV)", 8.4, DIM, True)
+    findings_of = lambda n: "Top findings" + ("" if d.get("awaited") and not n else f" · {units(n, 'combinations')} in all (CSV)")
+    doc.text(M + 14, yy - 4, findings_of(mlt.get("combinations", len(mlt["combos"]))), 8.4, DIM, True)
     doc.bars(M + 14, yy - 10, cw3 - 28, mlt["combos"], metric="count", n=5, stack=True, total=mlt.get("combinations"), noun="combinations")
     x2 = M + cw3 + 12
     top = doc.card(x2, y, cw3, hh, "Cross-report analysis", "The same " + ("device seen by different sensors" if comms else "host in several reports"))
@@ -999,7 +1020,7 @@ def build(d, enr, meta):
     from device_note import DEVICE_IP_NOTE              # devices are matched by IP address (review follow-up)
     yy = doc.wrap(x2 + 14, yy - 2, DEVICE_IP_NOTE, cw3 - 28, 7.4, DIM) + 6
     yy = doc.steps(x2 + 14, yy, cw3 - 28, 92, cr["by_count"], "devices")
-    doc.text(x2 + 14, yy - 4, f"Top findings · {units(cr.get('combinations', 0), 'combinations')} in all (CSV)", 8.4, DIM, True)
+    doc.text(x2 + 14, yy - 4, findings_of(cr.get("combinations", 0)), 8.4, DIM, True)
     doc.bars(x2 + 14, yy - 10, cw3 - 28, cr.get("combos") or (d["report_pairs"] if comms else cr["pairs"]), metric="count", n=5, stack=True,
              total=cr.get("combinations") if cr.get("combos") else tt.get("report_pairs" if comms else "pairs"),
              noun="combinations" if cr.get("combos") else "pairs")
@@ -1010,7 +1031,7 @@ def build(d, enr, meta):
         b = d["beacon"]
         yy = doc.hero(x3 + 14, top, cw3 - 28, [(fmt(b["repeating"]), "seen three times or more", HexColor("#cdb9ff")), (fmt(b["regular"]), "at a regular rhythm", HexColor("#ffd38a"))])
         doc.wrap(x3 + 14, yy - 6, f"Typical repeat interval: {b['typical']}. A regular rhythm points to automated malware check-ins." if b["typical"] else
-                 "Not enough repeated contacts to measure a rhythm.", cw3 - 28, 8.4, HexColor("#d6ddee"))
+                 doc.none("Not enough repeated contacts to measure a rhythm."), cw3 - 28, 8.4, HexColor("#d6ddee"))
     else:
         top = doc.card(x3, y, cw3, h4, "Kinds of issue", "Vulnerabilities versus configuration and exposure")
         yy = doc.hero(x3 + 14, top, cw3 - 28, [(*units(k["cves"], "different CVEs").split(" ", 1), HexColor("#cdb9ff")), (*units(k["issues"] - k["cves"], "other issues").split(" ", 1), TXT)])

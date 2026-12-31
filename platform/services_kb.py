@@ -33,6 +33,7 @@ import index_refresh
 import privacy
 import reqjson
 from report_map import shown_title, sibling
+from schedule import never_awaited
 from services import banner_mask
 from services_intel import ISSUE, MARK, ORGS, SINK
 from small_codes import viewer_sees_hosts
@@ -341,7 +342,7 @@ def install(app, ctx):
             for r in rows:      # (the report's own name stays: the page asks for the report by it)
                 r["issues"] = privacy.kept_names_in(r["issues"], names=("name",))
                 r["infections"] = privacy.kept_names_in(r["infections"], names=("name",))
-        return jsonify(groups=order, reports=rows, days=days, events=events, totals={"events": events_n},
+        return jsonify(groups=order, reports=rows, days=days, awaited=(ctx.get("awaited") or never_awaited)((sdata or {}).get("days") or []), events=events, totals={"events": events_n},
                        status={"source": st.get("source"), "schema_commit": str(st.get("schema_commit", ""))[:7],
                                "feed_checked": st.get("feed_checked", ""),
                                # a refused download (report_map.update_feed) shows as the warning too, with which map

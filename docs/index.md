@@ -25,7 +25,7 @@ hide:
 
 <p class="lg-eyebrow">Free and open source · built in Africa, for CSIRTs in every country</p>
 
-# Your Shadowserver reports, replayed as a living picture of your country
+# Your Shadowserver reports, replayed as a living picture of your country or constituency
 
 <p class="lg-lede">Looking Glass turns the daily Shadowserver reports into two live platforms, analysis that finds
 the few devices that matter, and reports you can send. One modest server and a guided installer: useful on day one.</p>
@@ -196,6 +196,8 @@ thinking, careful deliberation and which aspects of cyber threat intelligence to
 
 People whose reports led to a fix are thanked on [Reported and fixed](THANKS.md).
 
-<p class="lg-fine">Every screenshot uses dummy data: documentation IP ranges (RFC 5737 / RFC 2544 / RFC 3849), private AS
-numbers and fictional network names. Looking Glass is free software under the
+<p class="lg-fine">The screenshots of Looking Glass show made-up data: documentation and test IP ranges (RFC 5737, RFC
+2544, RFC 3849), shared address space (RFC 6598), documentation and private AS numbers and fictional network names. A
+demonstration with made-up data runs at <a href="https://vista.p-l-g.org">vista.p-l-g.org</a>; ask for an account at
+security@p-l-g.org. Looking Glass is free software under the
 <a href="https://github.com/anonghosty/looking-glass/blob/main/LICENSE">GNU AGPL-3.0</a>.</p>
