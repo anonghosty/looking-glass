@@ -8,6 +8,8 @@
 3. every shipped map: signs that a unit is missing, doubled or misspelt. The signs of tests/region_map_signs.json are known; a
    new one is red until it stands there; tests/region_map_sources.json: towns that show where a unit lies. Its "read" says what
    it was, with the page and the date, "fault" what is wrong beside the signs, "named" the region whose own name says that fault;
+   "older": the signs that only the older list of Ubuntu 24.04 (iso-codes 4.16) shows, by its spelling of a name: with that list
+   they must be there, with a newer one they are new;
    which of them keep a country off the outlines (reference/region_outlines.json): region_map_holds.py.
 Run: .venv/bin/python -B tests/check_region_map_units.py [--signs]     --signs: prints region_map_signs.json as the maps are now"""
 import collections
@@ -290,7 +292,9 @@ ok("...Mataram lies in West Nusa Tenggara, Kupang in East", holders(there, (116.
 
 print("3. every shipped map")
 known, now = load(KNOWN), all_signs(ISO)
-said = {iso2: {s for s in x["signs"] if ISO or "in ISO 3166-2" not in s} for iso2, x in known.items()}
+older = bool(ISO) and any(e["name"] == "Gorod Osh" for e in ISO)
+print(f"  the system's list of ISO 3166-2: {'none' if not ISO else 'the older one, of iso-codes 4.16' if older else 'a newer one than iso-codes 4.16'}")
+said = {iso2: {s for s in x["signs"] + (x.get("older", []) if older else []) if ISO or "in ISO 3166-2" not in s} for iso2, x in known.items()}
 new = {iso2: more for iso2, seen in now.items() if (more := sorted(set(seen) - said.get(iso2, set())))}
 gone = {iso2: less for iso2, seen in said.items() if (less := sorted(seen - set(now.get(iso2, ()))))}
 ok(f"no sign that is not known ({sum(map(len, now.values()))} in {len(now)} countries{'' if ISO else '; without the package iso-codes, so not compared with ISO 3166-2'})", not new, new)

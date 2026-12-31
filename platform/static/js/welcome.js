@@ -44,5 +44,7 @@
     setTimeout(() => window.LGLoader.busy("Opening Looking Glass", { always: true }), 2050);   // this page is only the animation (n21)
     setTimeout(() => window.LGLoader.go(safe, "Opening Looking Glass"), 3300);
   };
-  if (document.readyState === "complete") start(); else addEventListener("load", start, { once: true });
+  // whatever goes wrong on the way: the Overview, never this page standing still
+  const begin = () => { start().catch(() => location.replace("/")); };
+  if (document.readyState === "complete") begin(); else addEventListener("load", begin, { once: true });
 })();

@@ -37,7 +37,7 @@ R.marks = []; globalThis.sessionStorage = { getItem: (k) => (k === "lg.place" ? 
 window.matchMedia = (q) => ({ matches: C.reduce && /prefers-reduced-motion: reduce/.test(q), addEventListener() {} });
 globalThis.requestAnimationFrame = (f) => f();
 globalThis.setTimeout = (f, ms) => { R.timers.push(ms); f(); return 0; };
-location.replace = (u) => R.replaced.push(u);
+location.replace = (u) => { if (C.broken) { C.broken = false; throw new Error("the page cannot be opened"); } R.replaced.push(u); };
 if (C.loader) window.LGLoader = { busy: (t) => R.busy.push(t), go: (u, t) => R.went.push([u, t]), ready() {} }; else delete window.LGLoader;
 if (C.next !== null) document.body.dataset.place = C.next;
 document.body.dataset.user = "p-me"; document.querySelector = () => ({ content: "made-up-token" });
@@ -55,8 +55,8 @@ document.readyState = "complete";
 """
 
 
-def run(next_, reduce=False, loader=True, note=None, answer=None):
-    out, raw = H.run(JS, {"next": next_, "reduce": reduce, "loader": loader, "note": note, "answer": answer})
+def run(next_, reduce=False, loader=True, note=None, answer=None, broken=False):
+    out, raw = H.run(JS, {"next": next_, "reduce": reduce, "loader": loader, "note": note, "answer": answer, "broken": broken})
     return out or {"error": raw[-300:]}
 
 
@@ -105,6 +105,9 @@ r = run("//evil.example", reduce=True)
 ok("...and still only a path on this site", r.get("replaced") == ["/"], str(r))
 r = run("/findings", loader=False)
 ok("no loading screen on the page: straight there", r.get("replaced") == ["/findings"] and not r.get("diving"), str(r))
+
+r = run("/findings", reduce=True, broken=True)
+ok("the start itself fails: the Overview, the page does not stand still", r.get("replaced") == ["/"], str(r))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

@@ -329,6 +329,9 @@
   "read": "",
   "signs": [
    "large separate parts: ISOLE"
+  ],
+  "older": [
+   "5 regions, 20 in ISO 3166-2, not found: Val d'Aoste"
   ]
  },
  "JO": {
@@ -352,7 +355,10 @@
  "KG": {
   "read": "",
   "fault": "Bishkek lies inside Chuy, the city of Osh inside Osh",
-  "signs": []
+  "signs": [],
+  "older": [
+   "7 regions, 9 in ISO 3166-2, not found: Gorod Osh"
+  ]
  },
  "KH": {
   "read": "",
@@ -401,6 +407,9 @@
   "fault": "drawn before 2018: Shymkent lies inside South Kazakhstan, the centres of Abai, Ulytau and Jetisu inside East Kazakhstan, Karaganda and Almaty. Our old maker joined the city of Almaty and the region",
   "signs": [
    "parts with a border between them: ALMATY"
+  ],
+  "older": [
+   "15 regions, 20 in ISO 3166-2, not found: Abajskaja oblast’, Ulytauskaja oblast’"
   ]
  },
  "LA": {
@@ -632,6 +641,9 @@
   "read": "",
   "signs": [
    "parts with a border between them: LIMA"
+  ],
+  "older": [
+   "25 regions, 26 in ISO 3166-2, not found: Lima hatun llaqta"
   ]
  },
  "PG": {
