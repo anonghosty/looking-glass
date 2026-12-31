@@ -389,8 +389,9 @@ def hidden(text):
 def hidden_files(root):
     """(how many files were read, where something is hidden, what could not be read)"""
     seen, found, unread = 0, [], []
+    cache = os.path.realpath(sys.pycache_prefix) if sys.pycache_prefix else None      # GitHub has Python write its compiled files into the checkout
     for d, dirs, files in os.walk(root):
-        dirs[:] = sorted(x for x in dirs if x not in HIDDEN_SKIP)
+        dirs[:] = sorted(x for x in dirs if x not in HIDDEN_SKIP and os.path.realpath(os.path.join(d, x)) != cache)
         if os.path.basename(d) == "data" and os.path.basename(os.path.dirname(d)) != "static":      # a server's own data, but for the one list we carry
             dirs[:], files = [], [f for f in files if f == "report_feed.json"]
         for f in [*dirs, *sorted(files)]:
@@ -532,6 +533,18 @@ def main():
         ok("planted: each is found, in a library, a picture drawn in text, a list, a script, a file of any other ending and a name; one mark for Excel, letters and a server's own data are left alone",
            n == 13 and sorted(got) == sorted(["a/vendor/lib.min.js:1 U+E016D and 6 more", "b.py:1 U+200B", "c.svg:1 U+FE0F", "static/data/d.json:1 U+FEFF and 1 more",
                                              "the name of 'e\\u3164.md'", "f.sh:1 U+FEFF", "g:1 U+2060", ".h.ignore:1 U+2800", "p/data/report_feed.json:1 U+FFFC", "h/vendor/i.js:1 U+202E", "the name of 'j\\u2066.md'"]), [n, got])
+    with tempfile.TemporaryDirectory() as t:
+        for p in ("cache/a/b.pyc", "other/a/b.pyc"):
+            os.makedirs(os.path.dirname(os.path.join(t, p)))
+            with open(os.path.join(t, p), "wb") as fh:
+                fh.write(b"\xf3\r\r\n")
+        was, sys.pycache_prefix = sys.pycache_prefix, os.path.join(t, "cache")
+        try:
+            _n, _got, unread = hidden_files(t)
+        finally:
+            sys.pycache_prefix = was
+        ok("planted: Python's own cache folder is left out, the same file beside it is named as not read",
+           [u.split(":")[0] for u in unread] == ["other/a/b.pyc"], unread)
     n, got, unread = hidden_files(REPO)
     ok(f"{n} files read, the libraries we carry among them: nothing is hidden in one or in a name", n > 500 and not got, got[:10])
     ok("every one was read", not unread, unread[:5])
