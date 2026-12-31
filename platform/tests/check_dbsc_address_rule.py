@@ -315,6 +315,8 @@ try:
 
     cn, kn = client(OTHER)
     bound3, _ = bind(cn, kn)
+    with sessions.lock:
+        sessions.s[kn]["dbsc"]["at"] -= dbsc.ARRIVING + 1        # the first moments after the key was stored are over
     cn.delete_cookie("lg_bound")
     real_render = dbsc.render_template
 

@@ -72,12 +72,13 @@ def ask_nvd(key):
 
 
 def ask_greynoise(key):
-    """Yes only when the answer has what belongs to a key, its end: a server that answers anybody says nothing about the key."""
+    """Yes only when the answer names the key's plan: a server that answers anybody says nothing about the key. No end of the key
+    is asked for: the answer to a key of the free plan has none (seen on 2026-12-31)."""
     status, body = _get("https://api.greynoise.io/ping", {"key": key[0]})
     if status != 200:
         return _by_status(status)
     d = _object(body)
-    return YES if d.get("message") == "pong" and isinstance(d.get("expiration"), str) and d["expiration"].strip() else UNCLEAR
+    return YES if d.get("message") == "pong" and isinstance(d.get("plan"), str) and d["plan"].strip() else UNCLEAR
 
 
 def ask_address(source, key):

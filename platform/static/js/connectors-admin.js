@@ -113,7 +113,7 @@
     c.querySelector(".cn-key")?.remove();
     const f = el("div", "cn-key cn-form");
     const l = el("label", "st-field", "New key (tested before it replaces the old one; never shown again)");
-    const key = el("input"); key.type = "password"; key.autocomplete = "new-password"; key.spellcheck = false; l.append(key);
+    const key = window.LGDialogs.secret(el("input")); l.append(key);
     const go = btn("Test and replace", "primary", async () => {
       if (!key.value) { key.focus(); return; }
       go.disabled = true;
@@ -187,7 +187,7 @@
     const form = el("div", "cn-form"); form.hidden = true;
     done.addEventListener("change", () => { form.hidden = !done.checked; });
     const inp = (label, type, ph) => { const l = el("label", "st-field", label); const i = el("input"); i.type = type; i.placeholder = ph || ""; i.autocomplete = "off"; l.append(i); form.append(l); return i; };
-    const name = inp("Name", "text", "e.g. CSIRT OpenCTI"), addr = inp("Address", "url", "e.g. https://platform.example.org"), key = inp("Key (never shown again)", "password", "");
+    const name = inp("Name", "text", "e.g. CSIRT OpenCTI"), addr = inp("Address", "url", "e.g. https://platform.example.org"), key = window.LGDialogs.secret(inp("Key (never shown again)", "text", ""));
     const tlpL = el("label", "st-field", "TLP"); const tlp = el("select", "adm-select lg-enhance");
     for (const x of D.tlps) { const o = el("option", null, `TLP:${x.toUpperCase()}`); o.value = x; tlp.append(o); }
     tlp.value = "amber"; tlpL.append(tlp); form.append(tlpL);

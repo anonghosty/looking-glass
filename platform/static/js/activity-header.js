@@ -93,5 +93,5 @@
     $("clkData").textContent = a.asof == null ? "not known" : iso(a.asof);
     drawStrip(a); drawLevel(a); drawPeriod(); drawFilters(a); drawChips(a); drawHeadline(a);
   }
-  window.LGActivity.part("header", { draw: drawHeader });
+  window.LGActivity.part("header", { draw: drawHeader, pressed: drawChips });
 })();

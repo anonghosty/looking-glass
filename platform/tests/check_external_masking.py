@@ -486,7 +486,7 @@ try:
              ("/api/insight", {"kind": "http_host", "value": "sinkhole-c2.example"}), ("/api/insight", {"kind": "src_city", "value": "ACCRA"})]
     CALLS += [("/api/insight/drill", {"kind": "infection", "value": "examplebot", "metric": m})
               for m in ("events", "hosts", "c2", "dst_ips", "interval", "multi", "reports", "cross", "share")]
-    CALLS += [("/api/svc/events", W), ("/api/svc/stats", {}), ("/api/svc/facets", {}), ("/api/svc/regions", {}),
+    CALLS += [("/api/svc/events", W), ("/api/svc/stats", {}), ("/api/svc/facets", {}), ("/api/svc/facets", {"service": "HTTP"}), ("/api/svc/regions", {}),
               ("/api/svc/clock", {}), ("/api/svc/replayed", {}), ("/api/svc/detail", {"id": sid}),
               ("/api/svc/insight", {"ip": sref}), ("/api/svc/insight", {"service": "HTTP"}), ("/api/svc/insight", {"asn": "Telco 9"})]
     CALLS += [("/api/svc/drill", {"service": "HTTP", "metric": m})

@@ -313,7 +313,8 @@ The same layout, without a map:
 - **Filters:** only hosts with issues, report family (exposed, population, identified device, compromised,
   blocklisted), report, severity, issue (CVE, POODLE, expired certificate, exposed admin panel...), region, city,
   network, port, vendor, device type, **Industry (Shadowserver)**, **Hosts in several reports** and **Hosts with
-  multiple issues**. Counts follow the other filters.
+  multiple issues**. Counts follow the other filters. Tick a report, family or issue and its list counts **hosts**: how
+  many of the chosen ones are in each other choice too (several ticked: hosts of any of them). **Show their other reports** turns the bubbles to those.
 - **Sectors and industries:** a record's sector is its network's type, set in Settings (**Sectors (network type)**).
   Shadowserver's own sector column is kept apart as **Industry (Shadowserver)** (own list, own filter after Device
   type, own line in a record's details); rows without it read "Not given".

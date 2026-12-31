@@ -1248,6 +1248,19 @@
     const have = new Set(rows.map((r) => String(r.value)));
     return rows.concat([...state.filters[key]].filter((v) => !have.has(String(v))).map((v) => ({ value: v, label: String(v), count: 0 })));
   }
+  // a ticked list is sorted anew by its new numbers: not while the pointer is over the filters (a row would move away
+  // under it), the numbers themselves change at once (the user, 2026-12-31)
+  const shownOrder = new Map();
+  let overFilters = false, held = false;
+  $("drawer").addEventListener("pointerenter", () => { overFilters = true; });
+  $("drawer").addEventListener("pointerleave", () => { overFilters = false; if (held) keepFocus(buildFilters); });
+  function inOrder(key, rows) {
+    const was = shownOrder.get(key);
+    held = overFilters && Boolean(was);
+    if (held) return [...rows].sort((a, b) => (was.get(a.value) ?? was.size) - (was.get(b.value) ?? was.size));
+    shownOrder.set(key, new Map(rows.map((r, i) => [r.value, i])));
+    return rows;
+  }
   function chips(box, key, rows, color, label = (r) => r.label) {
     box.replaceChildren();
     for (const r of withChosen(rows, key)) {
@@ -1260,8 +1273,9 @@
   }
   function checklist(box, key, rows, q, color) {
     box.replaceChildren();
-    for (const r of withChosen(rows, key).filter((x) => !q || x.label.toLowerCase().includes(q))) {
-      const li = el("li"); const lab = el("label"); const cb = el("input"); cb.type = "checkbox"; cb.checked = state.filters[key].has(r.value);
+    for (const r of inOrder(key, withChosen(rows, key)).filter((x) => !q || x.label.toLowerCase().includes(q))) {
+      const li = el("li"); if (!r.count && !state.filters[key].has(r.value)) li.classList.add("f-zero");
+      const lab = el("label"); const cb = el("input"); cb.type = "checkbox"; cb.checked = state.filters[key].has(r.value);
       cb.dataset.fk = key; cb.dataset.fv = r.value;
       const sw = el("span", "swatch"); sw.style.background = color ? color(r.value) : "#7c7c85";
       lab.append(cb, sw, el("span", "nm", r.label), el("span", "n", fmt(r.count))); li.append(lab);
@@ -1293,14 +1307,23 @@
   function buildFilters() {
     const f = state.facets; if (!f) return;
     const b = f.facets;
+    // a ticked list counts hosts: how many of the chosen ones are in each other choice too (services_api.shared_rows)
+    const byHost = new Set(f.by_host || []);
+    // several ticked: the hosts of any of them, as the bubbles show them (the map: the devices carrying every one)
+    const also = (key, rows, how) => `(${fmt(rows.filter((r) => r.count).length)}) · hosts ${state.filters[key].size > 1 ? "of any ticked one " : ""}that ${how} each`;
     chips($("fFamily"), "family", b.family, famColor);
+    $("famCount").textContent = byHost.has("family") ? also("family", b.family, "are also in") : "";
     chips($("fSeverity"), "severity", b.severity, sevColor, (r) => titleCase(r.label));
     // filtered: each report's records in this selection (the other filters), else its whole day
     const inSel = f.filtered ? new Map((b.service || []).map((r) => [r.value, r.count])) : null;
-    const svc = f.reports.map((r) => ({ value: r.label, label: r.label, count: inSel ? (inSel.get(r.label) || 0) : r.rows })).filter((r) => r.count);
-    $("srcCount").textContent = inSel ? `(${svc.length} with records in this selection, of ${f.reports.length})` : `(${svc.length} with data yesterday, of ${f.reports.length})`;
+    const svc = byHost.has("service") ? b.service
+      : f.reports.map((r) => ({ value: r.label, label: r.label, count: inSel ? (inSel.get(r.label) || 0) : r.rows })).filter((r) => r.count);
+    $("srcCount").textContent = byHost.has("service") ? also("service", svc, "are also in") : inSel ? `(${svc.length} with records in this selection, of ${f.reports.length})` : `(${svc.length} with data yesterday, of ${f.reports.length})`;
     checklist($("fService"), "service", svc, $("svcSearch").value.trim().toLowerCase(), (v) => famColor(state.svcFamily.get(v)));
-    $("issCount").textContent = `(${b.issue.length})`;
+    $("issCount").textContent = byHost.has("issue") ? also("issue", b.issue, "also have") : `(${b.issue.length})`;
+    const others = byHost.has("service") && !state.filters.cross ? svc.filter((r) => r.count && !state.filters.service.has(r.value)).length : 0;
+    $("btnOthers").hidden = !others;
+    $("btnOthers").textContent = `Show their other reports (${fmt(others)})`;
     checklist($("fIssue"), "issue", b.issue, $("issSearch").value.trim().toLowerCase(), () => "#f5b54a");
     select($("fRegion"), "region", b.region, "All regions");
     select($("fCity"), "city", b.city, "All cities");
@@ -1327,6 +1350,7 @@
     } else state.filters[key] = $(id).checked;
     filtersChanged();
   });
+  $("btnOthers").addEventListener("click", () => $("fCross").click());      // the bubbles of the same hosts' other reports
   $("btnReset").addEventListener("click", () => { clearFilters(); filtersChanged(); });
   function clearFilters() { for (const k of SETS) state.filters[k].clear(); for (const k of SINGLES) state.filters[k] = ""; for (const k of FLAGS) state.filters[k] = false; state.crossSeed = null; }
   function renderFilterBar() {

@@ -12,7 +12,10 @@ when the browser proves it holds a key:
 2. POST /api/dbsc/start: the browser's proof (a JWT signed with its new key, carrying the challenge). The public key is
    stored with the session; the answer sets the bound cookie and says which cookie the browser keeps fresh.
 3. The bound cookie (lg_bound, 10 minutes): an HMAC over the session, the address it was issued to and its expiry.
-   A device-bound session needs it on every request (the gate below), from that address.
+   A device-bound session needs it on every request (the gate below), from that address. What the browser had sent before
+   the answer of 2 reached it carries none yet: for ARRIVING seconds such a request is served, from the session's address.
+   The browser asks for a new one only when it holds none. One that is no longer good (made for the address before a move)
+   is therefore taken away, and the request sent once more: before that the browser proves its key at 4.
 4. POST /api/dbsc/refresh: 403 with a fresh challenge, then the browser's proof signed with the SAME key: a new bound
    cookie for the address the request comes from. A move to another address (Wi-Fi to mobile data) is allowed only
    with that proof, and written to the audit log. auth.py no longer compares the address for a session that holds a
@@ -30,12 +33,13 @@ import os
 import secrets
 import threading
 import time
+from urllib.parse import quote
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
-from flask import g, jsonify, make_response, render_template, request
+from flask import g, jsonify, make_response, redirect, render_template, request
 
 import switches
 
@@ -46,6 +50,7 @@ CHALLENGE_SECONDS = 300            # a challenge is good for 5 minutes, once
 ALGS = ("ES256", "RS256")          # the draft's "none" (no key) is never accepted: it would bind nothing
 RSA_MIN_BITS = 2048
 MAX_PROOF = 8192                   # bytes of a proof JWT; a P-256 proof is about 600, RSA-4096 about 1,500
+ARRIVING = 30                      # seconds after the key is stored: a request without the bound cookie may have been on its way
 AUDIT_EVERY = 60                   # seconds between two audit entries of the same refusal for the same session
 
 
@@ -411,12 +416,28 @@ def install(app, ctx):
                               "administrator.")
             return None
         ip = request.remote_addr or ""
+        held = request.cookies.get(bound_name(request.is_secure))
         # a key without its cookie secret cannot be confirmed: refused (an empty secret would be no secret)
-        if d.get("bk") and bound_ok(d["bk"], u["key"], ip, request.cookies.get(bound_name(request.is_secure))):
+        if d.get("bk") and bound_ok(d["bk"], u["key"], ip, held):
+            return None
+        if not held and 0 <= _now() - d.get("at", 0) < ARRIVING and _norm_ip(u.get("ip")) == _norm_ip(ip):
             return None
         note("dbsc_bound_missing", u["user"], u["key"], f"request from {ip} without this device's fresh proof ({request.path[:80]})", ip)
+        path = request.environ["PATH_INFO"].encode("latin-1")
+        if held and not path.startswith(b"//"):              # "//name" would be read as another site
+            return once_more(path)
         return refuse("This session is tied to the device it was opened on, and that device did not confirm this "
                       "request. If this is your computer, reload the page; otherwise sign in again.")
+
+    def once_more(path):
+        """The same request again, without the bound cookie that is not good here. Only with one: never twice in a row. path: as it
+        came, in bytes; every one but letters, digits, "-._~" and "/" goes back as %XX: a tab or a backslash could name another site.
+        It begins with our own single "/", so it stays on this site whatever the path."""
+        query = quote(request.query_string, safe="%&=+/:;,?@!$'()*")
+        resp = redirect("/" + quote(path.lstrip(b"/"), safe="/") + ("?" + query if query else ""), 307)
+        resp.delete_cookie(bound_name(request.is_secure), path="/", httponly=True, samesite="Strict", secure=request.is_secure)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     def refuse(why):
         if request.path.startswith("/api/"):

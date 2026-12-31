@@ -19,6 +19,7 @@ own P-256 and RSA keys and speaks the protocol of the W3C draft (9 Nov 2026), as
 - DBSC_REQUIRE_ROLES; an external account may use the two endpoints; the four audit events are named in the portal
 Run: .venv/bin/python tests/check_dbsc.py"""
 import base64, json, os, re, secrets, sys, tempfile, time
+from urllib.parse import unquote
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
 import lg_inproc  # noqa: E402
@@ -156,7 +157,19 @@ def refresh(c, sid, tok=None, ip=HERE):
 
 
 def me(c, ip=HERE):
-    return c.get("/api/me", headers=HD, environ_base={"REMOTE_ADDR": ip}).status_code
+    """What the request comes to, sent once more as a browser does when the server says so; the bound cookie taken away meanwhile is
+    put back: a row that needs it gone says so itself."""
+    bound = c.get_cookie("lg_bound")
+    status = c.get("/api/me", headers=HD, environ_base={"REMOTE_ADDR": ip}, follow_redirects=True).status_code
+    if bound:
+        c.set_cookie("lg_bound", bound.value)
+    return status
+
+
+def settled(key):
+    """The first moments after the key was stored are over (dbsc.ARRIVING)."""
+    with sessions.lock:
+        sessions.s[key]["dbsc"]["at"] -= dbsc.ARRIVING + 1
 
 
 def challenge_of(r):
@@ -229,7 +242,14 @@ try:
 
     print("The gate: the bound cookie on every request")
     ok("with its fresh bound cookie: served", me(c) == 200)
+    first = c.get_cookie("lg_bound").value
     c.delete_cookie("lg_bound")
+    n0 = sum(e == "dbsc_bound_missing" for e, *_ in logged)
+    ok("just registered, a request that was on its way before the bound cookie arrived (a style sheet, a script): served, nothing written down",
+       me(c) == 200 and sum(e == "dbsc_bound_missing" for e, *_ in logged) == n0)
+    ok("…from another address: refused all the same", me(c, FAR) == 401 and KEY in sessions.s)
+    ok("…that lasts for seconds, not for the bound cookie's ten minutes", dbsc.ARRIVING <= 30)
+    settled(KEY)
     n0 = sum(e == "dbsc_bound_missing" for e, *_ in logged)
     ok("without it: refused (401), the session kept", me(c) == 401 and KEY in sessions.s)
     ok("…written down: dbsc_bound_missing", sum(e == "dbsc_bound_missing" for e, *_ in logged) == n0 + 1)
@@ -237,6 +257,11 @@ try:
         me(c)
     ok("…a loop of such requests writes it down once a minute, not each time", sum(e == "dbsc_bound_missing" for e, *_ in logged) == n0 + 1)
     d = sessions.s[KEY]["dbsc"]
+    d["at"] = time.time()
+    c.set_cookie("lg_bound", first[:-2] + "00")
+    r = c.get("/api/me", headers=HD)
+    ok("in those first moments, with a wrong bound cookie, from its own address: sent once more without it (307), not served", r.status_code == 307 and c.get_cookie("lg_bound") is None, str(r.status_code))
+    settled(KEY)
     c.set_cookie("lg_bound", dbsc.bound_value(d["bk"], KEY, HERE, int(time.time()) - 5))
     ok("an expired bound cookie: refused", me(c) == 401)
     c.set_cookie("lg_bound", dbsc.bound_value(sessions.s[k3]["dbsc"]["bk"], k3, HERE, int(time.time()) + 300))
@@ -267,6 +292,29 @@ try:
     r = refresh(c, SID, proof(K2, ch, where="none"))
     ok("a proof by another key that does not name it: 403", r.status_code == 403)
     ok("another session id: {\"continue\": false}", refresh(c, "not-this-session").json == {"continue": False})
+
+    print("A bound cookie that is not good here is taken away, so that the browser asks for a new one")
+    c.set_cookie("lg_bound", first)
+    for method, path in (("GET", "/api/me?a=1&b=%2F"), ("POST", "/api/copy/record")):
+        ask = {"method": method, "headers": dict(HD, **{"X-CSRF-Token": sessions.s[KEY]["csrf"]}), "json": {}, "environ_base": {"REMOTE_ADDR": FAR}}
+        r = c.open(path, **ask)
+        sc = " ".join(r.headers.getlist("Set-Cookie"))
+        ok(f"{method} from the new address with the old address's cookie: the same request once more (307), nothing served",
+           r.status_code == 307 and r.headers["Location"] == path and "Max-Age=0" in sc and "lg_bound=;" in sc and "HttpOnly" in sc, f"{r.status_code} {dict(r.headers)}")
+        ok("…now without the cookie, so it is refused and never sent round again", c.get_cookie("lg_bound") is None
+           and c.open(path, **ask).status_code == 401 and KEY in sessions.s)
+        c.set_cookie("lg_bound", first)
+    for path in ("//x.example/y", "/%09/x.example/y", "/%0A/x.example/y", "/%0D/x.example/y", "/%5Cx.example/y", "/%5C/x.example/y", "/%09%5Cx.example", "/%2Fx.example/y"):
+        c.set_cookie("lg_bound", first)
+        r = c.get("/", headers=HD, environ_base={"REMOTE_ADDR": FAR}, environ_overrides={"PATH_INFO": unquote(path)})     # as the server hands it over
+        to = r.headers.get("Location")
+        plain = re.sub(r"[\t\r\n]", "", to or "")                    # as a browser reads it
+        ok(f"…{path}: never to another site", (r.status_code == 401 and to is None) or (r.status_code == 307 and all(re.match(r"/(?![/\\\t\r\n])", x) for x in (to, plain))), f"{r.status_code} {to!r}")
+    c.set_cookie("lg_bound", first)
+    r = c.get("/no%20such%C3%A9?q=%09a+b&c=/d", headers=HD, environ_base={"REMOTE_ADDR": FAR})
+    ok("…a space, a letter with an accent and the question part go back as they came", r.headers.get("Location") == "/no%20such%C3%A9?q=%09a+b&c=/d", r.headers.get("Location"))
+    r = refresh(c, SID)
+    refresh(c, SID, proof(K1, challenge_of(r)[0]))
 
     print("Another address: only with the device's key")
     ok("both cookies from another address: refused (the bound cookie names the old address)", me(c, FAR) == 401 and KEY in sessions.s)

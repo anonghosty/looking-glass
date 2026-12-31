@@ -222,7 +222,7 @@ NAMED = {      # file: (the function, what stands in it)
                                      "the keyboard in the field": r"LGDialogs\.show\(m, back\); inp\.focus\(\);", "the keyboard back on its opener": r"opener\?\.focus\(\)"}),
     "lg-stepup.js": ("ask", {"its field": r'inp\.type = "text"; inp\.inputMode = "numeric"; inp\.autocomplete = "one-time-code"', "emptied when it closes": r'const done = \(res\) => \{ for \(const i of d\.querySelectorAll\("input"\)\) i\.value = "";',
                              "selected after a refusal": r"ok\.disabled = false; inp\.select\(\);", "the keyboard in the field, or on the passkey's button": r"LGDialogs\.show\(d\); inp\.focus\(\);[\s\S]*LGDialogs\.show\(d\); pk\.focus\(\);"}),
-    "source-keys.js": ("show", {"its field": r'i\.autocomplete = type === "password" \? "new-password" : "off"[\s\S]*field\(s\.account \? "License key" : [^\n]*, "password", ', "emptied when it closes": r'"close", \(\) => \{[^\n]*\n\s*for \(const f of fields\) f\.value = "";\n\s*window\.LGDialogs\.leave\(host\);',
+    "source-keys.js": ("show", {"its field": r'if \(type === "secret"\) window\.LGDialogs\.secret\(i\);[\s\S]*field\(s\.account \? "License key" : [^\n]*, "secret", ', "emptied when it closes": r'"close", \(\) => \{[^\n]*\n\s*for \(const f of fields\) f\.value = "";\n\s*window\.LGDialogs\.leave\(host\);',
                                 "emptied before it is sent": r'const key = fields\.map\([^\n]*\n\s*for \(const f of fields\) f\.value = "";\n[\s\S]*await api\(', "the keyboard back in it after a refusal": r"fields\[0\]\.focus\(\); return;",
                                 "the keyboard in the field": r"LGDialogs\.show\(host\); fields\[0\]\.focus\(\);"}),
 }

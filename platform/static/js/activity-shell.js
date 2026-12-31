@@ -102,6 +102,7 @@
   }
   async function changed(go) {
     B.closeWindows(); keepPlace(); go();
+    if (S.answer) M.keep(() => PARTS.get("header")?.pressed(S.answer));      // the filters show it at once, the figures with the answer
     S.logShown = 25; S.hostsShown = 12;
     return read("choice");
   }

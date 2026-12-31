@@ -27,7 +27,8 @@ def ok(label, cond, info=""):
 if not H.NODE:
     print("SKIPPED: no node to run the page with"); sys.exit(77)
 
-JS = H.extract(H.page_src("services.js"), ["el", "withChosen", "chips", "checklist"]) + r"""
+JS = H.extract(H.page_src("services.js"), ["el", "withChosen", "inOrder", "chips", "checklist", "select", "buildFilters"]) + r"""
+const shownOrder = new Map(); let overFilters = false, held = false;
 let changed = 0; const filtersChanged = () => { changed++; };
 const fmt = (n) => Number(n || 0).toLocaleString("en-US");
 const attachTip = () => {}; const defOf = () => null; const tipLine = (x) => x;
@@ -51,6 +52,27 @@ checklist(ul, "service", [{ value: "Made-up report A", label: "Made-up report A"
 R.search = ul.children.map((li) => lines(li).join(" | "));
 checklist(ul, "service", [], "nothing like it", () => "#000");
 R.empty = lines(ul);
+// a ticked report: the list by the hosts it shares, as the answer gives it (services_api.shared_rows)
+const parts = {}, $ = (id) => (parts[id] ??= Object.assign(document.createElement("div"), { value: "" }));
+const titleCase = (x) => x, famColor = () => "#000", sevColor = () => "#000", valueLabel = (k, v) => v, industryMenu = () => null;
+const row = (value, count) => ({ value, label: value, count });
+const none = { severity: [], issue: [], region: [], city: [], network: [], port: [], vendor: [], device_type: [] };
+shownOrder.clear();
+state.filters = { family: new Set(), service: new Set(["Report A"]), severity: new Set(), issue: new Set(), cross: false };
+state.svcFamily = new Map();
+const names = () => $("fService").children.map((li) => [lines(li).join(" | "), li.classList.contains("f-zero")]);
+const day = [{ label: "Report A", rows: 900 }, { label: "Report B", rows: 800 }, { label: "Report C", rows: 700 }];
+state.facets = { filtered: true, by_host: ["service"], reports: day, facets: { ...none, family: [row("F", 9)], service: [row("Report A", 5), row("Report C", 2), row("Report B", 0)] } };
+buildFilters();
+R.shared = { rows: names(), head: $("srcCount").textContent, fam: $("famCount").textContent, button: [$("btnOthers").hidden, $("btnOthers").textContent] };
+overFilters = true;
+state.facets.facets.service = [row("Report B", 4), row("Report A", 3), row("Report C", 1)];
+buildFilters(); R.held = names().map((x) => x[0]);
+state.filters.service.add("Report C"); buildFilters(); R.two = $("srcCount").textContent; state.filters.service.delete("Report C");
+overFilters = false; buildFilters(); R.left = names().map((x) => x[0]);
+state.filters.cross = true; buildFilters(); R.cross = $("btnOthers").hidden;
+state.filters.cross = false; state.filters.service.clear(); state.facets = { filtered: false, by_host: [], reports: day, facets: { ...none, family: [row("F", 9)], service: [] } };
+buildFilters(); R.plain = { rows: names().map((x) => x[0]), head: $("srcCount").textContent, button: $("btnOthers").hidden };
 console.log(JSON.stringify(R));
 """
 R, raw = H.run(JS)
@@ -69,6 +91,17 @@ ok("the report checklist keeps both chosen reports, ticked, the missing one with
    R.get("list") == [["Made-up report A | 5", True], ["Made-up report Z | 0", True]], R.get("list"))
 ok("...its search finds a chosen report the facets lack", R.get("search") == ["Made-up report Z | 0"], R.get("search"))
 ok("...a search that matches nothing says so", R.get("empty") == ["No match"], R.get("empty"))
+ok("a ticked report: the others by the hosts they share with it, one that shares none greyed with 0 and kept",
+   (R.get("shared") or {}).get("rows") == [["Report A | 5", False], ["Report C | 2", False], ["Report B | 0", True]], R.get("shared"))
+ok("...the heading says that it counts hosts; the family list, not ticked, does not",
+   (R.get("shared") or {}).get("head") == "(2) · hosts that are also in each" and (R.get("shared") or {}).get("fam") == "", R.get("shared"))
+ok("...and a button offers their other reports", (R.get("shared") or {}).get("button") == [False, "Show their other reports (1)"], R.get("shared"))
+ok("...with the pointer over the filters the numbers change and no row moves", R.get("held") == ["Report A | 3", "Report C | 1", "Report B | 4"], R.get("held"))
+ok("...two ticked: the heading says hosts of any of them", R.get("two") == "(3) · hosts of any ticked one that are also in each", R.get("two"))
+ok("...once it has left, most first", R.get("left") == ["Report B | 4", "Report A | 3", "Report C | 1"], R.get("left"))
+ok("...with several reports on, the button is gone", R.get("cross") is True, R.get("cross"))
+ok("nothing ticked: the whole day's records, as before", R.get("plain") == {"rows": ["Report A | 900", "Report B | 800", "Report C | 700"],
+   "head": "(3 with data yesterday, of 3)", "button": True}, R.get("plain"))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

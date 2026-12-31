@@ -50,7 +50,8 @@
     const full = () => fields.every((f) => f.value.trim());
     function field(label, type, hint) {
       const l = el("label", "st-field", label), i = el("input");
-      i.type = type; i.placeholder = hint; i.autocomplete = type === "password" ? "new-password" : "off"; i.spellcheck = false; i.maxLength = 600;
+      i.placeholder = hint; i.maxLength = 600;
+      if (type === "secret") window.LGDialogs.secret(i); else { i.type = type; i.autocomplete = "off"; i.spellcheck = false; }
       i.addEventListener("input", () => { go.disabled = busy || !full(); });
       i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!go.disabled) void send(); } });
       l.append(i); fields.push(i); rest.append(l);
@@ -80,10 +81,9 @@
     const go = btn("lg-btn primary", "Test and save", send), no = btn("lg-btn ghost", "Cancel", shut);
     go.disabled = true;
     if (s.account) field("Account ID", "text", "Numbers only");
-    field(s.account ? "License key" : s.word === "token" ? "Token" : "API key", "password", `Paste the ${s.word} here`);
+    field(s.account ? "License key" : s.word === "token" ? "Token" : "API key", "secret", `Paste the ${s.word} here`);
     rest.append(el("p", "st-hint", s.cap ? `The test asks ${s.name} one question, about no visitor. It counts as one of the day's ${s.cap}, ${s.left} left today.` : `The test sends the ${s.word} to ${s.name} only.`),
-      el("p", "st-hint", s.source === "greynoise" ? "GreyNoise does not say whether a key of its free plan passes this test. If yours does not, enter it in the settings file (.env)."
-        : "Or enter it on the server: in the installer, or in the settings file (.env)."));
+      el("p", "st-hint", "Or enter it on the server: in the installer, or in the settings file (.env)."));
     out.setAttribute("role", "status");
     foot.append(no, go);
     parts.append(el("p", "st-hint cl-intro", `Paste the ${s.word} from your own ${s.name} account. It is tested first and saved only if ${s.name} accepts it.`), rest, out);

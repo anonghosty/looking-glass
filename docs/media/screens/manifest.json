@@ -41,7 +41,7 @@
   "100-activity.png": {
    "confirmed": "2026-12-31",
    "files_sha256": {
-    "platform/static/css/activity-profile.css": "758bc20fa05c9df24e26ca43d164a600d84a281ce611a18b087e54928bf0a299",
+    "platform/static/css/activity-profile.css": "16afd2a3e25b51000ada962406ad6c7132a57f14adac95ca3078954cea961be5",
     "platform/static/css/activity.css": "a3848897df703a320629e9e1eaeb7f144e0ca272759bf252e33861de85a32ac7",
     "platform/static/css/admin-visitors.css": "b704bf3b5e8623a769b0d963cc6bafdf8ab62e2aafbf594550478b67e2373684",
     "platform/static/css/app.css": "e956770135caf198f0b12c83a8dd3e0ba7f76925587587135603b7e5ba3e8a0a",
@@ -69,7 +69,7 @@
     "platform/static/js/page-back.js": "e914e292ed1aee2db7e5c187b9965234f980f37703fc4e3ca5519cbcf8ebcbdf",
     "platform/static/js/people-pick.js": "7df66c2febba8df6a1fc6c274b4004614d31e82ac44c1cb003e8b07ed81d7d68",
     "platform/static/js/row-cards.js": "a7d30afb871a0ada51312118eaca38e2f6c52c8f100d9fb49b834504ef6a6b97",
-    "platform/static/js/source-keys.js": "7adfdb5f09db4b3a8a7d57f108f8929b6d855a33111c098c4e8ea090d1e1a170",
+    "platform/static/js/source-keys.js": "aafb1a492aca02027bbc5c01ed0edb088d4ebd353b89469f1967089fcb66d44d",
     "platform/static/js/visitor-report.js": "f94970eace78f8cfc02d5e1031121f36f18bcbbd97a9525cb5d1ab7129ff7578",
     "platform/static/js/visitors-audit.js": "8c0fdaba9aab868bc888c87c6b8c53bade4f5709b92bd4e5c37eb7bb20a34975",
     "platform/templates/_decoy_names.html": "ff81860b77fcea61ae52170de7e9556be03a680dc842d1ac70e8a894d343533d",
@@ -87,7 +87,7 @@
   "101-activity-case.png": {
    "confirmed": "2026-12-31",
    "files_sha256": {
-    "platform/static/css/activity-profile.css": "758bc20fa05c9df24e26ca43d164a600d84a281ce611a18b087e54928bf0a299",
+    "platform/static/css/activity-profile.css": "16afd2a3e25b51000ada962406ad6c7132a57f14adac95ca3078954cea961be5",
     "platform/static/css/activity.css": "a3848897df703a320629e9e1eaeb7f144e0ca272759bf252e33861de85a32ac7",
     "platform/static/css/admin-visitors.css": "b704bf3b5e8623a769b0d963cc6bafdf8ab62e2aafbf594550478b67e2373684",
     "platform/static/css/app.css": "e956770135caf198f0b12c83a8dd3e0ba7f76925587587135603b7e5ba3e8a0a",
@@ -115,7 +115,7 @@
     "platform/static/js/page-back.js": "e914e292ed1aee2db7e5c187b9965234f980f37703fc4e3ca5519cbcf8ebcbdf",
     "platform/static/js/people-pick.js": "7df66c2febba8df6a1fc6c274b4004614d31e82ac44c1cb003e8b07ed81d7d68",
     "platform/static/js/row-cards.js": "a7d30afb871a0ada51312118eaca38e2f6c52c8f100d9fb49b834504ef6a6b97",
-    "platform/static/js/source-keys.js": "7adfdb5f09db4b3a8a7d57f108f8929b6d855a33111c098c4e8ea090d1e1a170",
+    "platform/static/js/source-keys.js": "aafb1a492aca02027bbc5c01ed0edb088d4ebd353b89469f1967089fcb66d44d",
     "platform/static/js/visitor-report.js": "f94970eace78f8cfc02d5e1031121f36f18bcbbd97a9525cb5d1ab7129ff7578",
     "platform/static/js/visitors-audit.js": "8c0fdaba9aab868bc888c87c6b8c53bade4f5709b92bd4e5c37eb7bb20a34975",
     "platform/templates/_decoy_names.html": "ff81860b77fcea61ae52170de7e9556be03a680dc842d1ac70e8a894d343533d",
@@ -149,9 +149,9 @@
    "page": "/review/activity/"
   },
   "104-incident.png": {
-   "confirmed": "2026-12-30",
+   "confirmed": "2026-12-31",
    "files_sha256": {
-    "platform/static/css/activity-profile.css": "758bc20fa05c9df24e26ca43d164a600d84a281ce611a18b087e54928bf0a299",
+    "platform/static/css/activity-profile.css": "16afd2a3e25b51000ada962406ad6c7132a57f14adac95ca3078954cea961be5",
     "platform/static/css/activity.css": "a3848897df703a320629e9e1eaeb7f144e0ca272759bf252e33861de85a32ac7",
     "platform/static/css/app.css": "e956770135caf198f0b12c83a8dd3e0ba7f76925587587135603b7e5ba3e8a0a",
     "platform/static/css/audit.css": "1db1f865c73d07da7a191207309854970555c789b5247e1bc50356a65a6d2977",
@@ -387,12 +387,12 @@
    "page": "/network-communications"
   },
   "30-services.png": {
-   "confirmed": "2026-12-30",
+   "confirmed": "2026-12-31",
    "files_sha256": {
     "platform/static/css/app.css": "e956770135caf198f0b12c83a8dd3e0ba7f76925587587135603b7e5ba3e8a0a",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/pattern-table.css": "d858291b0a710fd8f545909ceadf5fa94accd3d63a7d14dd09b6fa81785ddcb4",
-    "platform/static/css/services.css": "223daa2f1a11971077beefdb0c6c54e01e927dd6240dec940ee038a3ba015dbe",
+    "platform/static/css/services.css": "e8a83394d25cf92f30b0449a0ed23d2661a98d13f5e72b8ee05d230b9b699b4a",
     "platform/static/js/acode-make.js": "571b79d0757bf9a3ee9349ef7da7a68a70f5569aa0ae41cfd91eceedcc01c7f1",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
@@ -409,22 +409,22 @@
     "platform/static/js/pattern-table.js": "0f0bbe021d2f9bf5de160f47a96dffac737004b206abc558f6fa89a6414845bd",
     "platform/static/js/people-pick.js": "7df66c2febba8df6a1fc6c274b4004614d31e82ac44c1cb003e8b07ed81d7d68",
     "platform/static/js/regions.js": "476c154c6b92d968fe61866c7efe74b33b2f52f67a35b7e5cda4f7ad488c6c05",
-    "platform/static/js/services.js": "e8441b816eadde9a01f729b18f9bf91f4d2200cdf6a601fd0ba7ea06c23c7272",
+    "platform/static/js/services.js": "1869231c7febd40025f5873272e9b0ff86210131cc83a4ee61e8b80b49fb2550",
     "platform/templates/_glossary_button.html": "c2d55face5fc0358405c29e04c065a8ca36d63467037ee7e43cbb840c83f21f3",
     "platform/templates/_page_back.html": "df0f05bc8574d62e38a7920d6bc45d534dddc0221f83da392f0787ba30e69a10",
     "platform/templates/_platform_gear.html": "de52077df2f268d51835cddab226c4aabf291febc7d365d55ab2eab145556a67",
-    "platform/templates/services.html": "76a550834238f4c27f8f7665a5066f5929d9141f8ef49b47603602c1361fed19"
+    "platform/templates/services.html": "efa380f816bc3c7320e0ff345be88cb67dc046fd728218d8e1c1e051e937c620"
    },
    "image_sha256": "1d910302372d9e11202b1f5ef3c10c76df99f58d8df146e26dc8625001a7c67b",
    "page": "/publicly-accessible-services"
   },
   "31-services-view-regions.png": {
-   "confirmed": "2026-12-30",
+   "confirmed": "2026-12-31",
    "files_sha256": {
     "platform/static/css/app.css": "e956770135caf198f0b12c83a8dd3e0ba7f76925587587135603b7e5ba3e8a0a",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/pattern-table.css": "d858291b0a710fd8f545909ceadf5fa94accd3d63a7d14dd09b6fa81785ddcb4",
-    "platform/static/css/services.css": "223daa2f1a11971077beefdb0c6c54e01e927dd6240dec940ee038a3ba015dbe",
+    "platform/static/css/services.css": "e8a83394d25cf92f30b0449a0ed23d2661a98d13f5e72b8ee05d230b9b699b4a",
     "platform/static/js/acode-make.js": "571b79d0757bf9a3ee9349ef7da7a68a70f5569aa0ae41cfd91eceedcc01c7f1",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
@@ -441,22 +441,22 @@
     "platform/static/js/pattern-table.js": "0f0bbe021d2f9bf5de160f47a96dffac737004b206abc558f6fa89a6414845bd",
     "platform/static/js/people-pick.js": "7df66c2febba8df6a1fc6c274b4004614d31e82ac44c1cb003e8b07ed81d7d68",
     "platform/static/js/regions.js": "476c154c6b92d968fe61866c7efe74b33b2f52f67a35b7e5cda4f7ad488c6c05",
-    "platform/static/js/services.js": "e8441b816eadde9a01f729b18f9bf91f4d2200cdf6a601fd0ba7ea06c23c7272",
+    "platform/static/js/services.js": "1869231c7febd40025f5873272e9b0ff86210131cc83a4ee61e8b80b49fb2550",
     "platform/templates/_glossary_button.html": "c2d55face5fc0358405c29e04c065a8ca36d63467037ee7e43cbb840c83f21f3",
     "platform/templates/_page_back.html": "df0f05bc8574d62e38a7920d6bc45d534dddc0221f83da392f0787ba30e69a10",
     "platform/templates/_platform_gear.html": "de52077df2f268d51835cddab226c4aabf291febc7d365d55ab2eab145556a67",
-    "platform/templates/services.html": "76a550834238f4c27f8f7665a5066f5929d9141f8ef49b47603602c1361fed19"
+    "platform/templates/services.html": "efa380f816bc3c7320e0ff345be88cb67dc046fd728218d8e1c1e051e937c620"
    },
    "image_sha256": "086cc2779f88b01ec8a452995ae263d644c0ad90057d9978d079e65bb00c94d6",
    "page": "/publicly-accessible-services"
   },
   "32-services-insight.png": {
-   "confirmed": "2026-12-30",
+   "confirmed": "2026-12-31",
    "files_sha256": {
     "platform/static/css/app.css": "e956770135caf198f0b12c83a8dd3e0ba7f76925587587135603b7e5ba3e8a0a",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/pattern-table.css": "d858291b0a710fd8f545909ceadf5fa94accd3d63a7d14dd09b6fa81785ddcb4",
-    "platform/static/css/services.css": "223daa2f1a11971077beefdb0c6c54e01e927dd6240dec940ee038a3ba015dbe",
+    "platform/static/css/services.css": "e8a83394d25cf92f30b0449a0ed23d2661a98d13f5e72b8ee05d230b9b699b4a",
     "platform/static/js/acode-make.js": "571b79d0757bf9a3ee9349ef7da7a68a70f5569aa0ae41cfd91eceedcc01c7f1",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
     "platform/static/js/display.js": "7b21167f9e3b5bc8aa2e1b36aee80023d1bd217ea9795f12d4a92d43a5550489",
@@ -473,11 +473,11 @@
     "platform/static/js/pattern-table.js": "0f0bbe021d2f9bf5de160f47a96dffac737004b206abc558f6fa89a6414845bd",
     "platform/static/js/people-pick.js": "7df66c2febba8df6a1fc6c274b4004614d31e82ac44c1cb003e8b07ed81d7d68",
     "platform/static/js/regions.js": "476c154c6b92d968fe61866c7efe74b33b2f52f67a35b7e5cda4f7ad488c6c05",
-    "platform/static/js/services.js": "e8441b816eadde9a01f729b18f9bf91f4d2200cdf6a601fd0ba7ea06c23c7272",
+    "platform/static/js/services.js": "1869231c7febd40025f5873272e9b0ff86210131cc83a4ee61e8b80b49fb2550",
     "platform/templates/_glossary_button.html": "c2d55face5fc0358405c29e04c065a8ca36d63467037ee7e43cbb840c83f21f3",
     "platform/templates/_page_back.html": "df0f05bc8574d62e38a7920d6bc45d534dddc0221f83da392f0787ba30e69a10",
     "platform/templates/_platform_gear.html": "de52077df2f268d51835cddab226c4aabf291febc7d365d55ab2eab145556a67",
-    "platform/templates/services.html": "76a550834238f4c27f8f7665a5066f5929d9141f8ef49b47603602c1361fed19"
+    "platform/templates/services.html": "efa380f816bc3c7320e0ff345be88cb67dc046fd728218d8e1c1e051e937c620"
    },
    "image_sha256": "26d1a68b9d2847d6dcbd2aee36d88d80813d3c48aa0e1074e157e2f37a90b78d",
    "page": "/publicly-accessible-services"
@@ -733,7 +733,7 @@
    "page": "/audit"
   },
   "60-settings.png": {
-   "confirmed": "2026-12-30",
+   "confirmed": "2026-12-31",
    "files_sha256": {
     "platform/static/css/app.css": "e956770135caf198f0b12c83a8dd3e0ba7f76925587587135603b7e5ba3e8a0a",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
@@ -747,7 +747,7 @@
     "platform/static/js/asn-ranges.js": "8775bcc4f893ce716335034352357c10532f345304fa76a4a7bb34017b277dfb",
     "platform/static/js/config-page.js": "6a557ff9c81f09a138ede755caea4c183f861669b86e563eb0033aa74435ec11",
     "platform/static/js/confirm-list.js": "1eb2c45fb694ab133d296714e03b75c02e9dddec75b52a5a0b98174ff0f7066c",
-    "platform/static/js/connectors-admin.js": "accbb1033bfa94141fa54270a329696ecb836387af731531b639429053f98cb4",
+    "platform/static/js/connectors-admin.js": "5a5146736d5e0262b4cd5686ac94e2bacfdcf0e88e9b53261bd8b01d5a6c103b",
     "platform/static/js/glossary-window.js": "1af687e6d8f7dd021f772c98b304b6682520041f10b207cafa3ecdb654a18286",
     "platform/static/js/lg-copy.js": "e1e4a1afe869d92ca1a7191fccf6c674dfc3608f330498fa61efbf1e7f472ee1",
     "platform/static/js/lg-select.js": "535fcde43e2d8fb76146d49b130138026308e01f46edf7de57c6bf1de3100f14",
@@ -758,14 +758,14 @@
     "platform/static/js/notifications.js": "a92962921c0fd191f3acf1b394efbc798e67c15ec8d2365c2f3f2da6827b277b",
     "platform/static/js/organisation.js": "4f37eb29a7040fe12d59652fb7fb2039b91f83557aecc2c1a1338b98bcf60cb5",
     "platform/static/js/page-back.js": "e914e292ed1aee2db7e5c187b9965234f980f37703fc4e3ca5519cbcf8ebcbdf",
-    "platform/static/js/pipeline-settings.js": "74cbeb0ae8dc320dda826364b3ba98bed4a50787fd7ff06b0d02405a58f8afba",
+    "platform/static/js/pipeline-settings.js": "07cbf4dbb4c7ca63acd843e1082d9e1847135d9793d53a07263bfb68eb5932c7",
     "platform/static/js/platform-update.js": "fb503c99ccda3c9418cc2003164d01162e691e643c29d8dc6a8da2b333443983",
     "platform/static/js/quarterly.js": "80f9f19186faf116f6903cf7b0c9466a6bb7813fcc14ae09ebf57bfee5d331a6",
     "platform/static/js/regions.js": "476c154c6b92d968fe61866c7efe74b33b2f52f67a35b7e5cda4f7ad488c6c05",
     "platform/static/js/reports-not-loaded.js": "8025f801eea5cc49cfb06333e5c48ed591efc7dfbe283db828aa0acc40cf629e",
     "platform/static/js/row-cards.js": "a7d30afb871a0ada51312118eaca38e2f6c52c8f100d9fb49b834504ef6a6b97",
     "platform/static/js/settings.js": "0a968cff8dd17065a1c0d736ded09357762d336c92b110bbcc3a2565790f9270",
-    "platform/static/js/source-keys.js": "7adfdb5f09db4b3a8a7d57f108f8929b6d855a33111c098c4e8ea090d1e1a170",
+    "platform/static/js/source-keys.js": "aafb1a492aca02027bbc5c01ed0edb088d4ebd353b89469f1967089fcb66d44d",
     "platform/static/js/task-monitor.js": "08109e72bba4605a8f67580f238d4abe7dc65fbfca9bb33812109517555940ef",
     "platform/templates/_glossary_button.html": "c2d55face5fc0358405c29e04c065a8ca36d63467037ee7e43cbb840c83f21f3",
     "platform/templates/_net_card.html": "abe3ae7f0dad538ffcf129e0de7b05ef5ced10e364c4a03387e8728c173f562d",

@@ -154,6 +154,16 @@
   const still = () => document.documentElement.classList.contains("lite") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const windows = { head, show, leave, wait: 150 };      // wait: --pop-out in app.css
 
-  window.LGDialogs = { open: () => open.map((d) => d.el), sync, ...windows };
+  /* the field for a key, which is no password: the dots are drawn by its style, so that the browser and password managers offer
+     no saved password in it and do not ask to save the key. Where they cannot be drawn it stays a password field, never readable */
+  function secret(i) {
+    const dots = Boolean(window.CSS?.supports?.("-webkit-text-security", "disc"));
+    i.type = dots ? "text" : "password"; i.autocomplete = dots ? "off" : "new-password"; i.spellcheck = false; i.autocapitalize = "none";
+    if (dots) i.style.setProperty("-webkit-text-security", "disc");
+    Object.assign(i.dataset, { secret: "", "1pIgnore": "true", lpignore: "true", bwignore: "true", formType: "other" });
+    return i;
+  }
+
+  window.LGDialogs = { open: () => open.map((d) => d.el), sync, secret, ...windows };
   sync();
 })();
